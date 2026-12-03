@@ -30,7 +30,11 @@ Update a clean checkout with:
 ./scripts/update.sh
 ```
 
-This fetches EastMesh `main`, builds and tests before replacing the service executable, and restarts the service. Companion configuration and message history are preserved. `./scripts/update.sh --local` deliberately updates from the current checkout without fetching.
+This fetches EastMesh `main`, builds and tests before replacing the service executable, and restarts the service. Companion configuration and message history are preserved. `./scripts/update.sh --local` deliberately updates from the current checkout without fetching. For installer-managed services, Settings → Updates can check and install updates without a connected companion; the app is unauthenticated, so anyone with LAN access can trigger an update.
+
+### Moving from meshcore-timeline
+
+The old repository has a separate Git history and cannot be fast-forwarded to Farscape. Keep your old checkout, back up your service data, then clone Farscape into a new directory and run `./scripts/install.sh` from that checkout as the same service user. The installer preserves the configured bind address and existing companion configuration and message history. It rebuilds and restarts the service; connections will briefly be interrupted. Future updates use `eastmesh/farscape`. Do not delete your old checkout until you have verified the new installation.
 
 ## Run directly from source
 
