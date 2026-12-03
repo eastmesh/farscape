@@ -1,0 +1,3 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');const html=fs.readFileSync(__dirname+'/index.html','utf8'),js=fs.readFileSync(__dirname+'/app.js','utf8');
+test('reply replacement does not dismiss its own bubble',()=>{assert.match(js,/e\.composedPath\(\)\.includes\(bubble\)/);});
+test('floating and reply composers use auto-growing textareas',()=>{assert.match(html,/<textarea id="timelineComposeInput"[^>]*rows="1"/);assert.match(js,/document\.createElement\('textarea'\)/);assert.match(js,/function resizeMessageBubble\(/);assert.match(js,/scrollHeight/);assert.match(js,/resizeMessageBubble\(input\)/);});

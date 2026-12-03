@@ -1,0 +1,9 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
+const search=require('./global-search.js');
+const messages=[[1,10,'Maya','Hello ridge',42],[2,11,'Sam','Base is clear',43],[1,12,'Lee','hello again',44]];
+const title=id=>({1:'#ridge',2:'#base'}[id]);
+test('search matches channel, sender and content case-insensitively',()=>{assert.equal(search.matchMessages(messages,'RIDGE','channel',title).length,2);assert.equal(search.matchMessages(messages,'maya','sender',title).length,1);assert.equal(search.matchMessages(messages,'hello','content',title).length,2);assert.equal(search.matchMessages(messages,'base','all',title).length,1);});
+test('empty query does not expose all messages; ordering is newest first',()=>{assert.equal(search.matchMessages(messages,'  ','all',title).length,0);assert.deepEqual(search.matchMessages(messages,'hello','all',title).map(m=>m[1]),[12,10]);});
+test('refinds a message after a state refresh and handles removal',()=>{const key=search.messageIdentity(messages[0]);const refreshed=messages.map(m=>[...m]);assert.equal(search.resolveMessage(refreshed,key),refreshed[0]);assert.equal(search.resolveMessage(refreshed.slice(1),key),null);});
+test('global shortcut is configurable and conflicts with all scopes',()=>{const shortcuts=require('./button-shortcuts.js');assert.equal(shortcuts.defaults['global:search'],'Ctrl+Space');assert.match(shortcuts.validateShortcut({},'reader:close','Ctrl+Space'),/already assigned/i);assert.equal(shortcuts.validateShortcut({'global:search':'Alt+S'},'reader:close','Ctrl+Space'),'');});
+test('dialog is labelled, available on touch and describes loaded history',()=>{const html=fs.readFileSync(__dirname+'/index.html','utf8');assert.match(html,/id="globalSearchButton"/);assert.match(html,/id="globalSearchDialog"/);assert.match(html,/250 messages per conversation/);});

@@ -1,0 +1,60 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+function load(name,extra={}) {
+ const match=app.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
+ assert.ok(match,`${name} must exist`);
+ const context={...extra};runInNewContext(match[0],context);return context[name];
+}
+test('message reader is a dialog with scoped navigation and a shared reply host',()=>{
+ assert.match(html,/<dialog id="reader"/);
+ for(const id of ['readerPrevious','readerNext','readerComposer','readerMessageArea','copyMessage','reply','close']) assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(app,/openMessageReader\(b\.renderedMessage\)/);
+ assert.match(app,/moveComposerTo\(\$\('readerComposer'\)\)/);
+ assert.match(app,/longPressTimer/);
+ assert.match(app,/navigator\.clipboard/);
+ assert.match(app,/touchDoubleTapTimer/);
+ assert.match(app,/pointerType==='touch'/);
+});
+test('reader navigation stays in the selected channel and respects boundaries',()=>{
+ const adjacent=load('readerAdjacentMessage');
+ const a=[1,20,'A','a',10],b=[1,20,'B','b',11],c=[1,30,'C','c',12],other=[2,21,'X','x',13];
+ const rows=[c,other,b,a];
+ assert.equal(adjacent(rows,b,-1),a);assert.equal(adjacent(rows,b,1),c);
+ assert.equal(adjacent(rows,a,-1),null);assert.equal(adjacent(rows,c,1),null);
+ assert.equal(adjacent(rows,[...b],1),c);
+});
+test('polling leaves a focused composer in place when its host has not changed',()=>{
+ let calls=0;const host={append(node){calls++;node.parentElement=this}};
+ const nodes={composer:{parentElement:host},demoNotice:{parentElement:host}};
+ const move=load('moveComposerTo',{$:id=>nodes[id]});
+ move(host);assert.equal(calls,0);
+ const other={append:host.append};move(other);assert.equal(calls,2);
+});
+test('mobile reader follows the visible viewport for on-screen keyboards',()=>{
+ assert.match(app,/function syncReaderViewport\(/);
+ assert.match(app,/visualViewport/);
+ assert.match(html,/--reader-visible-height/);
+});
+test('horizontal swipes navigate without hijacking vertical scrolling',()=>{
+ const direction=load('readerSwipeDirection');
+ assert.equal(direction(-90,10),1);assert.equal(direction(90,10),-1);
+ assert.equal(direction(40,0),0);assert.equal(direction(-90,100),0);
+});
+test('an automatic mention alone is not a sendable reply',()=>{
+ const hasText=load('readerHasReplyText');
+ assert.equal(hasText('@[Maya] ','@[Maya] '),false);
+ assert.equal(hasText('@[Maya]   ','@[Maya] '),false);
+ assert.equal(hasText('@[Maya] hello','@[Maya] '),true);
+ assert.equal(hasText('hello',''),true);
+});
+test('channel reply mentions the sender without losing draft; DM reply stays private',()=>{
+ const reply=load('readerReplyDraft');
+ assert.deepEqual({...reply('hello','','Maya','channel',false)},{text:'@[Maya] hello',autoPrefix:'@[Maya] '});
+ assert.deepEqual({...reply('@[Maya] hello','@[Maya] ','Lee','channel',false)},{text:'@[Lee] hello',autoPrefix:'@[Lee] '});
+ assert.deepEqual({...reply('hello','','Maya','dm',false)},{text:'hello',autoPrefix:''});
+ assert.deepEqual({...reply('hello','','You','channel',true)},{text:'hello',autoPrefix:''});
+});
