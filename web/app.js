@@ -278,6 +278,12 @@ function setTrackHeight(kind,id,lines,persist=true){
   if(persist)persistTrackHeights();
   timeline();
 }
+function syncTrackHeightSlider(){const slider=$('trackHeightSlider'),level=$('trackHeightLevel');if(!slider)return;slider.value=String(trackHeightLines);slider.setAttribute('aria-valuetext',`${trackHeightLines} lines`);if(level)level.textContent=`${trackHeightLines}L`;}
+function setGlobalTrackHeight(lines){
+  trackHeightLines=normalizeTrackHeight(lines);trackHeightOverrides=resetTrackHeightOverrides();
+  try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
+  syncTrackHeightSlider();timeline();
+}
 function resetAllTrackHeights(){
   trackHeightLines=1;trackHeightOverrides=resetTrackHeightOverrides();
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,'1');localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
@@ -1001,6 +1007,7 @@ function timeline() {
   syncPlaybackControls();
   updateZoomLevel();
   updateSingleLineButton();
+  syncTrackHeightSlider();
   updateTrackVisibilityControls();
   syncCollapseControlPlacement();
   if(liveTrack) scheduleLiveFrame();
@@ -1167,6 +1174,7 @@ $('controls').onclick = e => {
   if (op) timeline();
 };
 $('singleLineTracks').onclick=resetAllTrackHeights;
+$('trackHeightSlider').oninput=()=>setGlobalTrackHeight(Number($('trackHeightSlider').value));
 const fullscreenButton=$('fullscreenToggle');
 const focusModeMessage=$('fullscreenNoticeText').textContent;
 let focusModeRestore=null;

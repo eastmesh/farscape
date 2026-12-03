@@ -25,7 +25,7 @@ test('each rendered track exposes labelled decrease and increase controls',()=>{
  assert.match(app,/setTrackHeight\(kind,i,trackLines-1\)/);assert.match(app,/setTrackHeight\(kind,i,trackLines\+1\)/);
 });
 test('single-line reset is the toolbar control and the global slider is gone',()=>{
- assert.match(html,/id="singleLineTracks"/);assert.doesNotMatch(html,/id="trackHeightSlider"/);assert.match(app,/\$\('singleLineTracks'\)\.onclick=resetAllTrackHeights/);
+ assert.match(html,/id="singleLineTracks"/);assert.equal((html.match(/id="trackHeightSlider"/g)||[]).length,1);assert.match(app,/\$\('singleLineTracks'\)\.onclick=resetAllTrackHeights/);
 });
 test('individual line heights remain supported and preserve mobile line sizing',()=>{
  const height=app.match(/function trackHeightForLines\(lines,mobile\)\s*\{[^}]+\}/)?.[0];assert.ok(height);
