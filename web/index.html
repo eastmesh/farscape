@@ -665,6 +665,17 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 #pageHeader>strong{padding-left:10px}
 #pageHeader .brand-wordmark{display:inline-block;vertical-align:middle;width:150px;height:22px;font-size:0;background-color:var(--theme-ink,#e6ebed);mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
 @media(max-width:580px){#pageHeader .brand-wordmark{width:clamp(90px,calc(100vw - 220px),124px);height:20px}}
+@media(max-width:580px){ /* Compact single-row header */
+ #pageHeader{display:flex;flex-wrap:nowrap;gap:2px;padding:4px 6px}
+ #pageHeader>strong{flex:0 0 auto;margin:0;padding:0;line-height:1}
+ #pageHeader .brand-wordmark{width:clamp(52px,17vw,72px);height:17px}
+ #pageHeader #connection{flex:1 1 auto;min-width:0;max-width:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+ #pageHeader .view-nav{flex:none;gap:2px}
+ #pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader){width:36px;height:36px;min-width:36px;min-height:36px;padding:5px}
+ #pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton) svg{width:19px;height:19px}
+ #pageHeader #systemClock{flex:none;font-size:11px;padding:0}
+ body{--mobile-header-height:45px}
+}
 /* Vivid mode uses the selected colours directly, never the theme palette. */
 html[data-vivid-timeline="on"][data-theme] #board .row[data-track-key] .track-header{background:var(--track);color:var(--track-ink,#111)}
 html[data-vivid-timeline="on"][data-theme] #board .row[data-track-key] .track-header .name,html[data-vivid-timeline="on"][data-theme] #board .row[data-track-key].active .track-header .name{background:var(--track);color:var(--track-ink,#111);border-color:currentColor}

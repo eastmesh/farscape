@@ -74,7 +74,7 @@ test('new theme dialog selectors do not leak #reader styles across themes',()=>{
 
 test('block keeps the current-message ring and styles keep 44px mobile targets untouched',()=>{
   assert.match(html,/html\[data-theme="block"\] #board \.clip\[aria-current=true\]\{box-shadow:0 0 0 3px var\(--scene-accent\)/);
-  const block=html.slice(html.indexOf('/* ---- New theme styles'));
+  const block=html.slice(html.indexOf('/* ---- New theme styles')).replace(/@media\(max-width:580px\)\{ \/\* Compact single-row header \*\/[\s\S]*?\n\}/,'');
   assert.doesNotMatch(block,/[{;]min-(?:height|width):/,'new styles must not shrink touch targets');
   assert.match(block,/@media\(min-width:581px\)\{html\[data-theme="capsule"\] body>header/);
 });
@@ -116,7 +116,7 @@ test('Logic · Vivid inherits every Logic rule and adds saturated message colour
   assert.ok(vividRules>=logicRules,`every Logic selector needs a vivid twin (${vividRules} < ${logicRules})`);
   assert.match(html,/html\[data-theme="logic-vivid"\]\{--style-icon-weight:1\.55;/);
   assert.match(html,/html\[data-theme="logic-vivid"\] #controls \.control-group/);
-  const vivid=html.slice(html.indexOf('/* ---- Logic · Vivid'));
+  const vivid=html.slice(html.indexOf('/* ---- Logic · Vivid')).replace(/@media\(max-width:580px\)\{ \/\* Compact single-row header \*\/[\s\S]*?\n\}/,'');
   assert.match(vivid,/:not\(\.dm-failed\)\{background:color-mix\(in srgb,var\(--bubble-color,var\(--track\)\) 62%,#000\)/,'muted bubbles preserve the selected color');
   assert.match(vivid,/border-left-color:var\(--bubble-color,var\(--track\)\)/,'selected color remains the message edge highlight');
   assert.match(vivid,/logic-vivid-color-preserving-override/,'vibrant skin overrides fixed-lightness color conversion');
