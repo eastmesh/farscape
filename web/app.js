@@ -71,7 +71,9 @@ try {
 try {const saved=JSON.parse(localStorage.getItem(TRACK_HEIGHT_OVERRIDES_STORAGE)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))trackHeightOverrides=Object.fromEntries(Object.entries(saved).filter(([k,v])=>typeof k==='string'&&/^(channel|dm|room)(-stable)?:[A-Za-z0-9:_-]+$/.test(k)&&Number.isInteger(v)&&v>=1&&v<=15));}catch{}
 function readableInk(r,g,b) {
   const linear=v=>{v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4};
-  return 0.2126*linear(r)+0.7152*linear(g)+0.0722*linear(b)>0.179?'#111':'#fff';
+  const luminance=0.2126*linear(r)+0.7152*linear(g)+0.0722*linear(b);
+  const dark=(luminance+0.05)/(linear(17)+0.05), light=1.05/(luminance+0.05);
+  return Math.max(dark,light)<4.5 ? '#000' : dark>=light ? '#111' : '#fff';
 }
 function trackInk(color) { return readableInk(...[1,3,5].map(i=>parseInt(color.slice(i,i+2),16))); }
 function hueInk(hue) {
@@ -1984,7 +1986,9 @@ $('colorScheme').value=colorScheme;
 $('themeStyle').onchange=()=>{themeStyle=$('themeStyle').value;applyAppearance();try{localStorage.setItem('themeStyle',themeStyle);}catch{}};
 $('colorScheme').onchange=()=>{colorScheme=$('colorScheme').value;applyAppearance();try{localStorage.setItem('colorScheme',colorScheme);}catch{}};
 fetch('custom-themes.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(custom=>{
-  if(!custom||typeof custom!=='object') return;
+  if(!custom||typeof custom!=='object'||Array.isArray(custom)||
+     (custom.styles!==undefined&&!Array.isArray(custom.styles))||
+     (custom.schemes!==undefined&&!Array.isArray(custom.schemes))) throw new Error('Invalid custom themes manifest');
   const addCustom=(select,list,current,fallback,reset)=>{
     const ids=[],group=document.createElement('optgroup');group.label='Custom';
     for(const item of Array.isArray(list)?list:[]) {
@@ -1994,9 +1998,15 @@ fetch('custom-themes.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(
     if(ids.length) select.append(group);
     if(customAppearance(current)) { if(ids.includes(current)) select.value=current; else { reset(fallback); select.value=fallback; } }
   };
-  addCustom($('themeStyle'),custom.styles,themeStyle,'modern',value=>{themeStyle=value;applyAppearance();});
-  addCustom($('colorScheme'),custom.schemes,colorScheme,'standard-dark',value=>{colorScheme=value;applyAppearance();});
-}).catch(()=>{});
+  addCustom($('themeStyle'),custom.styles,themeStyle,'modern',value=>{themeStyle=value;applyAppearance();try{localStorage.setItem('themeStyle',value);}catch{}});
+  addCustom($('colorScheme'),custom.schemes,colorScheme,'standard-dark',value=>{colorScheme=value;applyAppearance();try{localStorage.setItem('colorScheme',value);}catch{}});
+}).catch(()=>{
+  // A failed manifest cannot tell us whether saved custom IDs are invalid.
+  // Use built-in defaults for this session, but leave the saved choices intact.
+  if(customAppearance(themeStyle)) {themeStyle='modern';$('themeStyle').value=themeStyle;}
+  if(customAppearance(colorScheme)) {colorScheme='standard-dark';$('colorScheme').value=colorScheme;}
+  applyAppearance();
+});
 let vividTimeline=false;
 try {vividTimeline=localStorage.getItem('vividTimeline')==='on';} catch {}
 $('vividTimeline').checked=vividTimeline;
