@@ -418,6 +418,15 @@ html[data-message-outlines="off"] #board .clip.dm-failed{background:color-mix(in
 html[data-button-outlines="off"] button:not(.clip){border-color:transparent!important;box-shadow:none!important}
 html[data-button-outlines="off"] #board .row.active .track-header .name:not(:focus-visible){outline:none}
 @media(forced-colors:active){html[data-button-outlines="off"] button:not(.clip),html[data-message-outlines="off"] #board .clip,html[data-message-outlines="off"] .chatlog article{border-color:ButtonText!important}}
+/* Desktop viewport shell: header + main fill the viewport exactly, so only inner panes scroll (no doubled page scrollbar). */
+@media(min-width:581px) and (min-height:501px){
+ html{height:100%;overflow:hidden}
+ body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+ body>header{flex:0 0 auto}
+ main{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+ #timeline,#chat{height:auto;min-height:0;flex:1 1 auto}
+ #board{min-height:70px}
+}
 /* Responsive viewport shell */
 @media(max-width:580px), (max-height:500px) and (orientation:landscape){
  body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
@@ -699,7 +708,7 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 #pageHeader .view-nav button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-3px}
 /* Brand mark uses the supplied transparent artwork as a theme-coloured mask. */
 #pageHeader>strong{padding-left:10px}
-#pageHeader .brand-wordmark{display:inline-block;vertical-align:middle;width:min(328px,calc(100vw - 390px));height:36px;font-size:0;background-color:var(--theme-ink,#e6ebed);mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
+#pageHeader .brand-wordmark{display:inline-block;vertical-align:middle;width:min(219px,calc(100vw - 390px));height:24px;font-size:0;background-color:var(--theme-ink,#e6ebed);mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
 @media(max-width:580px){#pageHeader .brand-wordmark{width:clamp(90px,calc(100vw - 220px),124px);height:20px}}
 @media(min-width:581px){#pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader){width:36px;height:36px;min-inline-size:36px;min-block-size:36px;padding:5px}}
 @media(max-width:580px){ /* Compact single-row header */
