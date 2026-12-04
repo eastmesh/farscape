@@ -50,8 +50,8 @@ def run_locked(op, config, remote, lock_fd):
         if dirty:
             raise ValueError('Checkout is dirty; update refused')
         head = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'HEAD'], text=True).strip()
-        if head != installed:
-            raise ValueError('Checkout differs from installed revision; update refused')
+        if subprocess.run(['git', '-C', str(checkout), 'merge-base', '--is-ancestor', installed, head]).returncode != 0:
+            raise ValueError('Checkout does not contain the installed revision; update refused')
         subprocess.run(['git', '-C', str(checkout), 'fetch', '--no-tags', remote, 'refs/heads/main'], check=True, timeout=120, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
         fetched = subprocess.check_output(['git', '-C', str(checkout), 'rev-parse', 'FETCH_HEAD'], text=True).strip()
         if fetched != latest:

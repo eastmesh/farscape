@@ -105,6 +105,19 @@ class UpdateInstallationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.config / 'installed-commit').read_text().strip(), self.new)
 
+    def test_checkout_ahead_of_installed_revision_can_install(self):
+        # A locally fast-forwarded checkout (e.g. after `git pull`) that still contains
+        # the installed revision must not block an update to the newer upstream commit.
+        self.git("pull", "--ff-only", cwd=self.checkout)
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.checkout).stdout.strip(), self.new)
+        (self.config / "checkout").write_text(str(self.checkout))
+        (self.config / "installed-commit").write_text(self.old + "\n")
+        result = subprocess.run(["python3", str(ROOT / "scripts/update-worker.py"), "install-update"],
+                                env=self.env, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.config / "installed-commit").read_text().strip(), self.new)
+        self.assertEqual(self.installed.read_text(), "new binary\n")
+
     def test_fast_forward_build_and_activation(self):
         result = self.run_update("--expected", self.new)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
