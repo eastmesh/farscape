@@ -1,7 +1,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
 test('desktop header buttons are compact without changing ruler restore targets',()=>{
- assert.match(html,/#pageHeader \.brand-wordmark\{[^}]*width:min\(328px,calc\(100vw - 390px\)\);height:36px/);
+ assert.match(html,/#pageHeader \.brand-wordmark\{[^}]*width:min\(180px,calc\(100vw - 390px\)\);height:20px/);
  assert.match(html,/@media\(min-width:581px\)\{#pageHeader :is\(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader\)\{width:36px;height:36px;min-inline-size:36px;min-block-size:36px/);
 });
 test('mobile header keeps brand, status, navigation and clock in one compact row',()=>{

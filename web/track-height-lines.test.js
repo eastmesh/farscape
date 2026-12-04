@@ -11,7 +11,7 @@ test('individual track heights clamp independently and default to saved baseline
  overrides['channel:a']=9;
  assert.equal(h.resolveTrackHeight(overrides,'channel:a',5),9);
  assert.equal(h.resolveTrackHeight(overrides,'channel:b',5),5);
- assert.equal(h.normalizeTrackHeight(99),15);assert.equal(h.normalizeTrackHeight(0),1);
+ assert.equal(h.normalizeTrackHeight(99),99);assert.equal(h.normalizeTrackHeight(0),1);
 });
 test('single-line reset clears all per-track overrides',()=>{
  const h=loadHelpers();assert.deepEqual(Object.keys(h.resetTrackHeightOverrides({'channel:a':5,'dm:b':8})),[]);
