@@ -1329,6 +1329,7 @@ function syncCollapseControlPlacement() {
   toolbarTarget.append($('collapseToolbar'));
 }
 let actionBubbleMessage=null,actionBubbleAnchor=null;
+function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
 const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite');
 const timelineReplyDrafts=new Map();
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
@@ -1355,7 +1356,7 @@ function showMessageActionsBubble(message,clip){
     }
     actions.append(messageActionCopy,messageActionReply,messageActionFavorite);bubble.replaceChildren(body,actions);
   }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite);
-  const favourite=isFavoriteMessage(message);messageActionFavorite.textContent=favourite?`Unfavourite ${favoriteEmoji}`:'Favourite';
+  const favourite=isFavoriteMessage(message);messageActionFavorite.setAttribute('aria-label',favourite?'Unfavourite':'Favourite');messageActionFavorite.title=favourite?'Unfavourite':'Favourite';
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
   bubble.hidden=false;
   bubble.style.left=`${(mobile?0:window.scrollX)+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
@@ -1367,7 +1368,7 @@ messageActionFavorite.onclick=()=>{
   if(mode==='chat')chat();else timeline();
   const freshAnchor=[...$('board').querySelectorAll('.clip')].find(clip=>clip.messages?.includes(message));
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
-  messageActionFavorite.textContent=wasFavorite?`Unfavourite ${favoriteEmoji}`:'Favourite';
+  messageActionFavorite.setAttribute('aria-label',wasFavorite?'Favourite':'Unfavourite');messageActionFavorite.title=wasFavorite?'Favourite':'Unfavourite';
 };
 messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(String(actionBubbleMessage[3]??''));else{const a=document.createElement('textarea');a.value=String(actionBubbleMessage[3]??'');document.body.append(a);a.select();document.execCommand('copy');a.remove();}closeMessageActionsBubble();}catch{}};
 function resizeMessageBubble(input){input.style.height='auto';input.style.height=`${Math.min(input.scrollHeight,160)}px`;}
@@ -1678,8 +1679,7 @@ async function refresh() {
     if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeReader(false); drafts.fill(''); }
     $('liveToggle').disabled=!live;
     const channelNotice=state.connection==='Connected' && state.channelSyncReady===false ? ' · verifying channels; message sync paused' : '';
-    $('connection').textContent=state.connection+channelNotice;
-    $('connection').title=channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : state.connection;
+    setConnectionIndicator(state.connection+channelNotice, state.connection==='Connected' && !channelNotice, channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : '');
     $('connectionDetail').textContent=state.connection+channelNotice;
     $('forget').hidden=!state.remembered;
     radioReady=state.connection==='Connected' && !!state.radio;
@@ -1720,7 +1720,7 @@ async function refresh() {
       signature=next;
     } else syncComposer();
     processChannelNotifications(state);
-  } catch(err) { channelAudioDetector.reset();radioReady=false; syncComposer(); $('connection').textContent=err.message; $('connectionDetail').textContent=err.message; }
+  } catch(err) { channelAudioDetector.reset();radioReady=false; syncComposer(); setConnectionIndicator(err.message,false); $('connectionDetail').textContent=err.message; }
   finally { refreshing=false; }
 }
 async function devices() {
