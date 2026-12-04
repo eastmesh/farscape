@@ -16,7 +16,7 @@ test('action popup takes the channel track colour and a readable ink',()=>{
 });
 
 test('action popup is styled from its channel after the reset and before it is positioned',()=>{
-  const body=source.slice(source.indexOf('function showMessageActionsBubble('),source.indexOf('function showMessageActionsBubble(')+2000);
+  const body=source.slice(source.indexOf('function showMessageActionsBubble('),source.indexOf('messageActionFavorite.onclick='));
   const reset=body.indexOf("bubble.style.cssText=''");
   const styled=body.indexOf('styleMessageActionsForTrack(message,bubble)');
   const positioned=body.indexOf('bubble.style.left=');

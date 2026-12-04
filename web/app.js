@@ -159,6 +159,9 @@ let timeFormat='24';
 try { if(localStorage.getItem('timeFormat')==='12') timeFormat='12'; } catch {}
 let clockLayout='seconds';
 try { const saved=localStorage.getItem('meshcore.timeline.clock-layout.v1'); if(['minutes','seconds','milliseconds'].includes(saved)) clockLayout=saved; } catch {}
+const playbackClockStyles=['classic','seven-segment','flip','terminal','minimal'];
+let playbackClockStyle='classic';
+try { const saved=localStorage.getItem('meshcore.timeline.clock-style.v1'); if(playbackClockStyles.includes(saved)) playbackClockStyle=saved; } catch {}
 function playheadClockText(t) {
   const options={hour:'2-digit',minute:'2-digit',hour12:timeFormat==='12'};
   if(clockLayout!=='minutes') options.second='2-digit';
@@ -175,6 +178,40 @@ function renderPlayheadTime(output,text,milliseconds) {
   fraction.textContent=match[0];
   output.textContent='';
   output.append(document.createTextNode(text.slice(0,match.index)),fraction,document.createTextNode(text.slice(match.index+match[0].length)));
+}
+// Reuse digit nodes during playback; only changed glyphs are updated.
+function renderStyledPlayhead(output,text,milliseconds) {
+  if(playbackClockStyle==='classic') { renderPlayheadTime(output,text,milliseconds); return; }
+  const fraction=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
+  const chars=Array.from(text);
+  const fractionStart=fraction ? Array.from(text.slice(0,fraction.index)).length : -1;
+  const signature=playbackClockStyle+':'+chars.length+':'+fractionStart;
+  if(output.dataset.clockSignature!==signature) {
+    output.replaceChildren();
+    chars.forEach((ch,i)=>{
+      const node=document.createElement('span');
+      node.className='clock-glyph'+(fraction && i>=fractionStart && i<fractionStart+3?' playhead-milliseconds':'');
+      output.append(node);
+    });
+    output.dataset.clockSignature=signature;
+  }
+  const patterns=['abcdef','bc','abged','abgcd','fgbc','afgcd','afgecd','abc','abcdefg','abfgcd'];
+  const paths={a:'3,1 13,1 11,3 5,3',b:'13,2 14,3 14,10 12,11 12,4',c:'12,13 14,14 14,21 13,22 12,20',d:'5,21 11,21 13,23 3,23',e:'2,13 4,14 4,20 3,22 2,21',f:'2,3 3,2 4,4 4,10 2,11',g:'3,12 5,11 11,11 13,12 11,13 5,13'};
+  chars.forEach((ch,i)=>{
+    const node=output.children[i]; if(node.dataset.glyph===ch) return;
+    node.dataset.glyph=ch;
+    const digit=/^\p{Decimal_Number}$/u.test(ch);
+    // Unicode decimal digits occur in consecutive sets of ten, including
+    // adjacent mathematical digit sets; modulo ten handles both cases.
+    let value=0;
+    if(digit) { let code=ch.codePointAt(0); while(code>0 && /^\p{Decimal_Number}$/u.test(String.fromCodePoint(code-1))) { code--; value++; } value%=10; }
+    if(playbackClockStyle==='seven-segment' && digit) {
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 16 24'); svg.setAttribute('aria-hidden','true');
+      for(const segment of patterns[value]) { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); svg.append(polygon); }
+      node.replaceChildren(svg); node.classList.add('clock-digit');
+    } else { node.textContent=ch; node.classList.toggle('clock-digit',digit); }
+  });
 }
 const clock = t => live ? new Date(t*1000).toLocaleTimeString([], {hour12:timeFormat==='12'}) : new Date(Date.UTC(2000,0,1,14,0,Math.round(t))).toLocaleTimeString([], {hour12:timeFormat==='12',timeZone:'UTC'});
 function updateSystemClock() {
@@ -221,8 +258,10 @@ function updateTimeReadout(now=Date.now()/1000) {
   const isMidpoint=!liveTrack && !Number.isFinite(playheadTime);
   const displayTime=liveTrack ? now : Number.isFinite(playheadTime) ? playheadTime : visibleTimeMidpoint();
   const clockText=playheadClockText(displayTime);
-  if(clockLayout==='milliseconds') renderPlayheadTime($('playheadTimeDisplay'),clockText,true);
-  else $('playheadTimeDisplay').textContent=clockText;
+  const output=$('playheadTimeDisplay');
+  output.dataset.clockStyle=playbackClockStyle;
+  if(playbackClockStyle==='classic') delete output.dataset.clockSignature;
+  renderStyledPlayhead(output,clockText,clockLayout==='milliseconds');
   const description=isMidpoint?'visible time-range midpoint; no playhead set':'playhead';
   $('playheadClock').title=`${description}, ${clockLayout}; click to change precision`;
   $('playheadClock').setAttribute('aria-label',`${description} clock, ${clockText}, ${clockLayout}; activate to change precision`);
@@ -389,6 +428,37 @@ function renderTimelineClipContent(clip,message) {
   else clip.removeAttribute('aria-label');
   clip.renderedMessage=message;clip.dataset.visibleCount=String(count);
 }
+function parseMeshcoreInvite(invite) {
+  try {
+    if(invite.length>2048 || /%(?![0-9a-fA-F]{2})/.test(invite)) return null;
+    const match=/^meshcore:\/\/(channel|contact)\/add\?([^#]+)$/.exec(invite);
+    if(!match) return null;
+    const params=new URLSearchParams(match[2]), keys=[...params.keys()];
+    const expected=match[1]==='channel'?['name','secret']:['name','public_key','type'];
+    if(keys.length!==expected.length || expected.some(k=>params.getAll(k).length!==1) || keys.some(k=>!expected.includes(k))) return null;
+    const name=params.get('name');
+    if(!name.trim() || new TextEncoder().encode(name).length>31 || /[\u0000-\u001f\u007f-\u009f\ufffd]/.test(name)) return null;
+    if(match[1]==='channel' ? !/^[a-f\d]{32}$/i.test(params.get('secret')) : !/^[a-f\d]{64}$/i.test(params.get('public_key')) || !/^[1-4]$/.test(params.get('type'))) return null;
+    return {name,type:match[1]==='channel'?'Channel':`Contact (type ${params.get('type')})`};
+  } catch { return null; }
+}
+function renderInviteText(target,text) {
+  text=String(text??'');target.replaceChildren();
+  const pattern=/meshcore:\/\/(?:channel|contact)\/add\?[^\s<>"']+/g;let last=0,match;
+  while((match=pattern.exec(text))) {
+    const invite=match[0],parsed=parseMeshcoreInvite(invite);if(!parsed || (match.index>0 && !/[\s(\[{]/.test(text[match.index-1])))continue;
+    target.append(document.createTextNode(text.slice(last,match.index)));
+    const button=document.createElement('button');button.type='button';button.className='meshcore-invite-link';button.textContent=invite;
+    button.addEventListener('dblclick',e=>e.stopPropagation());
+    button.addEventListener('pointerdown',e=>e.stopPropagation());
+    button.addEventListener('click',e=>{e.stopPropagation();$('inviteName').textContent=parsed.name;$('inviteType').textContent=parsed.type;$('inviteOpen').setAttribute('href',invite);$('inviteDialog').showModal();$('inviteCancel').focus();});
+    target.append(button);last=pattern.lastIndex;
+  }
+  target.append(document.createTextNode(text.slice(last)));
+}
+$('inviteCancel').onclick=()=>$('inviteDialog').close();
+$('inviteDialog').addEventListener('close',()=>$('inviteOpen').removeAttribute('href'));
+// END MESHCORE INVITES
 function chat() {
   sidebar();
   $('chatTitle').textContent = title(channel()) || 'No conversation';
@@ -396,7 +466,8 @@ function chat() {
     const outgoing = m[7] ?? (!live && m[2] === 'You');
     const item = element('article', '', outgoing ? 'outgoing' : '');
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
-    item.append(authorLine,element('time',` · ${clock(m[1])}`),element('p',m[3]));
+    const body=element('p','');renderInviteText(body,m[3]);
+    item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
     if (outgoing && contacts.get(channel())?.kind === 'dm') {
       const label = dmDelivery(m[5]);
       if (label) item.append(element('small',label,`dm-delivery${m[5] === 'Failed' ? ' failed' : ''}`));
@@ -685,7 +756,7 @@ function renderMessageReader() {
   const [id,time,author,text]=readerMessage;
   $('readerChannel').textContent=title(id) || 'Conversation';
   $('detail').textContent=`${author} · ${clock(time)}`;
-  $('body').textContent=text ?? '';
+  renderInviteText($('body'),text);
   $('readerPrevious').disabled=!readerAdjacentMessage(data,readerMessage,-1);
   $('readerNext').disabled=!readerAdjacentMessage(data,readerMessage,1);
 }
@@ -1412,7 +1483,6 @@ const channelAudioStore=window.ChannelAudio.createStore(),channelAudioDetector=w
 function unlockChannelAudio(){window.ChannelAudio.unlock().then(ready=>{if(ready){document.removeEventListener('pointerdown',unlockChannelAudio,true);document.removeEventListener('keydown',unlockChannelAudio,true);}}).catch(()=>{});}
 document.addEventListener('pointerdown',unlockChannelAudio,true);document.addEventListener('keydown',unlockChannelAudio,true);
 let channelSettingsTarget=null,channelSoundRemovePending=false;
-function channelSoundWarning(message){const box=$('channelSoundWarning');box.textContent=message;box.hidden=!message;}
 function openChannelSettings(id,name){
   const key=channelPreferenceIds.get(id)||null;
   channelSettingsTarget={id,key};channelSoundRemovePending=false;
@@ -1440,7 +1510,7 @@ $('channelSettingsTest').onclick=async()=>{
     if(mode==='silent')throw Error('This channel is set to silent.');
     const sound=mode==='default'?window.ChannelAudio.defaultSound():(selected||(!channelSoundRemovePending && await channelAudioStore.get(target.key)));
     if(!sound)throw Error('Choose a sound file first.');
-    await window.ChannelAudio.play(sound);$('channelSettingsStatus').textContent='Sound playback started.';channelSoundWarning('');
+    await window.ChannelAudio.play(sound);$('channelSettingsStatus').textContent='Sound playback started.';
   }catch(error){$('channelSettingsStatus').textContent=`Unable to play sound: ${error.message || error}. Your browser may require a tap to allow audio.`;}
 };
 $('channelSettingsSave').onclick=async()=>{
@@ -1469,8 +1539,8 @@ function processChannelNotifications(state){
   const channels=state.channels.filter(ch=>ch.confirmed!==false && ch.preferenceId).map(ch=>({id:ch.preferenceId,messages:ch.messages}));
   for(const key of channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,channels)){
     const mode=window.ChannelAudio.soundMode(channelSoundModes[key],channelSoundKeys[key]===true);if(mode==='silent')continue;
-    const sound=mode==='custom'?channelAudioStore.get(key):Promise.resolve(window.ChannelAudio.defaultSound());
-    sound.then(blob=>{if(blob)return window.ChannelAudio.play(blob);throw Error('The saved sound is unavailable.');}).then(()=>channelSoundWarning('')).catch(()=>channelSoundWarning('Channel sound was blocked. Interact with the page once to enable notification audio, then use Test sound to check it.'));
+    Promise.resolve().then(()=>mode==='custom'?channelAudioStore.get(key):window.ChannelAudio.defaultSound())
+      .then(blob=>{if(blob)return window.ChannelAudio.play(blob);throw Error('The saved sound is unavailable.');}).catch(()=>{});
   }
 }
 function syncCollapseControlPlacement() {
@@ -1518,7 +1588,7 @@ function showMessageActionsBubble(message,clip){
   if(mobile){
     styleTimelineComposer(message[0],bubble);
     const body=element('div','','mobile-message-body'),marker=favoriteMarker(message),actions=element('div','','mobile-message-actions');
-    if(marker)body.append(marker,document.createTextNode(' '));body.append(document.createTextNode(String(message[3]??'')));
+    renderInviteText(body,message[3]);if(marker)body.prepend(marker,document.createTextNode(' '));
     const group=clip.visibleMessages||[];
     if(group.length>1){
       const index=group.indexOf(message),previous=element('button','←','mobile-message-previous'),next=element('button','→','mobile-message-next');
@@ -1527,6 +1597,9 @@ function showMessageActionsBubble(message,clip){
       actions.append(previous,next);
     }
     actions.append(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);bubble.replaceChildren(body,actions);
+  }else if(/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''))){
+    const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
+    renderInviteText(body,message[3]);actions.append(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);bubble.replaceChildren(body,actions);
   }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);
   const favourite=isFavoriteMessage(message);messageActionFavorite.setAttribute('aria-label',favourite?'Unfavourite':'Favourite');messageActionFavorite.title=favourite?'Unfavourite':'Favourite';
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
@@ -1863,7 +1936,7 @@ view('timeline');
 
 async function action(op, fields={}) {
   const response = await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields})});
-  const result = await response.json(); if (!response.ok) throw Error(result.error); return result;
+  const result = await response.json(); if (!response.ok) {const err=Error(result.error);err.serverRejected=true;throw err;} return result;
 }
 let signature = '', refreshing = false;
 async function refresh() {
@@ -2024,6 +2097,13 @@ let vividTimeline=false;
 try {vividTimeline=localStorage.getItem('vividTimeline')==='on';} catch {}
 $('vividTimeline').checked=vividTimeline;
 document.documentElement.dataset.vividTimeline=vividTimeline?'on':'off';
+// No extra padding preference
+let noExtraPadding=false;
+try{noExtraPadding=localStorage.getItem('noExtraPadding')==='on';}catch{}
+$('noExtraPadding').checked=noExtraPadding;
+document.documentElement.dataset.noExtraPadding=noExtraPadding?'on':'off';
+$('noExtraPadding').onchange=()=>{const value=$('noExtraPadding').checked?'on':'off';document.documentElement.dataset.noExtraPadding=value;try{localStorage.setItem('noExtraPadding',value);}catch{}};
+// End no extra padding preference
 $('vividTimeline').onchange=()=>{const value=$('vividTimeline').checked?'on':'off';document.documentElement.dataset.vividTimeline=value;try{localStorage.setItem('vividTimeline',value);}catch{}};
 for(const [id,attribute] of [['messageOutlines','messageOutlines'],['messageEdgeHighlights','messageEdgeHighlights'],['buttonOutlines','buttonOutlines']]) {
   let enabled=true;
@@ -2052,6 +2132,8 @@ for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClick
   $(id).checked=key==='singleClickEnabled'?singleClickEnabled:doubleClickEnabled;
   $(id).onchange=()=>{if(key==='singleClickEnabled')singleClickEnabled=$(id).checked;else doubleClickEnabled=$(id).checked;try{localStorage.setItem(key,$(id).checked?'on':'off');}catch{};};
 }
+$('playbackClockStyle').value=playbackClockStyle;
+$('playbackClockStyle').onchange=()=>{ playbackClockStyle=playbackClockStyles.includes($('playbackClockStyle').value)?$('playbackClockStyle').value:'classic'; try{localStorage.setItem('meshcore.timeline.clock-style.v1',playbackClockStyle);}catch{} updateTimeReadout(); };
 $('timeFormat').value=timeFormat;
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };
 $('transport').onchange=transport;
