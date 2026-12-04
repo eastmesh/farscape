@@ -188,7 +188,8 @@ dialog::backdrop{background:transparent}.timeline-chat-body{display:grid;gap:12p
 }
 #showAll[aria-pressed=true]{color:#8df3a9;border-color:#54ba72;background:#193c27}
 #showAll.has-hidden-tracks,#board .track-hide[aria-pressed=true]{color:#ff8f8f;border-color:#d55757;background:#502020}
-#board .row[data-track-key] .clip{max-height:var(--track-clip-height,142px);min-height:0;padding:3px 8px;font-size:14px;line-height:24px;overflow-y:auto}
+#board .row[data-track-key] .clip{translate:var(--timeline-pan-x,0px) 0;max-height:var(--track-clip-height,142px);min-height:0;padding:3px 8px;font-size:14px;line-height:24px;overflow-y:auto}
+#board .timeline-pan-cache .clip{transition:none}
 #board .row[data-track-key] .track-header{background:color-mix(in srgb,var(--track) 28%,#17191b)}
 #board .row[data-track-key] .track-header .name{background:color-mix(in srgb,var(--track) 24%,#17191b);color:#f8fafc;border-color:color-mix(in srgb,var(--track) 55%,#222)}
 #board .row[data-track-key].active .track-header .name{background:color-mix(in srgb,var(--track) 38%,#17191b);outline:1px solid var(--track);outline-offset:-2px}
@@ -376,6 +377,7 @@ html[data-color-scheme$="-light"] #board .clip-sender {background:rgba(0,0,0,.12
 #board .row:first-child .playback-ruler .tick{transition:none}
 #board .row:first-child .live-ruler .tick{transition:none}
 #board .ruler-zoom{display:flex;align-items:center;gap:5px;padding:4px 6px;min-width:0}
+#trackHeightSlider{padding:0}
 #zoomSlider{flex:1 1 auto;width:1px;min-width:0;min-height:28px;padding:0;accent-color:#87bde0;cursor:ew-resize}
 @media(max-width:580px){#zoomSlider{min-height:44px}}
 @media(max-height:500px) and (orientation:landscape){#zoomSlider{min-height:44px}}
@@ -622,8 +624,8 @@ html[data-theme="logic"] body>header,html[data-theme="logic"] nav,html[data-them
 @media(max-width:680px){body.hide-channel-names-mobile #board{--track-label-width:0}body.hide-channel-names-mobile #board .row{grid-template-columns:0 minmax(550px,1fr)}body.hide-channel-names-mobile #board .track-header .name{display:none}body.hide-channel-names-mobile #board .track-resize-edge{left:4px;right:auto}body.hide-channel-names-mobile #board .ruler-zoom{position:sticky;left:0;width:140px;z-index:30}body.hide-channel-names-mobile #board .ruler-collapse-controls{left:148px}}
 body.header-collapsed #pageHeader> :not(#collapseHeader){display:none}
 body.header-collapsed #pageHeader{justify-content:flex-end;height:0;padding:0;border:0;overflow:visible}
-body.header-collapsed.toolbar-collapsed main{padding-top:0}
-body.header-collapsed.toolbar-collapsed #timeline{height:100dvh}
+body.header-collapsed.toolbar-collapsed main{padding-top:5px}
+body.header-collapsed.toolbar-collapsed #timeline{height:calc(100dvh - 5px)}
 body.header-collapsed.toolbar-collapsed #board{margin-top:0}
 body.toolbar-collapsed .timeline-toolbar{display:none}
 
@@ -666,13 +668,13 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 #pageHeader .view-nav button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-3px}
 /* Brand mark uses the supplied transparent artwork as a theme-coloured mask. */
 #pageHeader>strong{padding-left:10px}
-#pageHeader .brand-wordmark{display:inline-block;vertical-align:middle;width:150px;height:22px;font-size:0;background-color:var(--theme-ink,#e6ebed);mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
+#pageHeader .brand-wordmark{display:inline-block;vertical-align:middle;width:min(328px,calc(100vw - 390px));height:36px;font-size:0;background-color:var(--theme-ink,#e6ebed);mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
 @media(max-width:580px){#pageHeader .brand-wordmark{width:clamp(90px,calc(100vw - 220px),124px);height:20px}}
 @media(min-width:581px){#pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader){width:36px;height:36px;min-inline-size:36px;min-block-size:36px;padding:5px}}
 @media(max-width:580px){ /* Compact single-row header */
  #pageHeader{display:flex;flex-wrap:nowrap;gap:2px;padding:4px 6px}
  #pageHeader>strong{flex:0 0 auto;margin:0;padding:0;line-height:1}
- #pageHeader .brand-wordmark{width:clamp(64px,21vw,88px);height:20px}
+ #pageHeader .brand-wordmark{width:clamp(64px,calc(100vw - 250px),300px);height:32px}
  #pageHeader #connection{flex:0 0 auto;margin-inline:auto}
  #pageHeader .view-nav{flex:none;gap:2px}
  #pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader){width:32px;height:32px;min-width:32px;min-height:32px;padding:4px}

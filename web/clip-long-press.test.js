@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync(__dirname+'/app.js','utf8');
 function harness(group=1){
  const start=source.indexOf('      let longPressTimer=');
- const end=source.indexOf('      clipFragment.append(b);',start);
+ const end=source.indexOf('\n      }\n      orderedClips.push(b);',start);
  assert.ok(start>=0&&end>start);
  let now=0,id=0;const timers=new Map(),handlers={},actions=[],message=[1,2,'A','hello',3];
  const b={renderedMessage:message,visibleMessages:Array(group).fill(message),addEventListener:(name,fn)=>handlers[name]=fn};

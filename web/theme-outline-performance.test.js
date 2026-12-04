@@ -33,6 +33,6 @@ test('live frames batch measurements before positioning bubbles',()=>{
 });
 test('timeline batches bubble creation before measuring their heights',()=>{
  assert.match(app,/const clipFragment=document\.createDocumentFragment\(\)/);
- assert.match(app,/lane\.append\(clipFragment\)/);
- assert.match(app,/lane\.append\(clipFragment\)[\s\S]*clip\.offsetHeight/);
+ assert.match(app,/lane\.replaceChildren\(clipFragment\)/);
+ assert.match(app,/lane\.replaceChildren\(clipFragment\)[\s\S]*clip\.offsetHeight/);
 });

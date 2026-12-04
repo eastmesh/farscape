@@ -1,9 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
 
-test('timeline reaches the viewport top when both header and toolbar are collapsed',()=>{
-  assert.match(html,/body\.header-collapsed\.toolbar-collapsed main\s*\{[^}]*padding-top:\s*0/);
-  assert.match(html,/body\.header-collapsed\.toolbar-collapsed #timeline\s*\{[^}]*height:\s*100dvh/);
+test('timeline keeps five pixels above the board when both header and toolbar are collapsed',()=>{
+  assert.match(html,/body\.header-collapsed\.toolbar-collapsed main\s*\{[^}]*padding-top:\s*5px/);
+  assert.match(html,/body\.header-collapsed\.toolbar-collapsed #timeline\s*\{[^}]*height:\s*calc\(100dvh\s*-\s*5px\)/);
   assert.match(html,/body\.header-collapsed\.toolbar-collapsed #board\s*\{[^}]*margin-top:\s*0/);
 });
 

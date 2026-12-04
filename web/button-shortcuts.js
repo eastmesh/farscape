@@ -188,10 +188,19 @@
     else return false;
     event.preventDefault();event.stopPropagation();return true;
   };
-  let tooltipTimer=0;const tooltipObserver=new MutationObserver(()=>{if(!tooltipTimer)tooltipTimer=setTimeout(()=>{tooltipTimer=0;refreshTooltips();},0);});
-  for(const button of [...toolbarButtons(),...['readerPrevious','readerNext','close'].map(id=>document.getElementById(id)).filter(Boolean)])tooltipObserver.observe(button,{attributes:true,attributeFilter:['title','aria-label']});
-  tooltipObserver.observe(document.getElementById('board'),{childList:true,subtree:true});
-  tooltipObserver.observe(document.getElementById('messageActionsBubble'),{childList:true,subtree:true});
+  const tooltipMutationSelector='button,textarea';
+  function hasTooltipControl(node){return node.nodeType===1 && (node.matches(tooltipMutationSelector)||node.querySelector(tooltipMutationSelector));}
+  function observeTooltipButtons(){
+    for(const button of [...toolbarButtons(),...['readerPrevious','readerNext','close'].map(id=>document.getElementById(id)).filter(Boolean)])tooltipObserver.observe(button,{attributes:true,attributeFilter:['title','aria-label']});
+  }
+  let tooltipTimer=0;const tooltipObserver=new MutationObserver(records=>{
+    const relevant=records.some(record=>record.type==='attributes' || [...record.addedNodes,...record.removedNodes].some(hasTooltipControl));
+    if(relevant && !tooltipTimer)tooltipTimer=setTimeout(()=>{tooltipTimer=0;observeTooltipButtons();refreshTooltips();},0);
+  });
+  observeTooltipButtons();
+  for(const id of ['board','messageActionsBubble','controls','reader']){
+    const root=document.getElementById(id);if(root)tooltipObserver.observe(root,{childList:true,subtree:true});
+  }
   document.addEventListener('pointerover',event=>{if(event.target.closest?.('#controls button,#fullscreenToggle,#collapseToolbar,#reader button,#timelineComposeInput,.message-reply-compose textarea,#board .track-reorder'))refreshTooltips();},true);
   document.addEventListener('focusin',event=>{if(event.target.closest?.('#controls button,#fullscreenToggle,#collapseToolbar,#reader button,#timelineComposeInput,.message-reply-compose textarea,#board .track-reorder'))refreshTooltips();},true);
   refreshTooltips();renderTargets();

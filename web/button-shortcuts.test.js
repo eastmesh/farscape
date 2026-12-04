@@ -10,3 +10,28 @@ test('previous semantic button shortcuts keep their identity without a positiona
 test('buttonless composer send actions always keep a usable shortcut',()=>{assert.equal(api.requiresBinding('compose:send'),true);assert.equal(api.requiresBinding('reply:send'),true);assert.equal(api.requiresBinding('compose:close'),false);});
 test('direct shortcuts never activate while editing',()=>{assert.equal(api.shortcutMayActivate({target:{closest:()=>({})}}),false);assert.equal(api.shortcutMayActivate({target:{closest:()=>null}}),true);});
 test('tooltip shows configured direct shortcut and no numeric picker',()=>{assert.equal(api.shortcutHint('Play','P'),'Play\nShortcut: P');assert.equal(api.shortcutHint('Play',''),'Play');assert.doesNotMatch(api.shortcutHint('Play','P'),/Alt\+Shift\+K|Enter/);});
+
+test('ruler mutations do not schedule a tooltip refresh',()=>{
+  const start=source.indexOf('  const tooltipMutationSelector='),end=source.indexOf("  document.addEventListener('pointerover'",start);
+  assert.ok(start>=0 && end>start);
+  let callback,scheduled=0;
+  const element={nodeType:1,observe(){},matches(){return false},querySelector(){return null}};
+  const sandbox={MutationObserver:class{constructor(fn){callback=fn}observe(){}},toolbarButtons:()=>[],document:{getElementById:()=>element},setTimeout:()=>{scheduled++;return 1},refreshTooltips:()=>{}};
+  vm.runInNewContext(source.slice(start,end),sandbox);
+  callback([{type:'childList',addedNodes:[element],removedNodes:[]}]);
+  assert.equal(scheduled,0);
+});
+
+test('observer refreshes for control additions, removals, descendants and title changes, coalescing bursts',()=>{
+  const start=source.indexOf('  const tooltipMutationSelector='),end=source.indexOf("  document.addEventListener('pointerover'",start);
+  let callback,scheduled=0,refreshes=0,pending;
+  const host={};
+  const sandbox={MutationObserver:class{constructor(fn){callback=fn}observe(){}},toolbarButtons:()=>[],document:{getElementById:()=>host},setTimeout:fn=>{scheduled++;pending=fn;return scheduled},refreshTooltips:()=>refreshes++};
+  vm.runInNewContext(source.slice(start,end),sandbox);
+  const direct={nodeType:1,matches:()=>true,querySelector:()=>null};
+  const wrapped={nodeType:1,matches:()=>false,querySelector:()=>direct};
+  for(const record of [{type:'childList',addedNodes:[direct],removedNodes:[]},{type:'childList',addedNodes:[],removedNodes:[wrapped]},{type:'attributes'}]) callback([record]);
+  assert.equal(scheduled,1);pending();assert.equal(refreshes,1);
+  callback([{type:'childList',addedNodes:[wrapped],removedNodes:[direct]}]);
+  assert.equal(scheduled,2);pending();assert.equal(refreshes,2);
+});

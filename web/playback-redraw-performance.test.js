@@ -11,11 +11,14 @@ function measure(liveTrack,followLive,playbackRunning=true,playbackSpeed='1') {
  const ctx={$:()=>board,window:{matchMedia:()=>({matches:false})},lastTrackMobile:false,liveTrack,followLive,playbackRunning,playbackSpeed,start:100,span:60,liveMarkerFraction:.8,channel:()=>0,newestTime:()=>100,Date};
  runInNewContext(prefix+'\nreturn oldPositions;}',ctx);
  const positions=ctx.timeline();
- return {positionReads,scans,size:positions.size};
+ return {positionReads,scans,size:positions?.size ?? null};
 }
-test('timed playback redraw does not measure every old clip when animation is disabled',()=>{
- assert.deepEqual(measure(false,false),{positionReads:0,scans:0,size:0});
+test('timeline retains the timed playback state used by the renderer',()=>{
+ assert.match(prefix,/const timedPlayback\s*=\s*playbackRunning/);
+});
+test('redraw skips old positions whenever live and follow are disabled',()=>{
+ for(const flags of [[false,false],[false,false,false],[false,false,true,'jump']]) assert.deepEqual(measure(...flags),{positionReads:0,scans:0,size:null});
 });
 test('live and follow animation retain previous clip positions',()=>{
- for(const flags of [[true,false],[false,true],[false,false,false],[false,false,true,'jump']]) assert.deepEqual(measure(...flags),{positionReads:1000,scans:1,size:1000});
+ for(const flags of [[true,false],[false,true],[true,true]]) assert.deepEqual(measure(...flags),{positionReads:1000,scans:1,size:1000});
 });

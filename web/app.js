@@ -106,7 +106,7 @@ const MIN_TIME_SPAN=60, MAX_TIME_SPAN=86400;
 let mode = 'timeline', start = 0, span = 600, latest = 600, selected = null, followLive = true, liveTrack = false, liveFrame = 0, liveLastSecond = -1, liveMarkerFraction = .5;
 let cueTime=null, cueMessageKey=null, playheadTime=null, playbackRunning=false, playbackQueue=[], playbackIndex=-1, playbackTimer=0;
 let playbackSpeed='jump', playbackClockAt=0, playbackClockTime=0, playbackRulerFrame=0;
-let timedPlaybackLayout=null;
+let timedPlaybackLayout=null, timelinePanLayout=null;
 const drafts = ['', '', ''];
 const element = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el; };
 let live = false, radioReady = false, byteLimit = 0;
@@ -535,6 +535,7 @@ function moveTimedPlaybackTimeline() {
   const layout=timedPlaybackLayout,board=$('board');
   if(!layout || liveTrack || followLive || layout.board!==board || layout.span!==span || start<layout.start || start>=layout.nextBoundary || board.clientWidth!==layout.width || window.innerWidth!==layout.viewportWidth) return false;
   if(layout.lanes.some(({lane,width})=>lane.clientWidth!==width)) return false;
+  timelinePanLayout=null;
   for(const {lane} of layout.lanes) for(const clip of lane.querySelectorAll('.clip')) {
     clip.style.left=`${(clip.messages[0][1]-start)/span*100}%`;
   }
@@ -729,18 +730,22 @@ function positionRulerTicks(lane,at=start) {
   if(width) {
     const {spacing,offset}=timelineGridGeometry(at,span,width,rulerTickStep(width));
     const board=$('board');
-    board.style.setProperty('--timeline-grid-spacing',`${spacing}px`);
-    board.style.setProperty('--timeline-grid-offset',`${rulerPixelPosition(offset,pixelRatio,liveTrack)}px`);
+    const gridSpacing=`${spacing}px`,gridOffset=`${rulerPixelPosition(offset,pixelRatio,liveTrack)}px`;
+    if(board.style.getPropertyValue?.('--timeline-grid-spacing')!==gridSpacing) board.style.setProperty('--timeline-grid-spacing',gridSpacing);
+    if(board.style.getPropertyValue?.('--timeline-grid-offset')!==gridOffset) board.style.setProperty('--timeline-grid-offset',gridOffset);
   }
   for(const tick of lane.querySelectorAll('[data-tick-time]')) {
     const tickTime=Number(tick.dataset.tickTime),fraction=(tickTime-at)/span;
-    tick.style.left=liveTrack?`${rulerPixelPosition(fraction*width,pixelRatio,true)}px`:`${fraction*100}%`;
+    const left=liveTrack?`${rulerPixelPosition(fraction*width,pixelRatio,true)}px`:`${fraction*100}%`;
+    if(tick.style.left!==left) tick.style.left=left;
     tick.classList.toggle('edge-right',fraction>.9);
-    tick.hidden=fraction<0 || fraction>1;
+    const hidden=fraction<0 || fraction>1;
+    if(tick.hidden!==hidden) tick.hidden=hidden;
     const isMajor=tick.classList.contains('ruler-major');
-    tick.style.visibility=isMajor && (fraction>.9 || (liveTrack && Math.abs(fraction-liveMarkerFraction)<.055))?'hidden':'';
+    const visibility=isMajor && (fraction>.9 || (liveTrack && Math.abs(fraction-liveMarkerFraction)<.055))?'hidden':'';
+    if(tick.style.visibility!==visibility) tick.style.visibility=visibility;
   }
-  const now=lane.querySelector('.now-marker');if(now) now.style.left=`${liveMarkerFraction*100}%`;
+  const now=lane.querySelector('.now-marker');if(now && now.style.left!==`${liveMarkerFraction*100}%`) now.style.left=`${liveMarkerFraction*100}%`;
 }
 function revealLiveMarker(board,ruler) {
   const viewport=board.getBoundingClientRect(),lane=ruler.getBoundingClientRect();
@@ -794,15 +799,123 @@ function selectTimelineMessage(message) {
   if(!message)return;
   activeChannel=message[0];selected=message;setCuePoint();syncComposer();
 }
-function timeline() {
+function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets}) {
+  let nextPlaybackBoundary=Infinity;
+  function renderTrack({lane,i,kind,rowHeight,clipInset},rowIndex) {
+    const laneWidth=laneWidths[rowIndex];
+    const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
+    if(timedPlayback && laneWidth>0) for(const message of trackMessages(i)) {
+      const entry=message[1]-span,exit=message[1]+bubbleWidth/laneWidth*span;
+      if(entry>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,entry);
+      if(exit>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,exit);
+    }
+    const messages=trackMessages(i).filter(m=>m[1]>=start-(bubbleWidth/laneWidth)*span && m[1]<start+span);
+    const placed=messages.map(message=>{
+      const x=(message[1]-start)/span*laneWidth;
+      const left=x;
+      return {message,x,left,right:left+bubbleWidth};
+    }).sort((a,b)=>a.left-b.left || a.message[1]-b.message[1] || (a.message[4]??0)-(b.message[4]??0));
+    const layout=layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,messageStacking==='grouped');
+    const {items:renderItems,dense,stackCount}=layout,stackGap=messageStacking==='individual'?0:8;
+    if(layout.rowHeight!==rowHeight){rowHeight=layout.rowHeight;lane.parentElement.style.height=`${rowHeight}px`;lane.parentElement.style.minHeight=`${rowHeight}px`;lane.style.setProperty('--track-row-height',`${rowHeight}px`);}
+    const overlay=clipInset===0&&messageStacking==='individual';
+    const clipHeight=timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay);lane.style.setProperty('--track-clip-height',`${clipHeight}px`);
+    const stackClips=[];
+    let renderOrder=0;
+    const clipFragment=document.createDocumentFragment(), orderedClips=[];
+    const oldClips=[...lane.querySelectorAll('.clip')], reusable=new Map();
+    for(const clip of oldClips) {const key=clip.dataset.timelineKey;if(!reusable.has(key)) reusable.set(key,[]);reusable.get(key).push(clip);}
+    for(const {message:m,x,stack:originalStack,messages:group} of renderItems) {
+      const stack=dense?0:originalStack;
+      const key=`${i}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
+      const b=reusable.get(key)?.shift()||element('button','','clip');
+      const contentChanged=!b.messages || b.messages.length!==group.length || b.messages.some((message,index)=>message!==group[index]);
+      b.messages=group;b.visibleMessages=group;
+      if(contentChanged) renderTimelineClipContent(b,m);
+      b.classList.toggle('dm-failed',kind==='dm' && m[7]===true && m[5]==='Failed');
+      if(kind==='channel' && String(m[2] || '').trim()) {
+        // RemoteTerm hashes the name: fallback identity into a stable hue.
+        const hue=senderHue(m[2]);
+        b.style.setProperty('--bubble-color',`hsl(${hue} 65% 50%)`);
+        b.style.setProperty('--bubble-ink',hueInk(hue));
+      }
+      b.style.height=`${clipHeight}px`;
+      b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
+      b.style.top=`${clipInset}px`;b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
+      b.dataset.timelineKey=`${i}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
+      b.dataset.stack=String(stack);
+      const previous=oldPositions?.get(b.dataset.timelineKey);
+      if(liveTrack && hadTimeline && previous===undefined) b.classList.add('live-enter');
+      if(animateFollow && hadTimeline && previousSpan===span && (previous!==undefined || start!==previousStart)) {
+        b.style.left=`${previous!==undefined?previous:(m[1]-previousStart)/previousSpan*laneWidth}px`;
+        followTargets.push([b,`${(m[1]-start)/span*100}%`]);
+      }
+      b.title=group.length>1?`${group.length} messages — open and use Previous/Next` : m[3];b.setAttribute('aria-current',String(group.includes(selected)));
+      if(!b.timelineHandlersInstalled) {
+      b.timelineHandlersInstalled=true;
+      let longPressTimer=0, touchDoubleTapTimer=0, lastTouchAt=0, clickTimer=0, pressPointer=null, pressX=0, pressY=0;
+      const cancelLongPress=()=>{if(longPressTimer){clearTimeout(longPressTimer);longPressTimer=0;}pressPointer=null;};
+      b.addEventListener('pointerdown',e=>{
+        if(e.button!==0 && e.pointerType!=='touch') return;
+        cancelLongPress();b.longPressTriggered=false;
+        pressPointer=e.pointerId;pressX=e.clientX;pressY=e.clientY;
+        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;showMessageActionsBubble(b.renderedMessage,b);},550);
+      });
+      b.addEventListener('pointermove',e=>{if(e.pointerId===pressPointer && Math.hypot(e.clientX-pressX,e.clientY-pressY)>8) cancelLongPress();});
+      b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
+      b.addEventListener('pointercancel',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
+      b.addEventListener('pointerleave',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
+      b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;if(b.visibleMessages.length>1)openMessageReader(b.renderedMessage);else showMessageActionsBubble(b.renderedMessage,b);}});
+      b.onclick=()=>{
+        if(b.longPressTriggered){b.longPressTriggered=false;return;}
+        if(!singleClickEnabled && !doubleClickEnabled) return;
+        const select=()=>selectTimelineMessage(b.renderedMessage);
+        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;if(doubleClickEnabled){if(b.visibleMessages.length>1)openMessageReader(b.renderedMessage);else showMessageActionsBubble(b.renderedMessage,b);return;}}
+        if(doubleClickEnabled) clickTimer=window.setTimeout(()=>{clickTimer=0;if(singleClickEnabled) selectTimelineMessage(b.renderedMessage);},280);
+        else if(singleClickEnabled) select();
+      };
+      }
+      orderedClips.push(b);
+      if(!reusable.size) clipFragment.append(b);
+      (stackClips[stack] ||= []).push(b);
+    }
+    if(!reusable.size) lane.replaceChildren(clipFragment);
+    else {
+      const keep=new Set(orderedClips);
+      for(const clip of oldClips) if(!keep.has(clip)) clip.remove();
+      let next=lane.firstElementChild;
+      for(const clip of orderedClips) {
+        if(clip===next) next=next.nextElementSibling;
+        else lane.insertBefore(clip,next);
+      }
+    }
+    return {stackClips,rowHeight,clipInset,stackGap};
+  }
+  return {renderTrack,nextBoundary:()=>nextPlaybackBoundary};
+}
+function moveCachedTimelinePan() {
+  const layout=timelinePanLayout, board=$('board');
+  if(!layout || layout.board!==board || liveTrack || followLive || layout.span!==span || board.clientWidth!==layout.width || window.innerWidth!==layout.viewportWidth) return false;
+  if(layout.lanes.some(({lane,width})=>lane.clientWidth!==width)) return false;
+  const changed=[];
+  for(const track of layout.lanes) if(start<=track.lower || start>=track.upper) {const pending=track.reconcile();if(pending) changed.push(pending);}
+  const heights=changed.map(track=>track.measure());
+  changed.forEach((track,index)=>track.position(heights[index]));
+  syncRulerTicks(layout.ruler);
+  updatePlaybackMarkers();
   timedPlaybackLayout=null;
+  for(const {lane,width,baseStart} of layout.lanes) lane.style.setProperty('--timeline-pan-x',`${(baseStart-start)/span*width}px`);
+  return true;
+}
+function timeline() {
+  if(arguments[0]==='pan' && moveCachedTimelinePan()) return;
+  timedPlaybackLayout=null; timelinePanLayout=null;
   const board = $('board'), left = board.scrollLeft, top = board.scrollTop;
   const mobileTracks=window.matchMedia('(max-width:580px)').matches;
   lastTrackMobile=mobileTracks;
-  // Prior positions are only used for live/follow animations; measuring every clip
-  // on each timed-playback redraw otherwise forces unnecessary layout reads.
   const timedPlayback=playbackRunning && playbackSpeed!=='jump' && !liveTrack && !followLive;
-  const oldPositions=timedPlayback ? new Map() : new Map([...board.querySelectorAll('.clip[data-timeline-key],.tick[data-timeline-key]')].map(el=>[el.dataset.timelineKey,el.offsetLeft]));
+  // Prior positions are only used for live/follow animations.
+  const oldPositions=liveTrack || followLive ? new Map([...board.querySelectorAll('.clip[data-timeline-key],.tick[data-timeline-key]')].map(el=>[el.dataset.timelineKey,el.offsetLeft+(parseFloat(el.parentElement?.style.getPropertyValue('--timeline-pan-x'))||0)])) : null;
   const previousStart=start, previousSpan=span, hadTimeline=!!board.querySelector('.row[data-track-key]');
   const animateFollow=followLive && !liveTrack;
   if(liveTrack) start=Date.now()/1000-span*liveMarkerFraction;
@@ -928,83 +1041,11 @@ function timeline() {
     return {lane,i,kind,rowHeight,clipInset};
   });
   const laneWidths=trackRows.map(({lane})=>lane.clientWidth);
-  let nextPlaybackBoundary=Infinity;
-  const stackLayouts=trackRows.map(({lane,i,kind,rowHeight,clipInset},rowIndex) => {
-    const laneWidth=laneWidths[rowIndex];
-    const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
-    if(timedPlayback && laneWidth>0) for(const message of trackMessages(i)) {
-      const entry=message[1]-span,exit=message[1]+bubbleWidth/laneWidth*span;
-      if(entry>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,entry);
-      if(exit>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,exit);
-    }
-    const messages=trackMessages(i).filter(m=>m[1]>=start-(bubbleWidth/laneWidth)*span && m[1]<start+span);
-    const placed=messages.map(message=>{
-      const x=(message[1]-start)/span*laneWidth;
-      const left=x;
-      return {message,x,left,right:left+bubbleWidth};
-    }).sort((a,b)=>a.left-b.left || a.message[1]-b.message[1] || (a.message[4]??0)-(b.message[4]??0));
-    const layout=layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,messageStacking==='grouped');
-    const {items:renderItems,dense,stackCount}=layout,stackGap=messageStacking==='individual'?0:8;
-    if(layout.rowHeight!==rowHeight){rowHeight=layout.rowHeight;lane.parentElement.style.height=`${rowHeight}px`;lane.parentElement.style.minHeight=`${rowHeight}px`;lane.style.setProperty('--track-row-height',`${rowHeight}px`);}
-    const overlay=clipInset===0&&messageStacking==='individual';
-    const clipHeight=timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay);lane.style.setProperty('--track-clip-height',`${clipHeight}px`);
-    const stackClips=[];
-    let renderOrder=0;
-    const clipFragment=document.createDocumentFragment();
-    for(const {message:m,x,stack:originalStack,messages:group} of renderItems) {
-      const stack=dense?0:originalStack;
-      const b=element('button','','clip');
-      b.messages=group;b.visibleMessages=group;
-      renderTimelineClipContent(b,m);
-      b.classList.toggle('dm-failed',kind==='dm' && m[7]===true && m[5]==='Failed');
-      if(kind==='channel' && String(m[2] || '').trim()) {
-        // RemoteTerm hashes the name: fallback identity into a stable hue.
-        const hue=senderHue(m[2]);
-        b.style.setProperty('--bubble-color',`hsl(${hue} 65% 50%)`);
-        b.style.setProperty('--bubble-ink',hueInk(hue));
-      }
-      b.style.height=`${clipHeight}px`;
-      b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
-      b.style.top=`${clipInset}px`;b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
-      b.dataset.timelineKey=`${i}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
-      b.dataset.stack=String(stack);
-      const previous=oldPositions.get(b.dataset.timelineKey);
-      if(liveTrack && hadTimeline && previous===undefined) b.classList.add('live-enter');
-      if(animateFollow && hadTimeline && previousSpan===span && (previous!==undefined || start!==previousStart)) {
-        b.style.left=`${previous!==undefined?previous:(m[1]-previousStart)/previousSpan*laneWidth}px`;
-        followTargets.push([b,`${(m[1]-start)/span*100}%`]);
-      }
-      b.title=group.length>1?`${group.length} messages — open and use Previous/Next` : m[3];b.setAttribute('aria-current',String(group.includes(selected)));
-      let longPressTimer=0, touchDoubleTapTimer=0, lastTouchAt=0, clickTimer=0, pressPointer=null, pressX=0, pressY=0;
-      const cancelLongPress=()=>{if(longPressTimer){clearTimeout(longPressTimer);longPressTimer=0;}pressPointer=null;};
-      b.addEventListener('pointerdown',e=>{
-        if(e.button!==0 && e.pointerType!=='touch') return;
-        cancelLongPress();b.longPressTriggered=false;
-        pressPointer=e.pointerId;pressX=e.clientX;pressY=e.clientY;
-        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;showMessageActionsBubble(b.renderedMessage,b);},550);
-      });
-      b.addEventListener('pointermove',e=>{if(e.pointerId===pressPointer && Math.hypot(e.clientX-pressX,e.clientY-pressY)>8) cancelLongPress();});
-      b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
-      b.addEventListener('pointercancel',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
-      b.addEventListener('pointerleave',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
-      b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;if(b.visibleMessages.length>1)openMessageReader(b.renderedMessage);else showMessageActionsBubble(b.renderedMessage,b);}});
-      b.onclick=()=>{
-        if(b.longPressTriggered){b.longPressTriggered=false;return;}
-        if(!singleClickEnabled && !doubleClickEnabled) return;
-        const select=()=>selectTimelineMessage(b.renderedMessage);
-        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;if(doubleClickEnabled){if(b.visibleMessages.length>1)openMessageReader(b.renderedMessage);else showMessageActionsBubble(b.renderedMessage,b);return;}}
-        if(doubleClickEnabled) clickTimer=window.setTimeout(()=>{clickTimer=0;if(singleClickEnabled) selectTimelineMessage(b.renderedMessage);},280);
-        else if(singleClickEnabled) select();
-      };
-      clipFragment.append(b);
-      (stackClips[stack] ||= []).push(b);
-    }
-    lane.append(clipFragment);
-    return {stackClips,rowHeight,clipInset,stackGap};
-  });
+  const renderer=createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets});
+  const renderTrack=renderer.renderTrack;
+  const stackLayouts=trackRows.map(renderTrack);
   const measuredStacks=stackLayouts.map(({stackClips})=>stackClips.map(clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)));
-  stackLayouts.forEach(({stackClips,rowHeight,clipInset,stackGap},rowIndex) => {
-    const stackHeights=measuredStacks[rowIndex];
+  function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap},stackHeights) {
     let stackTop=clipInset, spacingScale=1;
     for(const height of stackHeights) {
       const offset=stackTop-clipInset;
@@ -1016,8 +1057,33 @@ function timeline() {
       for(const clip of stackClips[stack]||[]) clip.style.top=`${clipInset+(stackTop-clipInset)*spacingScale}px`;
       stackTop+=stackHeights[stack]+stackGap;
     }
-  });
-  if(timedPlayback && trackRows.every((_,i)=>laneWidths[i]>0)) timedPlaybackLayout={board,start,span,nextBoundary:nextPlaybackBoundary,width:board.clientWidth,viewportWidth:window.innerWidth,lanes:trackRows.map(({lane},i)=>({lane,width:laneWidths[i]}))};
+  }
+  stackLayouts.forEach((layout,index)=>positionTrackStacks(layout,measuredStacks[index]));
+  if(!liveTrack && !followLive && trackRows.every((_,i)=>laneWidths[i]>0)) {
+    const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
+    const lanes=trackRows.map(({lane,i},index)=>{
+      const width=laneWidths[index]; let lower=-Infinity,upper=Infinity;
+      for(const message of trackMessages(i)) for(const boundary of [message[1]-span,message[1]+bubbleWidth/width*span]) {
+        if(boundary<=start) lower=Math.max(lower,boundary);
+        if(boundary>=start) upper=Math.min(upper,boundary);
+      }
+      lane.classList.add('timeline-pan-cache');
+      const cached={lane,width,lower,upper,baseStart:start};
+      cached.reconcile=()=>{
+        const layout=renderTrack(trackRows[index],index);
+        cached.baseStart=start;
+        cached.lower=-Infinity;cached.upper=Infinity;
+        for(const message of trackMessages(i)) for(const boundary of [message[1]-span,message[1]+bubbleWidth/width*span]) {
+          if(boundary<=start) cached.lower=Math.max(cached.lower,boundary);
+          if(boundary>=start) cached.upper=Math.min(cached.upper,boundary);
+        }
+        return {measure:()=>layout.stackClips.map(clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)),position:heights=>positionTrackStacks(layout,heights)};
+      };
+      return cached;
+    });
+    timelinePanLayout={board,ruler,span,width:board.clientWidth,viewportWidth:window.innerWidth,lanes};
+  }
+  if(timedPlayback && trackRows.every((_,i)=>laneWidths[i]>0)) timedPlaybackLayout={board,start,span,nextBoundary:renderer.nextBoundary(),width:board.clientWidth,viewportWidth:window.innerWidth,lanes:trackRows.map(({lane},i)=>({lane,width:laneWidths[i]}))};
   board.scrollLeft=left;
   if(liveTrack) revealLiveMarker(board,ruler);
   board.scrollTop=top;
@@ -1081,7 +1147,8 @@ function updateLiveFrame() {
   }));
   if(ruler) syncRulerTicks(ruler);
   for(const {lane,width,clips} of measuredLanes) {
-    lane.style.setProperty('--live-marker-right',`${Math.max(0,(1-liveMarkerFraction)*width)}px`);
+    const markerRight=`${Math.max(0,(1-liveMarkerFraction)*width)}px`;
+    if(lane.style.getPropertyValue?.('--live-marker-right')!==markerRight) lane.style.setProperty('--live-marker-right',markerRight);
     for(const {clip,width:clipWidth} of clips) {
       const visible=clip.messages.filter(m=>m[1]>=start-clipWidth/width*span && m[1]<now);
       if(clip.hidden===!!visible.length) clip.hidden=!visible.length;
@@ -1249,11 +1316,16 @@ document.addEventListener('webkitfullscreenchange',updateFullscreenButton);
 updateFullscreenButton();
 const board = $('board');
 board.addEventListener('scroll',()=>{if(!liveTrack && !Number.isFinite(playheadTime)) updateTimeReadout();},{passive:true});
+let wheelPanFrame=0, wheelPanStart, wheelPanSpan;
 function panTimelinePixels(deltaPixels,width) {
   if(!Number.isFinite(deltaPixels) || !Number.isFinite(width) || width<=0 || !deltaPixels) return;
   if(followLive || liveTrack) {followLive=false;liveTrack=false;liveLastSecond=-1;syncTrackingControls();}
   start+=deltaPixels/width*span;
-  timeline();
+  wheelPanStart=start;wheelPanSpan=span;
+  if(!wheelPanFrame) wheelPanFrame=requestAnimationFrame(()=>{
+    wheelPanFrame=0;
+    if(start===wheelPanStart && span===wheelPanSpan) timeline('pan');
+  });
 }
 board.addEventListener('wheel', e => {
   const lane=e.target.closest('.lane');
@@ -1583,7 +1655,7 @@ board.addEventListener('pointermove', e => {
   start = drag.start - delta * span / drag.width;
   if(!drag.renderFrame) {
     const state=drag;
-    state.renderFrame=requestAnimationFrame(()=>{state.renderFrame=0;timeline();});
+    state.renderFrame=requestAnimationFrame(()=>{state.renderFrame=0;timeline('pan');});
   }
 });
 function endDrag(e) {
@@ -1613,7 +1685,7 @@ function endDrag(e) {
   if(drag.renderFrame) {
     cancelAnimationFrame(drag.renderFrame);
     drag.renderFrame=0;
-    timeline();
+    timeline('pan');
   }
   if (e.type === 'pointerup' && !drag.moved && !drag.liveMarker) {
     if(drag.channel !== undefined) {
