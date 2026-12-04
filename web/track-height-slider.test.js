@@ -5,7 +5,7 @@ const app=fs.readFileSync(__dirname+'/app.js','utf8');
 test('toolbar has a vertical height slider with no adjacent value text',()=>{
   const group=html.match(/<div class="control-group control-group--track-height"[^>]*>[\s\S]*?<\/div>/);
   assert.ok(group,'track height control group exists');
-  assert.match(group[0],/<input id="trackHeightSlider" type="range" min="1" max="15" step="1"[^>]*aria-label="Track height in lines"/);
+  assert.match(group[0],/<input id="trackHeightSlider" type="range" min="1" max="40" step="1"[^>]*aria-label="Track height in lines"/);
   assert.match(html,/#trackHeightSlider\s*\{[^}]*padding:\s*0/);
   assert.doesNotMatch(group[0],/<output id="trackHeightLevel"/);
   assert.match(group[0],/class="track-height-icon"[^>]*>\s*<svg[^>]*aria-hidden="true"/);

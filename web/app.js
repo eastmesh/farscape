@@ -10,10 +10,10 @@ const TRACK_HEIGHT_LINES_STORAGE = 'meshcore.timeline.track-height-lines.v2';
 const TRACK_HEIGHT_OVERRIDES_STORAGE = 'meshcore.timeline.track-heights.v1';
 function legacyTrackHeightLines(scale) {
   if(!Number.isFinite(scale) || scale<.5 || scale>3) return 5;
-  return scale===.5 ? 1 : Math.max(1,Math.min(15,Math.round(scale*5)));
+  return scale===.5 ? 1 : Math.max(1,Math.round(scale*5));
 }
 function normalizeTrackHeight(lines) {
-  return Number.isFinite(Number(lines))?Math.max(1,Math.min(15,Math.round(Number(lines)))):1;
+  return Number.isFinite(Number(lines))?Math.max(1,Math.round(Number(lines))):1;
 }
 function resolveTrackHeight(overrides,key,fallback) {
   return Object.prototype.hasOwnProperty.call(overrides,key)?normalizeTrackHeight(overrides[key]):normalizeTrackHeight(fallback);
@@ -73,13 +73,13 @@ try {
 } catch {}
 try {
   const saved=localStorage.getItem(TRACK_HEIGHT_LINES_STORAGE);
-  if(saved!==null && /^\d+$/.test(saved)) trackHeightLines=Math.max(1,Math.min(15,Number(saved)));
+  if(saved!==null && /^\d+$/.test(saved)) trackHeightLines=Math.max(1,Number(saved));
   else {
     const legacy=localStorage.getItem(TRACK_HEIGHT_STORAGE);
     if(legacy!==null) trackHeightLines=legacyTrackHeightLines(Number(legacy));
   }
 } catch {}
-try {const saved=JSON.parse(localStorage.getItem(TRACK_HEIGHT_OVERRIDES_STORAGE)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))trackHeightOverrides=Object.fromEntries(Object.entries(saved).filter(([k,v])=>typeof k==='string'&&/^(channel|dm|room)(-stable)?:[A-Za-z0-9:_-]+$/.test(k)&&Number.isInteger(v)&&v>=1&&v<=15));}catch{}
+try {const saved=JSON.parse(localStorage.getItem(TRACK_HEIGHT_OVERRIDES_STORAGE)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))trackHeightOverrides=Object.fromEntries(Object.entries(saved).filter(([k,v])=>typeof k==='string'&&/^(channel|dm|room)(-stable)?:[A-Za-z0-9:_-]+$/.test(k)&&Number.isInteger(v)&&v>=1));}catch{}
 function readableInk(r,g,b) {
   const linear=v=>{v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4};
   const luminance=0.2126*linear(r)+0.7152*linear(g)+0.0722*linear(b);
@@ -960,7 +960,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       if(contentChanged) renderTimelineClipContent(b,m);
       b.classList.toggle('dm-failed',kind==='dm' && m[7]===true && m[5]==='Failed');
       setSenderBubbleColor(b.style,kind,m,contactPreferenceIds.get(i));
-      b.style.height=`${clipHeight}px`;
+      b.style.height='';
       b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
       b.style.top=`${clipInset}px`;b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
       b.dataset.timelineKey=`${i}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
@@ -1096,7 +1096,7 @@ function timeline() {
       heightControls.hidden=!showTrackHeightButtons;
       const trackLines=getTrackHeightLines(kind,i);
       const decrease=element('button','−','track-height-decrease'),increase=element('button','+','track-height-increase');
-      decrease.type=increase.type='button';decrease.disabled=trackLines<=1;increase.disabled=trackLines>=15;
+      decrease.type=increase.type='button';decrease.disabled=trackLines<=1;increase.disabled=false;
       decrease.title=`Make ${label} track shorter`;increase.title=`Make ${label} track taller`;
       decrease.setAttribute('aria-label',`Decrease ${label} track height; currently ${trackLines} lines`);increase.setAttribute('aria-label',`Increase ${label} track height; currently ${trackLines} lines`);
       decrease.onclick=e=>{e.stopPropagation();setTrackHeight(kind,i,trackLines-1);};increase.onclick=e=>{e.stopPropagation();setTrackHeight(kind,i,trackLines+1);};
@@ -1107,7 +1107,7 @@ function timeline() {
       const resize=element('div','','track-resize-edge');
       const lines=getTrackHeightLines(kind,i);
       resize.setAttribute('role','separator');resize.setAttribute('aria-orientation','horizontal');resize.setAttribute('tabindex','0');
-      resize.setAttribute('aria-label',`Resize ${label} timeline track`);resize.setAttribute('aria-valuemin','1');resize.setAttribute('aria-valuemax','15');resize.setAttribute('aria-valuenow',String(lines));resize.setAttribute('aria-valuetext',`${lines} lines`);
+      resize.setAttribute('aria-label',`Resize ${label} timeline track`);resize.setAttribute('aria-valuemin','1');resize.setAttribute('aria-valuenow',String(lines));resize.setAttribute('aria-valuetext',`${lines} lines`);
       resize.title=`Drag to resize ${label}; use Up and Down arrow keys`;
       resize.onkeydown=e=>{if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();setTrackHeight(kind,i,lines+(e.key==='ArrowDown'?1:-1));};
       header.append(resize);
@@ -1776,11 +1776,11 @@ function previewTrackResize(state,lines) {
   lane.style.setProperty('--track-clip-height',`${clipHeight}px`);
   const available=height-2*clipInset,step=clipHeight+stackGap;
   const scale=stackCount>1?Math.min(1,Math.max(0,(available-clipHeight)/((stackCount-1)*step))):1;
-  clips.forEach((clip,index)=>{clip.style.height=`${clipHeight}px`;clip.style.top=`${clipInset+stacks[index]*step*scale}px`;});
+  clips.forEach((clip,index)=>{clip.style.height='';clip.style.top=`${clipInset+stacks[index]*step*scale}px`;});
   const value=row.querySelector('.track-height-value');if(value)value.textContent=`${lines}L`;
   const decrease=row.querySelector('.track-height-decrease'),increase=row.querySelector('.track-height-increase');
   if(decrease){decrease.disabled=lines<=1;decrease.setAttribute('aria-label',`Decrease track height; currently ${lines} lines`);}
-  if(increase){increase.disabled=lines>=15;increase.setAttribute('aria-label',`Increase track height; currently ${lines} lines`);}
+  if(increase){increase.disabled=false;increase.setAttribute('aria-label',`Increase track height; currently ${lines} lines`);}
   const handle=row.querySelector('.track-resize-edge');if(handle){handle.setAttribute('aria-valuenow',String(lines));handle.setAttribute('aria-valuetext',`${lines} lines`);}
   state.currentLines=lines;
 }
