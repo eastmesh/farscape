@@ -60,14 +60,18 @@ body>header .view-nav button{white-space:nowrap}
 #playheadTimeDisplay[data-clock-style="flip"] .clock-digit{display:inline-block;min-width:.62em;text-align:center;border-radius:2px;background:linear-gradient(#3b424a 0 47%,#111 48% 52%,#292f35 53%);color:#fff;box-shadow:0 1px 2px #0009}
 #playheadTimeDisplay[data-clock-style="terminal"]{color:inherit;text-shadow:0 0 5px currentColor;font-weight:400}
 #playheadTimeDisplay[data-clock-style="minimal"]{font-family:Ubuntu,sans-serif;font-weight:400;letter-spacing:.04em;color:inherit}
-#playheadTimeDisplay[data-clock-style="led"]{gap:2px;color:#ff4a3d;font-weight:500}
-#playheadTimeDisplay[data-clock-style="led"] .clock-digit{display:inline-block;width:.62em;height:1em}
+#playheadTimeDisplay[data-clock-style="led"]{gap:3px;align-items:center;color:#ff3b30}
+#playheadTimeDisplay[data-clock-style="led"] .clock-digit{display:inline-block;width:auto;height:1.15em;aspect-ratio:5/7}
+#playheadTimeDisplay[data-clock-style="led"] .clock-digit:has(.led-off circle:nth-child(2n+1):last-child) {aspect-ratio:1/7}
 #playheadTimeDisplay[data-clock-style="led"] svg{display:block;width:100%;height:100%;overflow:visible}
-#playheadTimeDisplay[data-clock-style="led"] .seg-on{fill:currentColor;filter:drop-shadow(0 0 2px currentColor) drop-shadow(0 0 5px color-mix(in srgb,currentColor 70%,transparent))}
-#playheadTimeDisplay[data-clock-style="led"] .seg-off{fill:currentColor;opacity:.1}
+#playheadTimeDisplay[data-clock-style="led"] .led-off circle:not(.led-shine){fill:currentColor;fill-opacity:.16;stroke:#000;stroke-opacity:.55;stroke-width:.5}
+#playheadTimeDisplay[data-clock-style="led"] .led-on{filter:drop-shadow(0 0 1.5px currentColor) drop-shadow(0 0 4px color-mix(in srgb,currentColor 65%,transparent))}
+#playheadTimeDisplay[data-clock-style="led"] .led-on circle:not(.led-shine){fill:currentColor;stroke:#fff;stroke-opacity:.35;stroke-width:.5}
+#playheadTimeDisplay[data-clock-style="led"] .led-shine{fill:#fff}
+#playheadTimeDisplay[data-clock-style="led"] .led-on .led-shine{fill-opacity:.75}
+#playheadTimeDisplay[data-clock-style="led"] .led-off .led-shine{fill-opacity:.18}
 #playheadTimeDisplay[data-clock-style="led"] .clock-glyph:not(.clock-digit){text-shadow:0 0 5px currentColor}
-#playheadClock:has(#playheadTimeDisplay[data-clock-style="led"]){background:#120907;border-color:#4a1d18}
-#playheadClock.live:has(#playheadTimeDisplay[data-clock-style="led"]){background:#1c0b09}
+html #controls #playheadClock:has(#playheadTimeDisplay[data-clock-style="led"]),html #controls #playheadClock.live:has(#playheadTimeDisplay[data-clock-style="led"]){background:#0c0606!important;border-color:#3a1815!important;box-shadow:inset 0 1px 4px #000}
 #playheadTimeDisplay[data-clock-color] , #playheadTimeDisplay[data-clock-color] .clock-glyph{color:var(--clock-ink)!important}
 #playheadTimeDisplay .playhead-milliseconds{font:inherit;font-size:50%;letter-spacing:inherit;color:inherit;vertical-align:baseline}
 /* Styled clocks use a matched palette surface and ink, including transparent themes. */

@@ -211,6 +211,21 @@ function renderPlayheadTime(output,text,milliseconds) {
   output.append(document.createTextNode(text.slice(0,match.index)),fraction,document.createTextNode(text.slice(match.index+match[0].length)));
 }
 // Reuse digit nodes during playback; only changed glyphs are updated.
+// LED face: 5x7 matrix of round 5mm LED lenses; unlit lenses stay visible as dim domes.
+const LED_FONT=[['01110','10001','10011','10101','11001','10001','01110'],['00100','01100','00100','00100','00100','00100','01110'],['01110','10001','00001','00010','00100','01000','11111'],['11110','00001','00001','01110','00001','00001','11110'],['00010','00110','01010','10010','11111','00010','00010'],['11111','10000','11110','00001','00001','10001','01110'],['00110','01000','10000','11110','10001','10001','01110'],['11111','00001','00010','00100','01000','01000','01000'],['01110','10001','10001','01110','10001','10001','01110'],['01110','10001','10001','01111','00001','00010','01100']];
+const LED_COLON=['0','0','1','0','1','0','0'];
+function ledGlyph(rows) {
+  const ns='http://www.w3.org/2000/svg',cols=rows[0].length,svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox',`0 0 ${cols*6} 42`);svg.setAttribute('aria-hidden','true');
+  const off=document.createElementNS(ns,'g'),on=document.createElementNS(ns,'g');off.setAttribute('class','led-off');on.setAttribute('class','led-on');
+  rows.forEach((row,y)=>{for(let x=0;x<cols;x++){
+    const lit=row[x]==='1',cx=x*6+3,cy=y*6+3,dome=document.createElementNS(ns,'circle'),shine=document.createElementNS(ns,'circle');
+    dome.setAttribute('cx',cx);dome.setAttribute('cy',cy);dome.setAttribute('r','2.5');
+    shine.setAttribute('cx',cx-.7);shine.setAttribute('cy',cy-.8);shine.setAttribute('r','.8');shine.setAttribute('class','led-shine');
+    (lit?on:off).append(dome,shine);
+  }});
+  svg.append(off,on);return svg;
+}
 function renderStyledPlayhead(output,text,milliseconds) {
   if(playbackClockStyle==='classic') { renderPlayheadTime(output,text,milliseconds); return; }
   const fraction=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
@@ -236,12 +251,12 @@ function renderStyledPlayhead(output,text,milliseconds) {
     // adjacent mathematical digit sets; modulo ten handles both cases.
     let value=0;
     if(digit) { let code=ch.codePointAt(0); while(code>0 && /^\p{Decimal_Number}$/u.test(String.fromCodePoint(code-1))) { code--; value++; } value%=10; }
-    if((playbackClockStyle==='seven-segment'||playbackClockStyle==='led') && digit) {
+    if(playbackClockStyle==='led' && (digit||ch===':')) {
+      node.replaceChildren(ledGlyph(digit?LED_FONT[value]:LED_COLON)); node.classList.add('clock-digit');
+    } else if(playbackClockStyle==='seven-segment' && digit) {
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('viewBox','0 0 16 24'); svg.setAttribute('aria-hidden','true');
-      // LED faces draw every segment: unlit ones stay as a dim ghost behind the lit ones.
-      if(playbackClockStyle==='led') for(const segment of 'abcdefg') { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); polygon.setAttribute('class',patterns[value].includes(segment)?'seg-on':'seg-off'); svg.append(polygon); }
-      else for(const segment of patterns[value]) { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); svg.append(polygon); }
+      for(const segment of patterns[value]) { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); svg.append(polygon); }
       node.replaceChildren(svg); node.classList.add('clock-digit');
     } else { node.textContent=ch; node.classList.toggle('clock-digit',digit); }
   });
