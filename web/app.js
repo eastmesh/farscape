@@ -87,15 +87,24 @@ function senderHue(name) {
 }
 function trackKey(kind,id) { return `${kind}:${id}`; }
 function trackColor(kind,id) {
-  const stable=kind==='channel' && channelPreferenceIds.get(id);
-  const color=(stable && trackColorOverrides[`channel-stable:${stable}`]) || trackColorOverrides[trackKey(kind,id)];
-  return typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color) ? color : colors[Math.abs(Number(id)||0)%colors.length];
+  const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
+  const color=(stable && trackColorOverrides[`${kind}-stable:${stable}`]) || (kind==='channel'?trackColorOverrides[trackKey(kind,id)]:null);
+  if(typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)) return color;
+  if(kind==='dm' || kind==='room') {
+    const identity=String(stable || trackKey(kind,id));let hash=2166136261;
+    for(let i=0;i<identity.length;i++) hash=Math.imul(hash^identity.charCodeAt(i),16777619);
+    const hue=(hash>>>0)%360, s=.62, l=.62, a=s*Math.min(l,1-l);
+    const component=n=>Math.round(255*(l-a*Math.max(-1,Math.min((n+hue/30)%12-3,9-(n+hue/30)%12,1)))).toString(16).padStart(2,'0');
+    return `#${component(0)}${component(8)}${component(4)}`;
+  }
+  return colors[Math.abs(Number(id)||0)%colors.length];
 }
 function applyTrackColor(kind,id,color,persist=false) {
   if(!/^#[0-9a-f]{6}$/i.test(color)) return;
   const key=trackKey(kind,id);
-  const stable=kind==='channel' && channelPreferenceIds.get(id);
-  trackColorOverrides[stable?`channel-stable:${stable}`:key]=color;
+  const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
+  if(kind!=='channel' && !stable) return;
+  trackColorOverrides[stable?`${kind}-stable:${stable}`:key]=color;
   if(persist) try { localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides)); } catch {}
   for(const row of $('board').querySelectorAll('.row[data-track-key]')) if(row.dataset.trackKey===key) {row.style.setProperty('--track',color);row.style.setProperty('--track-ink',trackInk(color));}
   const current=contacts.get(channel());
@@ -1058,7 +1067,7 @@ function timeline() {
       palettePath.setAttribute('d','M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h3.5A5.5 5.5 0 0 0 21 7.5 9 9 0 0 0 12 3Z M7.5 9h.01 M10 6.5h.01 M15 7h.01 M17 10.5h.01');
       paletteIcon.append(palettePath);colorButton.append(paletteIcon);
       colorButton.type='button';colorButton.title=`Change track color: ${label}`;colorButton.setAttribute('aria-label',`Change track color: ${label}`);
-      colorButton.onclick=e=>{e.stopPropagation();if(kind==='channel')openChannelSettings(i,label);else picker.click();};
+      colorButton.onclick=e=>{e.stopPropagation();if(kind==='channel')openChannelSettings(i,label);else openChannelSettings(i,label,kind);};
       picker.addEventListener('input',()=>applyTrackColor(kind,i,picker.value,true));
       picker.addEventListener('change',()=>applyTrackColor(kind,i,picker.value,true));
       const hide=element('button','','track-hide');
@@ -1483,22 +1492,27 @@ const channelAudioStore=window.ChannelAudio.createStore(),channelAudioDetector=w
 function unlockChannelAudio(){window.ChannelAudio.unlock().then(ready=>{if(ready){document.removeEventListener('pointerdown',unlockChannelAudio,true);document.removeEventListener('keydown',unlockChannelAudio,true);}}).catch(()=>{});}
 document.addEventListener('pointerdown',unlockChannelAudio,true);document.addEventListener('keydown',unlockChannelAudio,true);
 let channelSettingsTarget=null,channelSoundRemovePending=false;
-function openChannelSettings(id,name){
-  const key=channelPreferenceIds.get(id)||null;
-  channelSettingsTarget={id,key};channelSoundRemovePending=false;
+function openChannelSettings(id,name,kind='channel'){
+  const key=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id)||null;
+  channelSettingsTarget={id,key,kind};
+  $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance':'Direct message appearance';
+  $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=kind!=='channel');channelSoundRemovePending=false;
   $('channelSettingsName').textContent=name;
   $('channelSettingsEmoji').value=key?(channelEmojis[key]||''):'';
-  $('channelSettingsColor').value=trackColor('channel',id);
+  $('channelSettingsColor').value=trackColor(kind,id);
+  $('channelSettingsColor').disabled=$('channelSettingsSave').disabled=kind!=='channel' && !key;
   $('channelSettingsAudio').value='';
   $('channelSettingsSoundMode').value=window.ChannelAudio.soundMode(key&&channelSoundModes[key],!!(key&&channelSoundKeys[key]));
   $('channelSettingsEmoji').disabled=$('channelSettingsSoundMode').disabled=$('channelSettingsAudio').disabled=$('channelSettingsTest').disabled=$('channelSettingsRemove').disabled=!key;
-  $('channelSettingsStatus').textContent=key?(channelSoundKeys[key]?'Custom sound saved in this browser.':'Default chime available; the first interaction enables notification audio.'):'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.';
+  $('channelSettingsStatus').textContent=kind!=='channel'?(key?'Choose a colour for this conversation.':'Colour customization is unavailable until the contact identity is verified.'):key?(channelSoundKeys[key]?'Custom sound saved in this browser.':'Default chime available; the first interaction enables notification audio.'):'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.';
   $('channelSettingsDialog').showModal();
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
 $('channelSettingsColor').addEventListener('input',()=>{
   const target=channelSettingsTarget;if(!target)return;
-  applyTrackColor('channel',target.id,$('channelSettingsColor').value,true);
+  if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.key)return;
+  if(target.kind!=='channel' && contacts.get(target.id)?.kind!==target.kind)return;
+  applyTrackColor(target.kind,target.id,$('channelSettingsColor').value,true);
 });
 $('channelSettingsRemove').onclick=()=>{channelSoundRemovePending=true;$('channelSettingsAudio').value='';$('channelSettingsSoundMode').value='default';$('channelSettingsStatus').textContent='Custom sound will be removed when you save; the default chime will be used.';};
 $('channelSettingsAudio').onchange=()=>{channelSoundRemovePending=false;if($('channelSettingsAudio').files[0])$('channelSettingsSoundMode').value='custom';$('channelSettingsStatus').textContent=$('channelSettingsAudio').files[0]?'New sound selected; test it or save.':'No new sound selected.';};
@@ -1515,7 +1529,10 @@ $('channelSettingsTest').onclick=async()=>{
 };
 $('channelSettingsSave').onclick=async()=>{
   const target=channelSettingsTarget;if(!target)return;
-  if((channelPreferenceIds.get(target.id)||null)!==target.key){$('channelSettingsStatus').textContent='The channel changed while this dialog was open. Close and reopen it.';return;}
+  if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.key){$('channelSettingsStatus').textContent='The channel changed while this dialog was open. Close and reopen it.';return;}
+  if(target.kind!=='channel' && !target.key){$('channelSettingsStatus').textContent='Colour customization is unavailable until the contact identity is verified.';return;}
+  if(target.kind!=='channel' && contacts.get(target.id)?.kind!==target.kind){$('channelSettingsStatus').textContent='The conversation changed while this dialog was open. Close and reopen it.';return;}
+  if(target.kind!=='channel'){applyTrackColor(target.kind,target.id,$('channelSettingsColor').value,true);$('channelSettingsDialog').close();timeline();return;}
   const file=$('channelSettingsAudio').files[0],emoji=$('channelSettingsEmoji').value.trim(),color=$('channelSettingsColor').value,soundMode=$('channelSettingsSoundMode').value;
   $('channelSettingsSave').disabled=true;
   try{
