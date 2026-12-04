@@ -186,7 +186,11 @@ let timeFormat='24';
 try { if(localStorage.getItem('timeFormat')==='12') timeFormat='12'; } catch {}
 let clockLayout='seconds';
 try { const saved=localStorage.getItem('meshcore.timeline.clock-layout.v1'); if(['minutes','seconds','milliseconds'].includes(saved)) clockLayout=saved; } catch {}
-const playbackClockStyles=['classic','seven-segment','flip','terminal','minimal'];
+const playbackClockStyles=['classic','seven-segment','led','flip','terminal','minimal'];
+const CLOCK_COLOR_STORAGE='meshcore.timeline.clock-color.v1';
+let playbackClockColor='';
+try { const saved=localStorage.getItem(CLOCK_COLOR_STORAGE); if(/^#[0-9a-f]{6}$/i.test(saved||'')) playbackClockColor=saved.toLowerCase(); } catch {}
+function applyPlaybackClockColor(){const output=$('playheadTimeDisplay');if(!output)return;if(playbackClockColor){output.dataset.clockColor='custom';output.style.setProperty('--clock-ink',playbackClockColor);}else{delete output.dataset.clockColor;output.style.removeProperty('--clock-ink');}}
 let playbackClockStyle='classic';
 try { const saved=localStorage.getItem('meshcore.timeline.clock-style.v1'); if(playbackClockStyles.includes(saved)) playbackClockStyle=saved; } catch {}
 function playheadClockText(t) {
@@ -232,10 +236,12 @@ function renderStyledPlayhead(output,text,milliseconds) {
     // adjacent mathematical digit sets; modulo ten handles both cases.
     let value=0;
     if(digit) { let code=ch.codePointAt(0); while(code>0 && /^\p{Decimal_Number}$/u.test(String.fromCodePoint(code-1))) { code--; value++; } value%=10; }
-    if(playbackClockStyle==='seven-segment' && digit) {
+    if((playbackClockStyle==='seven-segment'||playbackClockStyle==='led') && digit) {
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('viewBox','0 0 16 24'); svg.setAttribute('aria-hidden','true');
-      for(const segment of patterns[value]) { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); svg.append(polygon); }
+      // LED faces draw every segment: unlit ones stay as a dim ghost behind the lit ones.
+      if(playbackClockStyle==='led') for(const segment of 'abcdefg') { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); polygon.setAttribute('class',patterns[value].includes(segment)?'seg-on':'seg-off'); svg.append(polygon); }
+      else for(const segment of patterns[value]) { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); svg.append(polygon); }
       node.replaceChildren(svg); node.classList.add('clock-digit');
     } else { node.textContent=ch; node.classList.toggle('clock-digit',digit); }
   });
@@ -2214,6 +2220,9 @@ for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClick
   $(id).onchange=()=>{if(key==='singleClickEnabled')singleClickEnabled=$(id).checked;else doubleClickEnabled=$(id).checked;try{localStorage.setItem(key,$(id).checked?'on':'off');}catch{};};
 }
 $('playbackClockStyle').value=playbackClockStyle;
+$('playbackClockColor').value=playbackClockColor||'#f5e7bb';applyPlaybackClockColor();
+$('playbackClockColor').oninput=()=>{playbackClockColor=$('playbackClockColor').value.toLowerCase();try{localStorage.setItem(CLOCK_COLOR_STORAGE,playbackClockColor);}catch{}applyPlaybackClockColor();};
+$('playbackClockColorReset').onclick=()=>{playbackClockColor='';$('playbackClockColor').value='#f5e7bb';try{localStorage.removeItem(CLOCK_COLOR_STORAGE);}catch{}applyPlaybackClockColor();};
 $('playbackClockStyle').onchange=()=>{ playbackClockStyle=playbackClockStyles.includes($('playbackClockStyle').value)?$('playbackClockStyle').value:'classic'; try{localStorage.setItem('meshcore.timeline.clock-style.v1',playbackClockStyle);}catch{} updateTimeReadout(); };
 $('timeFormat').value=timeFormat;
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };
