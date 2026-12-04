@@ -667,11 +667,11 @@ body.toolbar-collapsed .timeline-toolbar{display:none}
 #board .row:first-child .lane{overflow:visible}
 .ruler-collapse-controls{position:sticky;left:8px;display:flex;float:left;width:max-content;gap:4px;z-index:20}
 @media(max-width:580px), (max-height:500px) and (orientation:landscape){
- #board .row:first-child{grid-template-rows:52px 40px}
+ #board .row:first-child{grid-template-rows:52px}
  #board .row:first-child .ruler-zoom{grid-column:1/-1;grid-row:1;position:sticky;left:0;width:140px;z-index:30}
  #board .row:first-child .ruler-top-controls{grid-column:1/-1;grid-row:1;position:sticky;left:148px;justify-self:start;align-self:center;width:max-content;z-index:40}
  #board .row:first-child .ruler-top-controls .ruler-collapse-controls{position:static;float:none;transform:none}
- #board .row:first-child .lane{grid-column:2;grid-row:2;overflow:hidden}
+ #board .row:first-child .lane{grid-column:2;grid-row:1;overflow:hidden}
  body.toolbar-collapsed #board .row:first-child{grid-template-rows:52px}
  body.toolbar-collapsed #board .row:first-child .lane{grid-row:1;overflow:hidden}
  body.toolbar-collapsed #board .row:first-child .ruler-top-controls{grid-column:1/-1;grid-row:1;left:148px}
