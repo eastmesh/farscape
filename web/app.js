@@ -31,6 +31,8 @@ try { const saved=JSON.parse(localStorage.getItem(ADDED_TRACKS_STORAGE)||'[]'); 
 let trackColorOverrides = {}, hiddenTracks = new Set(), trackOrder=[], showAllOverride=false;
 const channelPreferenceIds=new Map();
 let channelEmojis={},channelSoundKeys={},channelSoundModes={};
+let channelLabelMode='emoji';
+try {const saved=localStorage.getItem('channelLabelMode');if(['name','emoji-name','emoji'].includes(saved))channelLabelMode=saved;}catch{}
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-sounds.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelSoundKeys=saved;}catch{}
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-sound-modes.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelSoundModes=saved;}catch{}
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-emojis.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelEmojis=saved;}catch{}
@@ -163,6 +165,15 @@ function playheadClockText(t) {
   const date=live?new Date(t*1000):new Date(Date.UTC(2000,0,1,14,0,0)+t*1000);
   return date.toLocaleTimeString([],options);
 }
+function renderPlayheadTime(output,text,milliseconds) {
+  const match=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
+  if(!match) { output.textContent=text; return; }
+  const fraction=document.createElement('span');
+  fraction.className='playhead-milliseconds';
+  fraction.textContent=match[0];
+  output.textContent='';
+  output.append(document.createTextNode(text.slice(0,match.index)),fraction,document.createTextNode(text.slice(match.index+match[0].length)));
+}
 const clock = t => live ? new Date(t*1000).toLocaleTimeString([], {hour12:timeFormat==='12'}) : new Date(Date.UTC(2000,0,1,14,0,Math.round(t))).toLocaleTimeString([], {hour12:timeFormat==='12',timeZone:'UTC'});
 function updateSystemClock() {
   const now=new Date();
@@ -207,10 +218,12 @@ function updateTimeReadout(now=Date.now()/1000) {
   box.classList.toggle('live',liveTrack);
   const isMidpoint=!liveTrack && !Number.isFinite(playheadTime);
   const displayTime=liveTrack ? now : Number.isFinite(playheadTime) ? playheadTime : visibleTimeMidpoint();
-  $('playheadTimeDisplay').textContent=playheadClockText(displayTime);
+  const clockText=playheadClockText(displayTime);
+  if(clockLayout==='milliseconds') renderPlayheadTime($('playheadTimeDisplay'),clockText,true);
+  else $('playheadTimeDisplay').textContent=clockText;
   const description=isMidpoint?'visible time-range midpoint; no playhead set':'playhead';
   $('playheadClock').title=`${description}, ${clockLayout}; click to change precision`;
-  $('playheadClock').setAttribute('aria-label',`${description} clock, ${clockLayout}; activate to change precision`);
+  $('playheadClock').setAttribute('aria-label',`${description} clock, ${clockText}, ${clockLayout}; activate to change precision`);
 }
 function updatePlaybackMarkers() {
   const board=$('board'),hasCue=Number.isFinite(cueTime),hasPlayhead=Number.isFinite(playheadTime);
@@ -290,6 +303,12 @@ function resetAllTrackHeights(){
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,'1');localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
   updateSingleLineButton();timeline();
 }
+function compactTrackColumnWidth(labelWidths,controlWidth,normalWidth=160) {
+  return Math.min(normalWidth,Math.ceil(Math.max(0,controlWidth,...labelWidths)));
+}
+let compactTrackColumn=false;
+try{compactTrackColumn=localStorage.getItem('compactTrackColumn')==='on';}catch{}
+document.body.classList.toggle('compact-track-column',compactTrackColumn);
 function hideTrack(kind,id) {
   const key=trackKey(kind,id);
   if(hiddenTracks.has(key)) hiddenTracks.delete(key); else hiddenTracks.add(key);
@@ -783,7 +802,8 @@ function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMess
 }
 function channelTrackLabel(kind,id,name) {
   const key=kind==='channel' && channelPreferenceIds.get(id),emoji=key && channelEmojis[key];
-  return typeof emoji==='string' && emoji.trim()?emoji:name;
+  if(channelLabelMode==='name' || typeof emoji!=='string' || !emoji.trim())return name;
+  return channelLabelMode==='emoji-name'?`${emoji} ${name}`:emoji;
 }
 function stableMessageKey(message){
   if(!message)return '';
@@ -1012,7 +1032,6 @@ function timeline() {
   ruler.title='Click to set playback position';
   ruler.classList.toggle('live-ruler',liveTrack);
   ruler.classList.toggle('playback-ruler',playbackRunning && playbackSpeed!=='jump');
-  syncRulerTicks(ruler);
   const allTracks=[...channels.flatMap((name,id)=>name?[{id,name,kind:'channel'}]:[]),...contacts.values()];
   const allTrackKeys=allTracks.map(t=>trackKey(t.kind,t.id));
   const knownOrder=new Set(trackOrder);
@@ -1040,6 +1059,27 @@ function timeline() {
     lane.style.setProperty('--track-row-height',`${rowHeight}px`);
     return {lane,i,kind,rowHeight,clipInset};
   });
+  if(compactTrackColumn && trackRows.length) {
+    const canvas=document.createElement('canvas'),context=canvas.getContext('2d'),labelWidths=[];
+    let controlsWidth=96;
+    for(const {lane} of trackRows) {
+      const header=lane.previousElementSibling,label=header.querySelector('.name'),style=getComputedStyle(label);
+      if(context) {
+        context.font=style.font;
+        const spacing=parseFloat(style.letterSpacing)||0;
+        const iconWidth=label.querySelector('svg')?.getBoundingClientRect().width||0;
+        labelWidths.push(context.measureText(label.textContent).width+spacing*Math.max(0,label.textContent.length-1)+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth)+iconWidth);
+      }
+      for(const group of header.querySelectorAll('.track-actions:not([hidden]),.track-height-controls:not([hidden])')) {
+        if(getComputedStyle(group).display==='none')continue;
+        const cs=getComputedStyle(group),children=[...group.children].filter(child=>!child.hidden);
+        controlsWidth=Math.max(controlsWidth,children.reduce((n,child)=>n+child.getBoundingClientRect().width,0)+Math.max(0,children.length-1)*(parseFloat(cs.columnGap)||0)+(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0));
+      }
+    }
+    const normalWidth=10*(parseFloat(getComputedStyle(document.documentElement).fontSize)||16);
+    board.style.setProperty('--compact-track-width',`${compactTrackColumnWidth(labelWidths,controlsWidth,normalWidth)}px`);
+  }
+  syncRulerTicks(ruler);
   const laneWidths=trackRows.map(({lane})=>lane.clientWidth);
   const renderer=createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets});
   const renderTrack=renderer.renderTrack;
@@ -1976,9 +2016,13 @@ $('messageStacking').value=messageStacking;
 $('messageStacking').onchange=()=>{messageStacking=$('messageStacking').value==='individual'?'individual':'grouped';try{localStorage.setItem('messageStacking',messageStacking);}catch{}timeline();};
 $('showBottomComposer').checked=showBottomComposer;
 $('showBottomComposer').onchange=()=>{showBottomComposer=$('showBottomComposer').checked;try{localStorage.setItem('showBottomComposer',showBottomComposer?'on':'off');}catch{};view(mode);};
+$('channelLabelMode').value=channelLabelMode;
+$('channelLabelMode').onchange=()=>{channelLabelMode=$('channelLabelMode').value;try{localStorage.setItem('channelLabelMode',channelLabelMode);}catch{};timeline();};
 $('hideChannelNamesMobile').checked=hideChannelNamesMobile;
 document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobile);
 $('hideChannelNamesMobile').onchange=()=>{hideChannelNamesMobile=$('hideChannelNamesMobile').checked;document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobile);try{localStorage.setItem('hideChannelNamesMobile',hideChannelNamesMobile?'on':'off');}catch{};timeline();};
+$('compactTrackColumn').checked=compactTrackColumn;
+$('compactTrackColumn').onchange=()=>{compactTrackColumn=$('compactTrackColumn').checked;document.body.classList.toggle('compact-track-column',compactTrackColumn);try{localStorage.setItem('compactTrackColumn',compactTrackColumn?'on':'off');}catch{}timeline();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};
 for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClickEnabled','doubleClickEnabled']]) {

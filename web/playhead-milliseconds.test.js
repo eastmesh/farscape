@@ -1,0 +1,21 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
+const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+test('millisecond digits are separately styled without changing clock text',()=>{
+ const output={textContent:'',append(...nodes){this.children=nodes;}};
+ const document={createElement:()=>({className:'',textContent:''}),createTextNode:text=>({textContent:text})};
+ const context={document,output};
+ const start=app.indexOf('function renderPlayheadTime(');
+ assert.notEqual(start,-1,'clock rendering helper exists');
+ const end=app.indexOf('\n}',start)+2;
+ runInNewContext(app.slice(start,end)+"\nrenderPlayheadTime(output, '02:03:04.567 PM', true);",context);
+ assert.equal(output.children.map(n=>n.textContent).join(''),'02:03:04.567 PM');
+ assert.equal(output.children[1].textContent,'567');
+ assert.equal(output.children[1].className,'playhead-milliseconds');
+ assert.match(html,/#playheadTimeDisplay\s+\.playhead-milliseconds\s*\{[^}]*font-size:\s*50%/);
+ runInNewContext("renderPlayheadTime(output, '02:03:04 PM', false)",context);
+ assert.equal(output.textContent,'02:03:04 PM');
+});
