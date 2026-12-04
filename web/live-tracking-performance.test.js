@@ -8,10 +8,10 @@ const code=app.slice(app.indexOf('let lastLiveFrameAt='),app.indexOf('function m
 
 test('live animation bounds layout work at high refresh rates while direct updates remain immediate',()=>{
  let callback, nextId=0, measurements=0, wall=100000;
- const clip={messages:[[1,99,'a','hello']],hidden:false,dataset:{visibleCount:'1'},style:{},renderedMessage:null,title:'',get offsetWidth(){measurements++;return 100;}};
+ const clip={classList:{toggle(){}},messages:[[1,99,'a','hello']],hidden:false,dataset:{visibleCount:'1'},style:{},renderedMessage:null,title:'',get offsetWidth(){measurements++;return 100;}};
  const lane={clientWidth:500,style:{setProperty(){}},querySelectorAll:()=>[clip]};
  const board={querySelector:()=>null,querySelectorAll:()=>[lane]};
- const ctx={liveTrack:true,mode:'timeline',liveFrame:0,start:0,span:600,liveMarkerFraction:.5,liveLastSecond:-1,clockLayout:'seconds',Date:{now:()=>wall},$:()=>board,requestAnimationFrame:fn=>(callback=fn,++nextId),cancelAnimationFrame(){},renderTimelineClipContent(c,m){c.renderedMessage=m},updateTimeReadout(){}};
+ const ctx={trackKind:()=> 'channel',contactPreferenceIds:new Map(),setSenderBubbleColor(){},liveTrack:true,mode:'timeline',liveFrame:0,start:0,span:600,liveMarkerFraction:.5,liveLastSecond:-1,clockLayout:'seconds',Date:{now:()=>wall},$:()=>board,requestAnimationFrame:fn=>(callback=fn,++nextId),cancelAnimationFrame(){},renderTimelineClipContent(c,m){c.renderedMessage=m},updateTimeReadout(){}};
  runInNewContext(code,ctx);
  ctx.scheduleLiveFrame();
  for(let i=0;i<=120;i++){wall=100000+i*1000/120;const frame=callback;frame(i*1000/120);}

@@ -47,13 +47,29 @@ function defaultSound(){
  return defaultBlob=new Blob([bytes],{type:'audio/wav'});
 }
 function validateKey(key){if(typeof key!=='string'||!key)throw new TypeError('Channel key must be a nonempty string');}
+function soundKey(key,reference){validateKey(key);if(reference===true)return key;if(typeof reference==='string' && reference.startsWith(key+':v:') && reference.length>key.length+3)return reference;throw new TypeError('Invalid sound reference');}
 function validateSound(key,blob){validateKey(key);if(!(blob instanceof Blob)||!blob.type.startsWith('audio/'))throw new TypeError('Sound must be an audio Blob');if(blob.size===0||blob.size>MAX_FILE_BYTES)throw new RangeError('Sound size must be between 1 byte and 1 MiB');}
 function createStore(options={}){
  const idb=Object.prototype.hasOwnProperty.call(options,'indexedDB')?options.indexedDB:globalThis.indexedDB;
  const name=options.name||'channel-audio';
- function open(){return new Promise((resolve,reject)=>{if(!idb){reject(new Error('IndexedDB unavailable'));return;}const req=idb.open(name,1);req.onupgradeneeded=()=>req.result.createObjectStore('sounds');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error('IndexedDB open blocked'));});}
+ function open(){return new Promise((resolve,reject)=>{if(!idb){reject(new Error('IndexedDB unavailable'));return;}const req=idb.open(name,2);let blocked=false;req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('sounds'))req.result.createObjectStore('sounds');if(!req.result.objectStoreNames.contains('conversations'))req.result.createObjectStore('conversations');};req.onsuccess=()=>{if(blocked)req.result.close();else resolve(req.result);};req.onerror=()=>reject(req.error);req.onblocked=()=>{blocked=true;reject(new Error('IndexedDB open blocked'));};});}
+ async function runRecords(mode,action){const db=await open();try{return await new Promise((resolve,reject)=>{let result,error;const tx=db.transaction(['sounds','conversations'],mode);tx.oncomplete=()=>resolve(result);tx.onabort=tx.onerror=()=>reject(error||tx.error||new Error('IndexedDB transaction failed'));try{action(tx.objectStore('conversations'),tx.objectStore('sounds'),value=>{result=value;},e=>{error=e;tx.abort();});}catch(e){error=e;tx.abort();}});}finally{db.close();}}
+ async function getRecord(key){validateKey(key);return runRecords('readonly',(records,_sounds,done)=>{const r=records.get(key);r.onsuccess=()=>done(r.result);});}
+ async function readRecord(key,legacyKey){validateKey(key);if(legacyKey!=null)validateKey(legacyKey);return runRecords('readonly',(records,sounds,done)=>{const r=records.get(key);r.onsuccess=()=>{if(r.result||!legacyKey){done({record:r.result,blob:null});return;}const s=sounds.get(legacyKey);s.onsuccess=()=>done({record:undefined,blob:s.result});};});}
+ async function getAllRecords(){return runRecords('readonly',(records,_sounds,done)=>{const r=records.getAllKeys(),v=records.getAll();v.onsuccess=()=>{if(r.readyState==='done')done(r.result.map((k,i)=>[k,v.result[i]]));};r.onsuccess=()=>{if(v.readyState==='done')done(r.result.map((k,i)=>[k,v.result[i]]));};});}
+ async function saveRecord(key,revision,value,legacyKey){
+  validateKey(key);if(!Number.isSafeInteger(revision)||revision<0)throw new TypeError('Invalid revision');
+  if(!value||!['default','custom','silent'].includes(value.mode)||typeof value.emoji!=='string')throw new TypeError('Invalid sound settings');
+  if(value.blob!=null)validateSound(key,value.blob);if(value.mode==='custom'&&!value.blob)throw new Error('Choose an audio file for the custom sound.');
+  return runRecords('readwrite',(records,sounds,done,fail)=>{
+   const current=records.get(key);current.onsuccess=()=>{
+    if((current.result?.revision||0)!==revision){fail(new Error('These settings changed in another tab. Close and reopen this dialog.'));return;}
+    let total=value.blob?.size||0;const cursor=records.openCursor();cursor.onsuccess=()=>{const c=cursor.result;if(c){if(c.key!==key)total+=c.value.blob?.size||0;c.continue();}else {const legacy=sounds.openCursor();legacy.onsuccess=()=>{const item=legacy.result;if(item){if(item.key!==legacyKey)total+=item.value.size||0;item.continue();}else if(total>MAX_TOTAL_BYTES)fail(new RangeError('Total sound storage exceeds 10 MiB'));else{const next={blob:value.blob||null,mode:value.mode,emoji:value.emoji,revision:revision+1};records.put(next,key);if(legacyKey)sounds.delete(legacyKey);done(next);}};}};
+   };
+  });
+ }
  async function run(mode,action){const db=await open();try{return await new Promise((resolve,reject)=>{let result,error;const tx=db.transaction('sounds',mode),store=tx.objectStore('sounds');tx.oncomplete=()=>resolve(result);tx.onabort=tx.onerror=()=>reject(error||tx.error||new Error('IndexedDB transaction failed'));try{action(store,value=>{result=value;},e=>{error=e;tx.abort();});}catch(e){error=e;tx.abort();}});}finally{db.close();}}
- return {async get(key){validateKey(key);return run('readonly',(s,done)=>{const r=s.get(key);r.onsuccess=()=>done(r.result);});},async delete(key){validateKey(key);return run('readwrite',s=>{s.delete(key);});},async put(key,blob){validateSound(key,blob);return run('readwrite',(s,done,fail)=>{let total=blob.size;const r=s.openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.key!==key)total+=c.value.size;c.continue();}else if(total>MAX_TOTAL_BYTES)fail(new RangeError('Total sound storage exceeds 10 MiB'));else s.put(blob,key);};});}};
+ return {getRecord,readRecord,getAllRecords,saveRecord,async get(key){validateKey(key);return run('readonly',(s,done)=>{const r=s.get(key);r.onsuccess=()=>done(r.result);});},async delete(key){validateKey(key);return run('readwrite',s=>{s.delete(key);});},async put(key,blob){validateSound(key,blob);return runRecords('readwrite',(records,s,done,fail)=>{let total=blob.size;const r=s.openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.key!==key)total+=c.value.size;c.continue();}else{const q=records.openCursor();q.onsuccess=()=>{const item=q.result;if(item){total+=item.value.blob?.size||0;item.continue();}else if(total>MAX_TOTAL_BYTES)fail(new RangeError('Total sound storage exceeds 10 MiB'));else s.put(blob,key);};}};});}};
 }
-return {createDetector,play,unlock,validateSound,createStore,soundMode,defaultSound,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
+return {createDetector,play,unlock,validateSound,createStore,soundMode,soundKey,defaultSound,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
 });

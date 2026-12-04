@@ -38,6 +38,17 @@ try {const saved=JSON.parse(localStorage.getItem('farscape.channel-sound-modes.v
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-emojis.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelEmojis=saved;}catch{}
 const contactPreferenceIds=new Map();
 let favoriteMessages=new Set(),favoriteEmoji='⭐';
+function refreshConversationPreferences(event){
+  const keys=['farscape.channel-sounds.v1','farscape.channel-sound-modes.v1','farscape.channel-emojis.v1',TRACK_COLOR_STORAGE];
+  if(event.storageArea){try{if(event.storageArea!==localStorage)return;}catch{return;}}
+  if(event.key!==null && !keys.includes(event.key))return;
+  const parse=value=>{try{const data=JSON.parse(value||'{}');return data && typeof data==='object' && !Array.isArray(data)?data:{};}catch{return {};}};
+  if(event.key===null || event.key===keys[0])channelSoundKeys=parse(event.newValue);
+  if(event.key===null || event.key===keys[1])channelSoundModes=parse(event.newValue);
+  if(event.key===null || event.key===keys[2])channelEmojis=parse(event.newValue);
+  if(event.key===null || event.key===keys[3])trackColorOverrides=parse(event.newValue);
+  if(mode==='chat')chat();else timeline();
+}
 function loadFavoriteMessages(){try{const saved=JSON.parse(localStorage.getItem('farscape.favorite-messages.v1')||'[]');if(Array.isArray(saved))favoriteMessages=new Set(saved.filter(x=>typeof x==='string'));}catch{favoriteMessages=new Set();}}
 loadFavoriteMessages();
 try{favoriteEmoji=localStorage.getItem('farscape.favorite-emoji.v1')||'⭐';}catch{}
@@ -85,18 +96,25 @@ function senderHue(name) {
   for(let j=0;j<identity.length;j++)hash=((hash<<5)-hash+identity.charCodeAt(j))|0;
   return Math.abs(hash)%360;
 }
+function setSenderBubbleColor(style,kind,message,contactIdentity) {
+  // The web snapshot exposes a room author's name, but no stable sender key.
+  // Unnamed room authors therefore share a deterministic room-specific fallback.
+  const name=kind==='channel' ? message[2] : message[7]===true ? 'outgoing' :
+    kind==='dm' ? `contact:${contactIdentity || message[0]}` :
+    kind==='room' ? (String(message[2] || '').trim() ? `room-sender:${message[2]}` : `room-unknown:${contactIdentity || message[0]}`) : '';
+  if(['channel','dm','room'].includes(kind) && typeof name==='string' && name.trim()) {
+    const hue=senderHue(name);
+    style.setProperty('--bubble-color',`hsl(${hue} 65% 50%)`);
+    style.setProperty('--bubble-ink',hueInk(hue));
+  } else {
+    style.removeProperty('--bubble-color');style.removeProperty('--bubble-ink');
+  }
+}
 function trackKey(kind,id) { return `${kind}:${id}`; }
 function trackColor(kind,id) {
   const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
   const color=(stable && trackColorOverrides[`${kind}-stable:${stable}`]) || (kind==='channel'?trackColorOverrides[trackKey(kind,id)]:null);
   if(typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)) return color;
-  if(kind==='dm' || kind==='room') {
-    const identity=String(stable || trackKey(kind,id));let hash=2166136261;
-    for(let i=0;i<identity.length;i++) hash=Math.imul(hash^identity.charCodeAt(i),16777619);
-    const hue=(hash>>>0)%360, s=.62, l=.62, a=s*Math.min(l,1-l);
-    const component=n=>Math.round(255*(l-a*Math.max(-1,Math.min((n+hue/30)%12-3,9-(n+hue/30)%12,1)))).toString(16).padStart(2,'0');
-    return `#${component(0)}${component(8)}${component(4)}`;
-  }
   return colors[Math.abs(Number(id)||0)%colors.length];
 }
 function applyTrackColor(kind,id,color,persist=false) {
@@ -888,7 +906,8 @@ function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMess
   return {items:dense?groupDenseTimelineItems(placed,bubbleWidth):placed.map(item=>({...item,messages:[item.message]})),dense,rowHeight,stackCount:dense?1:count};
 }
 function channelTrackLabel(kind,id,name) {
-  const key=kind==='channel' && channelPreferenceIds.get(id),emoji=key && channelEmojis[key];
+  const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
+  const key=stable?(kind==='channel'?stable:`${kind}:${stable}`):null,emoji=key && channelEmojis[key];
   if(channelLabelMode==='name' || typeof emoji!=='string' || !emoji.trim())return name;
   return channelLabelMode==='emoji-name'?`${emoji} ${name}`:emoji;
 }
@@ -940,12 +959,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       b.messages=group;b.visibleMessages=group;
       if(contentChanged) renderTimelineClipContent(b,m);
       b.classList.toggle('dm-failed',kind==='dm' && m[7]===true && m[5]==='Failed');
-      if(kind==='channel' && String(m[2] || '').trim()) {
-        // RemoteTerm hashes the name: fallback identity into a stable hue.
-        const hue=senderHue(m[2]);
-        b.style.setProperty('--bubble-color',`hsl(${hue} 65% 50%)`);
-        b.style.setProperty('--bubble-ink',hueInk(hue));
-      }
+      setSenderBubbleColor(b.style,kind,m,contactPreferenceIds.get(i));
       b.style.height=`${clipHeight}px`;
       b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
       b.style.top=`${clipInset}px`;b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
@@ -1283,7 +1297,12 @@ function updateLiveFrame() {
       if(!visible.length) continue;
       const message=visible[0],x=(message[1]-start)/span*width;
       clip.style.left=`${x}px`;
-      if(clip.renderedMessage!==message || Number(clip.dataset.visibleCount)!==visible.length) renderTimelineClipContent(clip,message);
+      if(clip.renderedMessage!==message || Number(clip.dataset.visibleCount)!==visible.length) {
+        renderTimelineClipContent(clip,message);
+        const kind=trackKind(message[0]);
+        setSenderBubbleColor(clip.style,kind,message,contactPreferenceIds.get(message[0]));
+        clip.classList.toggle('dm-failed',kind==='dm' && message[7]===true && message[5]==='Failed');
+      }
       const title=visible.length>1?`${visible.length} messages — open and use Previous/Next`:message[3];
       if(clip.title!==title) clip.title=title;
     }
@@ -1492,25 +1511,50 @@ const channelAudioStore=window.ChannelAudio.createStore(),channelAudioDetector=w
 function unlockChannelAudio(){window.ChannelAudio.unlock().then(ready=>{if(ready){document.removeEventListener('pointerdown',unlockChannelAudio,true);document.removeEventListener('keydown',unlockChannelAudio,true);}}).catch(()=>{});}
 document.addEventListener('pointerdown',unlockChannelAudio,true);document.addEventListener('keydown',unlockChannelAudio,true);
 let channelSettingsTarget=null,channelSoundRemovePending=false;
-function openChannelSettings(id,name,kind='channel'){
-  const key=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id)||null;
-  channelSettingsTarget={id,key,kind};
-  $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance':'Direct message appearance';
-  $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=kind!=='channel');channelSoundRemovePending=false;
-  $('channelSettingsName').textContent=name;
-  $('channelSettingsEmoji').value=key?(channelEmojis[key]||''):'';
-  $('channelSettingsColor').value=trackColor(kind,id);
-  $('channelSettingsColor').disabled=$('channelSettingsSave').disabled=kind!=='channel' && !key;
-  $('channelSettingsAudio').value='';
-  $('channelSettingsSoundMode').value=window.ChannelAudio.soundMode(key&&channelSoundModes[key],!!(key&&channelSoundKeys[key]));
-  $('channelSettingsEmoji').disabled=$('channelSettingsSoundMode').disabled=$('channelSettingsAudio').disabled=$('channelSettingsTest').disabled=$('channelSettingsRemove').disabled=!key;
-  $('channelSettingsStatus').textContent=kind!=='channel'?(key?'Choose a colour for this conversation.':'Colour customization is unavailable until the contact identity is verified.'):key?(channelSoundKeys[key]?'Custom sound saved in this browser.':'Default chime available; the first interaction enables notification audio.'):'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.';
+const conversationRecords=new Map();let conversationRefreshGeneration=0;
+function applyConversationRecord(key,record){
+  if(!record || (conversationRecords.get(key)?.revision||0)>record.revision)return;
+  conversationRecords.set(key,record);channelEmojis[key]=record.emoji;channelSoundModes[key]=record.mode;channelSoundKeys[key]=!!record.blob;
+}
+async function refreshAtomicConversationPreferences(){
+  const generation=++conversationRefreshGeneration;
+  try{const entries=await channelAudioStore.getAllRecords();if(generation!==conversationRefreshGeneration)return;
+    for(const [key,record] of entries)applyConversationRecord(key,record);
+    if(mode==='chat')chat();else timeline();
+  }catch{}
+}
+refreshAtomicConversationPreferences();
+window.addEventListener('storage',event=>{if(event.key==='farscape.conversation-records.changed.v1')refreshAtomicConversationPreferences();});
+async function readConversationRecord(key){
+  const reference=channelSoundKeys[key],legacyKey=reference?window.ChannelAudio.soundKey(key,reference):null;
+  const {record,blob}=await channelAudioStore.readRecord(key,legacyKey);if(record)return record;
+  return {revision:0,blob:blob||null,mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!reference),emoji:channelEmojis[key]||'',legacyKey};
+}
+async function openChannelSettings(id,name,kind='channel'){
+  const identity=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id)||null;
+  const key=identity?(kind==='channel'?identity:`${kind}:${identity}`):null;
+  const target=channelSettingsTarget={id,key,kind,identity,record:null};
+  $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance and sound':'Direct message appearance and sound';
+  $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=false);channelSoundRemovePending=false;
+  $('channelSettingsName').textContent=name;$('channelSettingsEmoji').value='';$('channelSettingsColor').value=trackColor(kind,id);$('channelSettingsColor').disabled=kind!=='channel'&&!identity;
+  $('channelSettingsAudio').value='';$('channelSettingsSoundMode').value='default';
+  $('channelSettingsSave').disabled=true;
+  $('channelSettingsEmoji').disabled=$('channelSettingsSoundMode').disabled=$('channelSettingsTest').disabled=true;
+  $('channelSettingsAudio').disabled=$('channelSettingsRemove').disabled=true;
+  $('channelSettingsStatus').textContent=key?'Loading sound settings…':(kind==='channel'?'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.':'Customization is unavailable until the contact identity is verified.');
   $('channelSettingsDialog').showModal();
+  if(!key){$('channelSettingsColor').disabled=kind!=='channel';$('channelSettingsSave').disabled=kind!=='channel';return;}
+  try{const record=await readConversationRecord(key);if(channelSettingsTarget!==target || !$('channelSettingsDialog').open)return;
+    target.record=record;if(record.revision)applyConversationRecord(key,record);$('channelSettingsEmoji').value=record.emoji;
+    $('channelSettingsSoundMode').value=record.mode;$('channelSettingsColor').disabled=false;
+    $('channelSettingsSave').disabled=$('channelSettingsEmoji').disabled=$('channelSettingsSoundMode').disabled=$('channelSettingsTest').disabled=$('channelSettingsAudio').disabled=$('channelSettingsRemove').disabled=false;
+    $('channelSettingsStatus').textContent='';
+  }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to load sound settings: ${error.message||error}`;}
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
 $('channelSettingsColor').addEventListener('input',()=>{
   const target=channelSettingsTarget;if(!target)return;
-  if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.key)return;
+  if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.identity)return;
   if(target.kind!=='channel' && contacts.get(target.id)?.kind!==target.kind)return;
   applyTrackColor(target.kind,target.id,$('channelSettingsColor').value,true);
 });
@@ -1522,42 +1566,53 @@ $('channelSettingsTest').onclick=async()=>{
     const selected=$('channelSettingsAudio').files[0],mode=$('channelSettingsSoundMode').value;
     if(selected)window.ChannelAudio.validateSound(target.key,selected);
     if(mode==='silent')throw Error('This channel is set to silent.');
-    const sound=mode==='default'?window.ChannelAudio.defaultSound():(selected||(!channelSoundRemovePending && await channelAudioStore.get(target.key)));
+    const sound=mode==='default'?window.ChannelAudio.defaultSound():(selected||(!channelSoundRemovePending && target.record?.blob));
     if(!sound)throw Error('Choose a sound file first.');
-    await window.ChannelAudio.play(sound);$('channelSettingsStatus').textContent='Sound playback started.';
-  }catch(error){$('channelSettingsStatus').textContent=`Unable to play sound: ${error.message || error}. Your browser may require a tap to allow audio.`;}
+    if(channelSettingsTarget!==target)return;
+    await window.ChannelAudio.play(sound);if(channelSettingsTarget===target)$('channelSettingsStatus').textContent='Sound playback started.';
+  }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to play sound: ${error.message || error}. Your browser may require a tap to allow audio.`;}
 };
 $('channelSettingsSave').onclick=async()=>{
   const target=channelSettingsTarget;if(!target)return;
-  if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.key){$('channelSettingsStatus').textContent='The channel changed while this dialog was open. Close and reopen it.';return;}
+  if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.identity){$('channelSettingsStatus').textContent='The conversation changed while this dialog was open. Close and reopen it.';return;}
   if(target.kind!=='channel' && !target.key){$('channelSettingsStatus').textContent='Colour customization is unavailable until the contact identity is verified.';return;}
   if(target.kind!=='channel' && contacts.get(target.id)?.kind!==target.kind){$('channelSettingsStatus').textContent='The conversation changed while this dialog was open. Close and reopen it.';return;}
-  if(target.kind!=='channel'){applyTrackColor(target.kind,target.id,$('channelSettingsColor').value,true);$('channelSettingsDialog').close();timeline();return;}
-  const file=$('channelSettingsAudio').files[0],emoji=$('channelSettingsEmoji').value.trim(),color=$('channelSettingsColor').value,soundMode=$('channelSettingsSoundMode').value;
+
+  const file=$('channelSettingsAudio').files[0],emoji=$('channelSettingsEmoji').value.trim(),soundMode=$('channelSettingsSoundMode').value,removeSound=channelSoundRemovePending;
   $('channelSettingsSave').disabled=true;
   try{
     if(target.key){
-      if(file){window.ChannelAudio.validateSound(target.key,file);await channelAudioStore.put(target.key,file);}
-      else if(channelSoundRemovePending)await channelAudioStore.delete(target.key);
-      if(channelPreferenceIds.get(target.id)!==target.key)throw Error('The channel changed while saving. Close and reopen it.');
-      const sounds={...channelSoundKeys};if(file)sounds[target.key]=true;else if(channelSoundRemovePending)delete sounds[target.key];
-      if(soundMode==='custom' && !sounds[target.key])throw Error('Choose an audio file for the custom sound.');
-      const modes={...channelSoundModes,[target.key]:soundMode};
-      const emojis={...channelEmojis};if(emoji)emojis[target.key]=emoji;else delete emojis[target.key];
-      localStorage.setItem('farscape.channel-sounds.v1',JSON.stringify(sounds));localStorage.setItem('farscape.channel-sound-modes.v1',JSON.stringify(modes));localStorage.setItem('farscape.channel-emojis.v1',JSON.stringify(emojis));
-      channelSoundKeys=sounds;channelSoundModes=modes;channelEmojis=emojis;
+      if(!target.record)throw Error('Sound settings are still loading.');
+      if(file)window.ChannelAudio.validateSound(target.key,file);
+      const blob=removeSound?null:(file||target.record.blob||null);
+      const saved=await channelAudioStore.saveRecord(target.key,target.record.revision,{blob,mode:soundMode,emoji},target.record.legacyKey);
+      ++conversationRefreshGeneration;applyConversationRecord(target.key,saved);
+      refreshAtomicConversationPreferences();
+      try{localStorage.setItem('farscape.conversation-records.changed.v1',String(Date.now())+Math.random());}catch{}
     }
-    applyTrackColor('channel',target.id,color,true);$('channelSettingsDialog').close();timeline();
-  }catch(error){$('channelSettingsStatus').textContent=`Could not save channel settings: ${error.message || error}`;}
-  finally{$('channelSettingsSave').disabled=false;}
+    if(channelSettingsTarget!==target || !$('channelSettingsDialog').open)return;
+    if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.identity || (target.kind!=='channel' && contacts.get(target.id)?.kind!==target.kind)){
+      $('channelSettingsStatus').textContent='The conversation changed while this dialog was open. Close and reopen it.';return;
+    }
+    $('channelSettingsDialog').close();timeline();
+  }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Could not save channel settings: ${error.message || error}`;}
+  finally{if(channelSettingsTarget===target)$('channelSettingsSave').disabled=false;}
 };
 function processChannelNotifications(state){
-  if(state.connection!=='Connected' || !state.channelSyncReady || !state.radioIdentity || !state.preferenceSession){channelAudioDetector.reset();return;}
-  const channels=state.channels.filter(ch=>ch.confirmed!==false && ch.preferenceId).map(ch=>({id:ch.preferenceId,messages:ch.messages}));
-  for(const key of channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,channels)){
-    const mode=window.ChannelAudio.soundMode(channelSoundModes[key],channelSoundKeys[key]===true);if(mode==='silent')continue;
-    Promise.resolve().then(()=>mode==='custom'?channelAudioStore.get(key):window.ChannelAudio.defaultSound())
-      .then(blob=>{if(blob)return window.ChannelAudio.play(blob);throw Error('The saved sound is unavailable.');}).catch(()=>{});
+  if(state.connection!=='Connected' || !state.radioIdentity || !state.preferenceSession){channelAudioDetector.reset();return;}
+  // A channel verification gap must not reset contact notification baselines.
+  // Excluding channels during the gap makes their return rebaseline safely.
+  const channels=state.channelSyncReady ? state.channels.filter(ch=>ch.confirmed!==false && ch.preferenceId).map(ch=>({id:ch.preferenceId,messages:ch.messages})) : [];
+  const conversations=(state.contacts||[]).filter(c=>(c.kind==='dm'||c.kind==='room') && c.preferenceId).map(c=>({id:`${c.kind}:${c.preferenceId}`,messages:c.messages}));
+  for(const key of channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,[...channels,...conversations])){
+    Promise.resolve().then(()=>readConversationRecord(key)).catch(()=>conversationRecords.get(key)||{
+      mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!channelSoundKeys[key]),blob:null
+    }).then(record=>{
+      if(record.mode==='silent')return;
+      const blob=record.mode==='custom'?record.blob:window.ChannelAudio.defaultSound();
+      if(blob)return window.ChannelAudio.play(blob);
+      throw Error('The saved sound is unavailable.');
+    }).catch(()=>{});
   }
 }
 function syncCollapseControlPlacement() {
@@ -1591,8 +1646,21 @@ function showMobileMessageBubble(message){
   showMessageActionsBubble(message,clip || {getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3})});
 }
 function styleMessageActionsForTrack(message,bubble){
-  const key=trackKey(trackKind(message[0]),message[0]);
+  const kind=trackKind(message[0]),key=trackKey(kind,message[0]);
   const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
+  if(kind==='dm'||kind==='room'){
+    const lane=row?.querySelector('.lane');if(!lane)return;
+    const sample=document.createElement('button');sample.type='button';sample.className='clip';
+    sample.style.setProperty('visibility','hidden');sample.style.setProperty('pointer-events','none');
+    sample.classList.toggle('dm-failed',kind==='dm' && message[7]===true && message[5]==='Failed');
+    const original=[...(lane.querySelectorAll?.('.clip')||[])].find(clip=>clip.messages?.includes(message));
+    if(original?.getAttribute('aria-current')==='true')sample.setAttribute('aria-current','true');
+    setSenderBubbleColor(sample.style,kind,message,contactPreferenceIds.get(message[0]));
+    lane.append(sample);
+    const appearance=getComputedStyle(sample);
+    for(const property of ['background','color','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','font-family','font-size','font-weight','line-height'])bubble.style.setProperty(property,appearance.getPropertyValue(property));
+    sample.remove();return;
+  }
   const color=row?.style.getPropertyValue('--track');
   if(!color)return;
   bubble.style.setProperty('background',color);bubble.style.setProperty('color',trackInk(color));bubble.style.setProperty('border-color',color);
@@ -1650,11 +1718,7 @@ function styleTimelineComposer(destination,bubble) {
   const lane=row?.querySelector('.lane');if(!lane)return;
   const sample=document.createElement('button');sample.type='button';sample.className='clip';
   sample.style.visibility='hidden';sample.style.pointerEvents='none';
-  if(kind==='channel'){
-    const sent=data.slice().reverse().find(m=>m[0]===destination && m[7]===true && String(m[2]||'').trim());
-    const name=$('nodeName')?.value || sent?.[2] || (!live?'You':'');
-    if(name){const hue=senderHue(name);sample.style.setProperty('--bubble-color',`hsl(${hue} 65% 50%)`);sample.style.setProperty('--bubble-ink',hueInk(hue));}
-  }
+  setSenderBubbleColor(sample.style,kind,[destination,0,'You','',null,null,null,true],contactPreferenceIds.get(destination));
   lane.append(sample);
   const appearance=getComputedStyle(sample);
   for(const property of ['background','color','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','font-family','font-size','font-weight','line-height','width'])bubble.style.setProperty(property,appearance.getPropertyValue(property));
@@ -2154,6 +2218,7 @@ $('playbackClockStyle').onchange=()=>{ playbackClockStyle=playbackClockStyles.in
 $('timeFormat').value=timeFormat;
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };
 $('transport').onchange=transport;
+window.addEventListener('storage',refreshConversationPreferences);
 window.addEventListener('beforeunload',()=>{persistTrackOrder();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}});
 $('settingsClose').onclick=()=> $('radio').close();
 $('radioButton').onclick=()=>{ for (const el of $('radio').querySelectorAll('[data-edited]')) delete el.dataset.edited; $('radio').showModal(); transport(); refresh(); selectSettingsPage($('radio').dataset.page && !hardwareSettingsPage($('radio').dataset.page)?$('radio').dataset.page:(radioReady?($('radio').dataset.page||'radio'):'connection')); };

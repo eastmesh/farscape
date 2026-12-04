@@ -245,6 +245,10 @@ html[data-theme] #board .row[data-track-key].active .lane{background-color:color
 html[data-theme] #board .row[data-track-key] .clip{background:color-mix(in srgb,var(--bubble-color,var(--track)) 12%,var(--theme-bubble));color:var(--theme-ink)}
 html[data-theme] #board .row[data-track-key] .clip[aria-current=true]{background:color-mix(in srgb,var(--bubble-color,var(--track)) 20%,var(--theme-bubble))}
 html[data-theme] #board .row[data-track-key] .clip.dm-failed{background:var(--theme-bubble);border-color:#d55252}
+/* conversation sender visibility */
+html[data-theme]:not([data-color-scheme^="contrast-"]):not([data-vivid-timeline="on"]) #board .row:is([data-track-key^="dm:"],[data-track-key^="room:"]) .clip:not(.dm-failed){background:color-mix(in srgb,var(--bubble-color,var(--track)) 36%,var(--theme-bubble));color:var(--theme-ink)}
+html[data-theme]:not([data-color-scheme^="contrast-"]):not([data-vivid-timeline="on"]) #board .row:is([data-track-key^="dm:"],[data-track-key^="room:"]) .clip[aria-current=true]:not(.dm-failed){background:color-mix(in srgb,var(--bubble-color,var(--track)) 36%,var(--theme-bubble))}
+/* end conversation sender visibility */
 html[data-theme] #board .track-reorder,html[data-theme] #board .track-hide{color:var(--theme-muted)}
 html[data-color-scheme$="-light"] dialog,html[data-color-scheme$="-light"] #radioTabs{background:var(--theme-surface);color:var(--theme-ink);border-color:var(--theme-border)}
 html[data-color-scheme$="-light"] .settings-header,html[data-color-scheme$="-light"] .settings-page fieldset{border-color:var(--theme-border)}
