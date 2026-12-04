@@ -344,6 +344,9 @@ function sidebar() {
   const groups={channel:[],room:[],dm:[]};
   entries.forEach(entry=>(groups[entry.kind] ||= []).push(entry));
   const recent=entries.map(entry=>({entry,time:newestTime(entry.id)})).filter(item=>Number.isFinite(item.time)).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,8).map(item=>item.entry);
+  const focused=document.activeElement;
+  const focusedResult=focused?.dataset?.pickerGroup ? {...focused.dataset} : null;
+  let replacement=null;
   const children=[];
   for(const [kind,label] of [['recent','Recent'],['channel','Channels'],['room','Rooms'],['dm','Companions']]) {
     const items=kind==='recent'?recent:groups[kind];
@@ -351,14 +354,16 @@ function sidebar() {
     children.push(element('h2',label));
     for(const entry of items) {
       const b=element('button',destinationLabel(entry));
-      b.dataset.kind=entry.kind;b.dataset.destination=String(entry.id);
+      b.dataset.kind=entry.kind;b.dataset.destination=String(entry.id);b.dataset.pickerGroup=kind;
+      if(focusedResult && focusedResult.pickerGroup===kind && focusedResult.kind===entry.kind && focusedResult.destination===String(entry.id)) replacement=b;
       b.setAttribute('aria-pressed',String(entry.id===activeChannel));
-      b.onclick=()=>openConversation(entry.id);children.push(b);
+      b.onclick=()=>{ openConversation(entry.id); if($('chatPickerDialog').open) $('chatPickerDialog').close(); };children.push(b);
     }
   }
   $('conversations').replaceChildren(...(children.length?children:[element('p','No conversations found.','muted')]));
-  for(const target of [$('newChatTarget'),$('timelineChatTarget')].filter(Boolean)) {
-    const current=String(activeChannel);
+  if(replacement) replacement.focus();
+  for(const target of [$('timelineChatTarget')].filter(Boolean)) {
+    const current=$('timelineChatDialog')?.open ? target.value : String(activeChannel);
     target.replaceChildren(element('option','Choose a destination…'));
     target.firstElementChild.disabled=true;target.firstElementChild.value='';
     for(const entry of destinationEntries()) { const option=element('option',destinationLabel(entry));option.value=String(entry.id);option.dataset.kind=entry.kind;target.append(option); }
@@ -1216,9 +1221,16 @@ function moveComposerTo(host) {
   if(composer.parentElement!==host) host.append(composer);
   if(notice.parentElement!==host) host.append(notice);
 }
+let timelineHeaderCollapsed=false;
 function view(next) {
+  if(next==='chat' && mode==='timeline') {
+    timelineHeaderCollapsed=document.body.classList.contains('header-collapsed');
+    setHeaderCollapsed(false);
+  }
+  if(next==='timeline' && mode==='chat') setHeaderCollapsed(timelineHeaderCollapsed);
   if(next!=='timeline') closeReader(false);
   mode = next;
+  $('collapseHeader').disabled=mode==='chat';
   if(mode==='chat') $('messages').before($('roomControls'));
   if(mode==='timeline') $('timelineComposer').prepend($('roomControls'));
   for (const name of ['chat','timeline']) {
@@ -1236,13 +1248,14 @@ const headerCollapseIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3
 const headerExpandIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M8 16l4-4 4 4"/></svg>';
 const toolbarCollapseIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>';
 const toolbarExpandIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>';
-$('collapseHeader').onclick=()=>{
-  const collapsed=document.body.classList.toggle('header-collapsed');
+function setHeaderCollapsed(collapsed){
+  document.body.classList.toggle('header-collapsed',collapsed);
   $('collapseHeader').setAttribute('aria-expanded',String(!collapsed));
   $('collapseHeader').innerHTML=collapsed?headerExpandIcon:headerCollapseIcon;
   $('collapseHeader').title=collapsed?'Expand header':'Collapse header';
   syncCollapseControlPlacement();
-};
+}
+$('collapseHeader').onclick=()=>{if(mode==='timeline') setHeaderCollapsed(!document.body.classList.contains('header-collapsed'));};
 $('collapseToolbar').onclick=()=>{
   const collapsed=document.body.classList.toggle('toolbar-collapsed');
   $('collapseToolbar').setAttribute('aria-expanded',String(!collapsed));
@@ -1250,7 +1263,8 @@ $('collapseToolbar').onclick=()=>{
   $('collapseToolbar').title=collapsed?'Expand toolbar':'Collapse toolbar';
   syncCollapseControlPlacement();
 };
-$('newChat').onclick = () => { if($('newChatTarget').value!=='') openConversation(Number($('newChatTarget').value)); $('draft').focus(); };
+$('chatPickerOpen').onclick = () => { sidebar(); $('chatPickerDialog').showModal(); $('search').focus(); };
+$('chatPickerClose').onclick = () => $('chatPickerDialog').close();
 $('timelineNewChat').onclick = () => { sidebar(); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
 $('timelineChatCancel').onclick = () => $('timelineChatDialog').close();
 $('timelineChatForm').onsubmit = e => {
@@ -1263,7 +1277,6 @@ $('timelineChatForm').onsubmit = e => {
   const board=$('board'), row=[...board.querySelectorAll('.row[data-track-key]')].find(r=>r.dataset.trackKey===key);
   if(row) { const bounds=board.getBoundingClientRect(), target=row.getBoundingClientRect(); if(target.bottom>bounds.bottom) board.scrollTop+=target.bottom-bounds.bottom; else if(target.top<bounds.top) board.scrollTop-=bounds.top-target.top; }
 };
-$('newChatTarget').onchange = () => { if($('newChatTarget').value!=='') openConversation(Number($('newChatTarget').value)); };
 $('search').oninput = sidebar;
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; };
 $('composer').onsubmit = async e => {
