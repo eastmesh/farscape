@@ -1338,6 +1338,13 @@ function showMobileMessageBubble(message){
   const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(message));
   showMessageActionsBubble(message,clip || {getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3})});
 }
+function styleMessageActionsForTrack(message,bubble){
+  const key=trackKey(trackKind(message[0]),message[0]);
+  const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
+  const color=row?.style.getPropertyValue('--track');
+  if(!color)return;
+  bubble.style.setProperty('background',color);bubble.style.setProperty('color',trackInk(color));bubble.style.setProperty('border-color',color);
+}
 function showMessageActionsBubble(message,clip){
   actionBubbleMessage=message;
   actionBubbleAnchor=clip;
@@ -1358,6 +1365,7 @@ function showMessageActionsBubble(message,clip){
   }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite);
   const favourite=isFavoriteMessage(message);messageActionFavorite.setAttribute('aria-label',favourite?'Unfavourite':'Favourite');messageActionFavorite.title=favourite?'Unfavourite':'Favourite';
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
+  styleMessageActionsForTrack(message,bubble);
   bubble.hidden=false;
   bubble.style.left=`${(mobile?0:window.scrollX)+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
   bubble.style.top=`${(mobile?0:window.scrollY)+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
