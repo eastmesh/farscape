@@ -1264,6 +1264,10 @@ function openChannelSettings(id,name){
   $('channelSettingsDialog').showModal();
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
+$('channelSettingsColor').addEventListener('input',()=>{
+  const target=channelSettingsTarget;if(!target)return;
+  applyTrackColor('channel',target.id,$('channelSettingsColor').value,true);
+});
 $('channelSettingsRemove').onclick=()=>{channelSoundRemovePending=true;$('channelSettingsAudio').value='';$('channelSettingsSoundMode').value='default';$('channelSettingsStatus').textContent='Custom sound will be removed when you save; the default chime will be used.';};
 $('channelSettingsAudio').onchange=()=>{channelSoundRemovePending=false;if($('channelSettingsAudio').files[0])$('channelSettingsSoundMode').value='custom';$('channelSettingsStatus').textContent=$('channelSettingsAudio').files[0]?'New sound selected; test it or save.':'No new sound selected.';};
 $('channelSettingsTest').onclick=async()=>{
@@ -1294,9 +1298,7 @@ $('channelSettingsSave').onclick=async()=>{
       localStorage.setItem('farscape.channel-sounds.v1',JSON.stringify(sounds));localStorage.setItem('farscape.channel-sound-modes.v1',JSON.stringify(modes));localStorage.setItem('farscape.channel-emojis.v1',JSON.stringify(emojis));
       channelSoundKeys=sounds;channelSoundModes=modes;channelEmojis=emojis;
     }
-    const colorKey=target.key?`channel-stable:${target.key}`:trackKey('channel',target.id),colors={...trackColorOverrides,[colorKey]:color};
-    localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(colors));trackColorOverrides=colors;
-    applyTrackColor('channel',target.id,color,false);$('channelSettingsDialog').close();timeline();
+    applyTrackColor('channel',target.id,color,true);$('channelSettingsDialog').close();timeline();
   }catch(error){$('channelSettingsStatus').textContent=`Could not save channel settings: ${error.message || error}`;}
   finally{$('channelSettingsSave').disabled=false;}
 };
