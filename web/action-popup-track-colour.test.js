@@ -22,3 +22,13 @@ test('action popup is styled from its channel after the reset and before it is p
   const positioned=body.indexOf('bubble.style.left=');
   assert.ok(reset>=0 && styled>reset && positioned>styled,'track colour applied after reset, before positioning');
 });
+
+test('reply input inside the action popup inherits the channel colour instead of the theme input colour',()=>{
+  const html=fs.readFileSync(__dirname+'/index.html','utf8');
+  const rule=html.match(/\.message-actions-bubble \.message-reply-compose textarea\{[^}]*\}/);
+  assert.ok(rule,'reply textarea rule exists');
+  assert.match(rule[0],/background:transparent/);
+  assert.match(rule[0],/color:inherit/);
+  assert.match(rule[0],/border:1px solid currentColor/);
+  assert.doesNotMatch(rule[0],/var\(--theme-input\)/);
+});
