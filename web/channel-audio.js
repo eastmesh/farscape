@@ -14,7 +14,20 @@ function createDetector(){
   present=next;return result;
  }};
 }
+let sharedAudioContext,sharedAudioContextCtor;
+function getAudioContext(env){const Ctor=env.AudioContext||env.webkitAudioContext;if(!Ctor)return null;if(!sharedAudioContext||sharedAudioContextCtor!==Ctor){sharedAudioContext=new Ctor();sharedAudioContextCtor=Ctor;}return sharedAudioContext;}
+async function unlock(env=globalThis){const context=getAudioContext(env);if(!context)return false;if(context.state!=='running')await context.resume();return context.state==='running';}
 async function play(blob,env=globalThis,timeoutMs=2000){
+ const context=getAudioContext(env);
+ if(context){
+  if(context.state!=='running'){
+   let timer;
+   try{await Promise.race([context.resume(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Audio playback timed out')),timeoutMs);})]);}
+   finally{clearTimeout(timer);}
+  }
+  const buffer=await context.decodeAudioData(await blob.arrayBuffer());
+  const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);source.start();return;
+ }
  const url=env.URL.createObjectURL(blob);let player,timer;
  try{
   player=new env.Audio(url);
@@ -42,5 +55,5 @@ function createStore(options={}){
  async function run(mode,action){const db=await open();try{return await new Promise((resolve,reject)=>{let result,error;const tx=db.transaction('sounds',mode),store=tx.objectStore('sounds');tx.oncomplete=()=>resolve(result);tx.onabort=tx.onerror=()=>reject(error||tx.error||new Error('IndexedDB transaction failed'));try{action(store,value=>{result=value;},e=>{error=e;tx.abort();});}catch(e){error=e;tx.abort();}});}finally{db.close();}}
  return {async get(key){validateKey(key);return run('readonly',(s,done)=>{const r=s.get(key);r.onsuccess=()=>done(r.result);});},async delete(key){validateKey(key);return run('readwrite',s=>{s.delete(key);});},async put(key,blob){validateSound(key,blob);return run('readwrite',(s,done,fail)=>{let total=blob.size;const r=s.openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.key!==key)total+=c.value.size;c.continue();}else if(total>MAX_TOTAL_BYTES)fail(new RangeError('Total sound storage exceeds 10 MiB'));else s.put(blob,key);};});}};
 }
-return {createDetector,play,validateSound,createStore,soundMode,defaultSound,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
+return {createDetector,play,unlock,validateSound,createStore,soundMode,defaultSound,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
 });

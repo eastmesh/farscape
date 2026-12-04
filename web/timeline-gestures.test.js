@@ -10,7 +10,7 @@ function harness(){
  vm.createContext(ctx);vm.runInContext(code,ctx);
  return {ctx,opened,focused,tap(){ctx.drag={id:1,channel:'7',trackKey:'channel:7',hasClip:false,moved:false};ctx.endDrag({type:'pointerup',pointerId:1,clientX:40,clientY:60});now+=100;},flush(){now+=1000; for(const [id,t] of [...tasks]) if(t.at<=now){tasks.delete(id);t.fn();}}};
 }
-test('two empty track taps open floating composer after triple-tap window',()=>{const h=harness();h.tap();h.tap();assert.equal(h.opened.length,0);h.flush();assert.equal(h.opened.length,1);assert.equal(h.opened[0][0],'7');assert.equal(h.opened[0][1].clientX,40);});
+test('two empty track taps focus the destination instead of composing',()=>{const h=harness();h.tap();h.tap();h.flush();assert.deepEqual(h.focused,['channel:7']);assert.equal(h.opened.length,0);});
 test('three track taps focus track without opening composer',()=>{const h=harness();h.tap();h.tap();h.tap();h.flush();assert.deepEqual(h.focused,['channel:7']);assert.equal(h.opened.length,0);});
 test('floating composer sends to its original track even after selection changes',async()=>{
  const code=source.slice(source.indexOf('const timelineComposerDrafts='),source.indexOf("$('timelineComposeInput').addEventListener"));

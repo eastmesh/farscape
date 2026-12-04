@@ -36,7 +36,7 @@ test('toolbar controls remain in labeled semantic groups',()=>{
  const ids=groups.map(([, , ,content])=>[...content.matchAll(/id="([^\"]+)"/g)].map(([,id])=>id));
  assert.deepEqual(ids,[
   ['timelineNewChat','showAll'],
-  ['trackHeightSlider','trackHeightLevel','singleLineTracks'],
+  ['trackHeightSlider','singleLineTracks'],
   ['previousMessage','playheadClock','playheadTimeDisplay','playToggle','playbackSpeed','stopPlayback','nextMessage'],
   ['followToggle','liveToggle','exitTrackFocus']
  ]);

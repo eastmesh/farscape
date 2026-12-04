@@ -2,11 +2,13 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const html=fs.readFileSync(__dirname+'/index.html','utf8');
 const app=fs.readFileSync(__dirname+'/app.js','utf8');
 
-test('toolbar restores a vertical track height slider in lines beside the single-line reset',()=>{
+test('toolbar has a vertical height slider with no adjacent value text',()=>{
   const group=html.match(/<div class="control-group control-group--track-height"[^>]*>[\s\S]*?<\/div>/);
   assert.ok(group,'track height control group exists');
   assert.match(group[0],/<input id="trackHeightSlider" type="range" min="1" max="15" step="1"[^>]*aria-label="Track height in lines"/);
-  assert.match(group[0],/<output id="trackHeightLevel"/);
+  assert.doesNotMatch(group[0],/<output id="trackHeightLevel"/);
+  assert.match(group[0],/class="track-height-icon"[^>]*>\s*<svg[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(group[0],/class="track-height-icon"[^>]*>[\s\S]*?<span class="sr-only">/);
   assert.equal((html.match(/id="trackHeightSlider"/g)||[]).length,1,'exactly one slider');
   assert.ok(html.indexOf('id="trackHeightSlider"')<html.indexOf('id="singleLineTracks"'),'slider precedes the reset icon');
 });

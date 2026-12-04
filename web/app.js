@@ -106,6 +106,7 @@ const MIN_TIME_SPAN=60, MAX_TIME_SPAN=86400;
 let mode = 'timeline', start = 0, span = 600, latest = 600, selected = null, followLive = true, liveTrack = false, liveFrame = 0, liveLastSecond = -1, liveMarkerFraction = .5;
 let cueTime=null, cueMessageKey=null, playheadTime=null, playbackRunning=false, playbackQueue=[], playbackIndex=-1, playbackTimer=0;
 let playbackSpeed='jump', playbackClockAt=0, playbackClockTime=0, playbackRulerFrame=0;
+let timedPlaybackLayout=null;
 const drafts = ['', '', ''];
 const element = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el; };
 let live = false, radioReady = false, byteLimit = 0;
@@ -278,7 +279,7 @@ function setTrackHeight(kind,id,lines,persist=true){
   if(persist)persistTrackHeights();
   timeline();
 }
-function syncTrackHeightSlider(){const slider=$('trackHeightSlider'),level=$('trackHeightLevel');if(!slider)return;slider.value=String(trackHeightLines);slider.setAttribute('aria-valuetext',`${trackHeightLines} lines`);if(level)level.textContent=`${trackHeightLines}L`;}
+function syncTrackHeightSlider(){const slider=$('trackHeightSlider');if(!slider)return;slider.value=String(trackHeightLines);slider.setAttribute('aria-valuetext',`${trackHeightLines} lines`);}
 function setGlobalTrackHeight(lines){
   trackHeightLines=normalizeTrackHeight(lines);trackHeightOverrides=resetTrackHeightOverrides();
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
@@ -530,6 +531,15 @@ function advancePlayback() {
   }
   playbackIndex=next;showPlaybackMessage(playbackQueue[playbackIndex]);
 }
+function moveTimedPlaybackTimeline() {
+  const layout=timedPlaybackLayout,board=$('board');
+  if(!layout || liveTrack || followLive || layout.board!==board || layout.span!==span || start<layout.start || start>=layout.nextBoundary || board.clientWidth!==layout.width || window.innerWidth!==layout.viewportWidth) return false;
+  if(layout.lanes.some(({lane,width})=>lane.clientWidth!==width)) return false;
+  for(const {lane} of layout.lanes) for(const clip of lane.querySelectorAll('.clip')) {
+    clip.style.left=`${(clip.messages[0][1]-start)/span*100}%`;
+  }
+  return true;
+}
 function tickTimedPlayback(now=performance.now()) {
   if(!playbackRunning || playbackSpeed==='jump') return;
   playheadTime=playbackClockTime+(now-playbackClockAt)/1000*Number(playbackSpeed);
@@ -538,7 +548,7 @@ function tickTimedPlayback(now=performance.now()) {
   const last=playbackQueue.at(-1);
   if(last && playheadTime>=last[1]) playheadTime=last[1];
   start=playheadTime-span/2;
-  timeline();
+  if(latestMessage || !moveTimedPlaybackTimeline()) timeline();
   if(latestMessage){selected=latestMessage;read([latestMessage],latestMessage);}
   updatePlaybackMarkers();
   if(last && playheadTime>=last[1]) {pausePlayback();$('timelineNotice').textContent='Playback reached the last visible message.';$('timelineNotice').hidden=false;}
@@ -785,10 +795,14 @@ function selectTimelineMessage(message) {
   activeChannel=message[0];selected=message;setCuePoint();syncComposer();
 }
 function timeline() {
+  timedPlaybackLayout=null;
   const board = $('board'), left = board.scrollLeft, top = board.scrollTop;
   const mobileTracks=window.matchMedia('(max-width:580px)').matches;
   lastTrackMobile=mobileTracks;
-  const oldPositions=new Map([...board.querySelectorAll('.clip[data-timeline-key],.tick[data-timeline-key]')].map(el=>[el.dataset.timelineKey,el.offsetLeft]));
+  // Prior positions are only used for live/follow animations; measuring every clip
+  // on each timed-playback redraw otherwise forces unnecessary layout reads.
+  const timedPlayback=playbackRunning && playbackSpeed!=='jump' && !liveTrack && !followLive;
+  const oldPositions=timedPlayback ? new Map() : new Map([...board.querySelectorAll('.clip[data-timeline-key],.tick[data-timeline-key]')].map(el=>[el.dataset.timelineKey,el.offsetLeft]));
   const previousStart=start, previousSpan=span, hadTimeline=!!board.querySelector('.row[data-track-key]');
   const animateFollow=followLive && !liveTrack;
   if(liveTrack) start=Date.now()/1000-span*liveMarkerFraction;
@@ -914,9 +928,15 @@ function timeline() {
     return {lane,i,kind,rowHeight,clipInset};
   });
   const laneWidths=trackRows.map(({lane})=>lane.clientWidth);
+  let nextPlaybackBoundary=Infinity;
   const stackLayouts=trackRows.map(({lane,i,kind,rowHeight,clipInset},rowIndex) => {
     const laneWidth=laneWidths[rowIndex];
     const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
+    if(timedPlayback && laneWidth>0) for(const message of trackMessages(i)) {
+      const entry=message[1]-span,exit=message[1]+bubbleWidth/laneWidth*span;
+      if(entry>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,entry);
+      if(exit>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,exit);
+    }
     const messages=trackMessages(i).filter(m=>m[1]>=start-(bubbleWidth/laneWidth)*span && m[1]<start+span);
     const placed=messages.map(message=>{
       const x=(message[1]-start)/span*laneWidth;
@@ -927,7 +947,7 @@ function timeline() {
     const {items:renderItems,dense,stackCount}=layout,stackGap=messageStacking==='individual'?0:8;
     if(layout.rowHeight!==rowHeight){rowHeight=layout.rowHeight;lane.parentElement.style.height=`${rowHeight}px`;lane.parentElement.style.minHeight=`${rowHeight}px`;lane.style.setProperty('--track-row-height',`${rowHeight}px`);}
     const overlay=clipInset===0&&messageStacking==='individual';
-    lane.style.setProperty('--track-clip-height',`${timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay)}px`);
+    const clipHeight=timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay);lane.style.setProperty('--track-clip-height',`${clipHeight}px`);
     const stackClips=[];
     let renderOrder=0;
     const clipFragment=document.createDocumentFragment();
@@ -943,6 +963,7 @@ function timeline() {
         b.style.setProperty('--bubble-color',`hsl(${hue} 65% 50%)`);
         b.style.setProperty('--bubble-ink',hueInk(hue));
       }
+      b.style.height=`${clipHeight}px`;
       b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
       b.style.top=`${clipInset}px`;b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
       b.dataset.timelineKey=`${i}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
@@ -954,17 +975,18 @@ function timeline() {
         followTargets.push([b,`${(m[1]-start)/span*100}%`]);
       }
       b.title=group.length>1?`${group.length} messages — open and use Previous/Next` : m[3];b.setAttribute('aria-current',String(group.includes(selected)));
-      let longPressTimer=0, touchDoubleTapTimer=0, lastTouchAt=0, clickTimer=0;
+      let longPressTimer=0, touchDoubleTapTimer=0, lastTouchAt=0, clickTimer=0, pressPointer=null, pressX=0, pressY=0;
+      const cancelLongPress=()=>{if(longPressTimer){clearTimeout(longPressTimer);longPressTimer=0;}pressPointer=null;};
       b.addEventListener('pointerdown',e=>{
         if(e.button!==0 && e.pointerType!=='touch') return;
-        b.longPressTriggered=false;
-        if(e.pointerType==='touch') return;
-        longPressTimer=window.setTimeout(()=>{longPressTimer=0;b.longPressTriggered=true;openMessageReader(b.renderedMessage);},550);
+        cancelLongPress();b.longPressTriggered=false;
+        pressPointer=e.pointerId;pressX=e.clientX;pressY=e.clientY;
+        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;showMessageActionsBubble(b.renderedMessage,b);},550);
       });
-      const cancelLongPress=()=>{if(longPressTimer){clearTimeout(longPressTimer);longPressTimer=0;}};
-      b.addEventListener('pointerup',cancelLongPress);
-      b.addEventListener('pointercancel',cancelLongPress);
-      b.addEventListener('pointerleave',cancelLongPress);
+      b.addEventListener('pointermove',e=>{if(e.pointerId===pressPointer && Math.hypot(e.clientX-pressX,e.clientY-pressY)>8) cancelLongPress();});
+      b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
+      b.addEventListener('pointercancel',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
+      b.addEventListener('pointerleave',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;if(b.visibleMessages.length>1)openMessageReader(b.renderedMessage);else showMessageActionsBubble(b.renderedMessage,b);}});
       b.onclick=()=>{
         if(b.longPressTriggered){b.longPressTriggered=false;return;}
@@ -995,6 +1017,7 @@ function timeline() {
       stackTop+=stackHeights[stack]+stackGap;
     }
   });
+  if(timedPlayback && trackRows.every((_,i)=>laneWidths[i]>0)) timedPlaybackLayout={board,start,span,nextBoundary:nextPlaybackBoundary,width:board.clientWidth,viewportWidth:window.innerWidth,lanes:trackRows.map(({lane},i)=>({lane,width:laneWidths[i]}))};
   board.scrollLeft=left;
   if(liveTrack) revealLiveMarker(board,ruler);
   board.scrollTop=top;
@@ -1032,8 +1055,17 @@ function updatePlaybackRulerFrame(now=performance.now()) {
   if(ruler) syncRulerTicks(ruler,time-span/2);
   playbackRulerFrame=requestAnimationFrame(updatePlaybackRulerFrame);
 }
+let lastLiveFrameAt=-Infinity;
 function scheduleLiveFrame() {
-  if(liveTrack && mode==='timeline' && !liveFrame) liveFrame=requestAnimationFrame(updateLiveFrame);
+  if(liveTrack && mode==='timeline' && !liveFrame) liveFrame=requestAnimationFrame(animateLiveFrame);
+}
+function animateLiveFrame(timestamp) {
+  liveFrame=0;
+  if(!liveTrack || mode!=='timeline') return;
+  // Bound layout measurements on high-refresh displays; drag updates stay immediate.
+  if(timestamp-lastLiveFrameAt<1000/30-.1) {scheduleLiveFrame();return;}
+  lastLiveFrameAt=timestamp;
+  updateLiveFrame();
 }
 function updateLiveFrame() {
   if(liveFrame) cancelAnimationFrame(liveFrame);
@@ -1043,10 +1075,11 @@ function updateLiveFrame() {
   start=now-span*liveMarkerFraction;
   const board=$('board');
   const ruler=board.querySelector('.row:first-child .lane');
-  if(ruler) syncRulerTicks(ruler);
+  // Read clip geometry before ruler updates mutate styles and invalidate layout.
   const measuredLanes=[...board.querySelectorAll('.lane')].map(lane=>({
     lane,width:lane.clientWidth,clips:[...lane.querySelectorAll('.clip')].map(clip=>({clip,width:clip.offsetWidth}))
   }));
+  if(ruler) syncRulerTicks(ruler);
   for(const {lane,width,clips} of measuredLanes) {
     lane.style.setProperty('--live-marker-right',`${Math.max(0,(1-liveMarkerFraction)*width)}px`);
     for(const {clip,width:clipWidth} of clips) {
@@ -1067,7 +1100,7 @@ function updateLiveFrame() {
     liveLastSecond=second;
     if(clockLayout!=='milliseconds') updateTimeReadout(now);
   }
-  liveFrame=requestAnimationFrame(updateLiveFrame);
+  scheduleLiveFrame();
 }
 function moveComposerTo(host) {
   const composer=$('composer'),notice=$('demoNotice');
@@ -1249,6 +1282,8 @@ board.addEventListener('wheel', e => {
 }, {passive:false});
 let drag,reorderDrag,trackResize;
 const channelAudioStore=window.ChannelAudio.createStore(),channelAudioDetector=window.ChannelAudio.createDetector();
+function unlockChannelAudio(){window.ChannelAudio.unlock().then(ready=>{if(ready){document.removeEventListener('pointerdown',unlockChannelAudio,true);document.removeEventListener('keydown',unlockChannelAudio,true);}}).catch(()=>{});}
+document.addEventListener('pointerdown',unlockChannelAudio,true);document.addEventListener('keydown',unlockChannelAudio,true);
 let channelSettingsTarget=null,channelSoundRemovePending=false;
 function channelSoundWarning(message){const box=$('channelSoundWarning');box.textContent=message;box.hidden=!message;}
 function openChannelSettings(id,name){
@@ -1260,7 +1295,7 @@ function openChannelSettings(id,name){
   $('channelSettingsAudio').value='';
   $('channelSettingsSoundMode').value=window.ChannelAudio.soundMode(key&&channelSoundModes[key],!!(key&&channelSoundKeys[key]));
   $('channelSettingsEmoji').disabled=$('channelSettingsSoundMode').disabled=$('channelSettingsAudio').disabled=$('channelSettingsTest').disabled=$('channelSettingsRemove').disabled=!key;
-  $('channelSettingsStatus').textContent=key?(channelSoundKeys[key]?'Custom sound saved in this browser.':'Default chime available; test it to allow audio.'):'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.';
+  $('channelSettingsStatus').textContent=key?(channelSoundKeys[key]?'Custom sound saved in this browser.':'Default chime available; the first interaction enables notification audio.'):'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.';
   $('channelSettingsDialog').showModal();
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
@@ -1308,7 +1343,7 @@ function processChannelNotifications(state){
   for(const key of channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,channels)){
     const mode=window.ChannelAudio.soundMode(channelSoundModes[key],channelSoundKeys[key]===true);if(mode==='silent')continue;
     const sound=mode==='custom'?channelAudioStore.get(key):Promise.resolve(window.ChannelAudio.defaultSound());
-    sound.then(blob=>{if(blob)return window.ChannelAudio.play(blob);throw Error('The saved sound is unavailable.');}).catch(()=>channelSoundWarning('Channel sound could not play. Open the channel palette and tap Test sound to enable or replace it.'));
+    sound.then(blob=>{if(blob)return window.ChannelAudio.play(blob);throw Error('The saved sound is unavailable.');}).then(()=>channelSoundWarning('')).catch(()=>channelSoundWarning('Channel sound was blocked. Interact with the page once to enable notification audio, then use Test sound to check it.'));
   }
 }
 function syncCollapseControlPlacement() {
@@ -1332,9 +1367,10 @@ function syncCollapseControlPlacement() {
 }
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
-const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite');
+const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionClose=$('messageActionClose');
 const timelineReplyDrafts=new Map();
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
+messageActionClose.onclick=closeMessageActionsBubble;
 document.addEventListener('click',e=>{const bubble=$('messageActionsBubble'),path=e.composedPath();if(!bubble.hidden&&!bubble.contains(e.target)&&!path.includes(bubble)&&!path.includes(actionBubbleAnchor))closeMessageActionsBubble();});
 function showMobileMessageBubble(message){
   const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(message));
@@ -1363,8 +1399,8 @@ function showMessageActionsBubble(message,clip){
       previous.addEventListener('click',()=>showMessageActionsBubble(group[index-1],clip));next.addEventListener('click',()=>showMessageActionsBubble(group[index+1],clip));
       actions.append(previous,next);
     }
-    actions.append(messageActionCopy,messageActionReply,messageActionFavorite);bubble.replaceChildren(body,actions);
-  }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite);
+    actions.append(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);bubble.replaceChildren(body,actions);
+  }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);
   const favourite=isFavoriteMessage(message);messageActionFavorite.setAttribute('aria-label',favourite?'Unfavourite':'Favourite');messageActionFavorite.title=favourite?'Unfavourite':'Favourite';
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
   styleMessageActionsForTrack(message,bubble);
@@ -1389,7 +1425,7 @@ messageActionReply.onclick=()=>{
   const sendReply=async()=>{const original=input.value,text=original.trim();if(!text||input.dataset.sending)return;input.dataset.sending='1';activeChannel=message[0];try{await action('send',{destination:message[0],text});if(timelineReplyDrafts.get(draftKey)===original)timelineReplyDrafts.delete(draftKey);if(actionBubbleMessage===message && $('messageActionsBubble').contains(input) && input.value===original)closeMessageActionsBubble();await refresh();}catch(err){const error=err.message||'Unable to send';if(!$('messageActionsBubble').hidden && $('messageActionsBubble').contains(input)){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}finally{delete input.dataset.sending;}};
   input.addEventListener('input',()=>{timelineReplyDrafts.set(draftKey,input.value);input.setCustomValidity('');resizeMessageBubble(input);});
   input.addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendReply,closeMessageActionsBubble);});
-  wrap.append(input);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);input.focus();
+  wrap.append(input);$('messageActionsBubble').replaceChildren(wrap,messageActionClose);resizeMessageBubble(input);input.focus();
 };
 function styleTimelineComposer(destination,bubble) {
   const kind=trackKind(destination),key=trackKey(kind,destination);
@@ -1453,9 +1489,13 @@ function previewTrackResize(state,lines) {
   const mobile=lastTrackMobile??window.matchMedia('(max-width:580px)').matches;
   const height=focusedTrackKey?Math.max(trackHeightForLines(lines,mobile),$('board').clientHeight-($('board').querySelector('.row:first-child')?.offsetHeight||40)-2):trackHeightForLines(lines,mobile);
   row.style.height=`${height}px`;row.style.minHeight=`${height}px`;lane.style.setProperty('--track-row-height',`${height}px`);
-  const stacks=[...lane.querySelectorAll('.clip')].map(clip=>Number(clip.dataset.stack)||0);
+  const clips=[...lane.querySelectorAll('.clip')],stacks=clips.map(clip=>Number(clip.dataset.stack)||0);
   const stackCount=Math.max(0,...stacks)+1,clipInset=lines===1&&!focusedTrackKey?0:3,stackGap=messageStacking==='individual'?0:8;
-  lane.style.setProperty('--track-clip-height',`${timelineClipMaxHeight(height,clipInset,stackCount,stackGap,clipInset===0&&messageStacking==='individual')}px`);
+  const overlay=clipInset===0&&messageStacking==='individual',clipHeight=timelineClipMaxHeight(height,clipInset,stackCount,stackGap,overlay);
+  lane.style.setProperty('--track-clip-height',`${clipHeight}px`);
+  const available=height-2*clipInset,step=clipHeight+stackGap;
+  const scale=stackCount>1?Math.min(1,Math.max(0,(available-clipHeight)/((stackCount-1)*step))):1;
+  clips.forEach((clip,index)=>{clip.style.height=`${clipHeight}px`;clip.style.top=`${clipInset+stacks[index]*step*scale}px`;});
   const value=row.querySelector('.track-height-value');if(value)value.textContent=`${lines}L`;
   const decrease=row.querySelector('.track-height-decrease'),increase=row.querySelector('.track-height-increase');
   if(decrease){decrease.disabled=lines<=1;decrease.setAttribute('aria-label',`Decrease track height; currently ${lines} lines`);}
@@ -1492,6 +1532,17 @@ board.addEventListener('pointerdown', e => {
     board.setPointerCapture(e.pointerId);return;
   }
   drag = {id:e.pointerId, x:e.clientX, y:e.clientY, start, width:lane.clientWidth, laneLeft:rect.left, lane, channel:lane.dataset.channel, trackKey:lane.closest('.row[data-track-key]')?.dataset.trackKey, hasClip:!!e.target.closest('.clip'), moved:false};
+  if(drag.channel!==undefined && drag.trackKey && !drag.hasClip) {
+    const state=drag, point={clientX:e.clientX,clientY:e.clientY};
+    state.holdTimer=setTimeout(()=>{
+      state.holdTimer=0;
+      if(drag!==state)return;
+      state.held=true;
+      if(trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
+      lastTrackTap=null;
+      openTimelineComposer(state.channel,point);
+    },550);
+  }
   board.setPointerCapture(e.pointerId);
 });
 board.addEventListener('pointermove', e => {
@@ -1518,6 +1569,8 @@ board.addEventListener('pointermove', e => {
   }
   if (drag?.id !== e.pointerId) return;
   const delta = e.clientX - drag.x;
+  if(drag.holdTimer && Math.hypot(delta,e.clientY-drag.y)>=5){clearTimeout(drag.holdTimer);drag.holdTimer=0;}
+  if(drag.held)return;
   if (!drag.moved && Math.abs(delta) < 5) return;
   drag.moved = true;
   if(drag.liveMarker) {
@@ -1552,6 +1605,11 @@ function endDrag(e) {
     return;
   }
   if (drag?.id !== e.pointerId) return;
+  if(drag.holdTimer){clearTimeout(drag.holdTimer);drag.holdTimer=0;}
+  if(drag.held){
+    if(e.type==='pointerup')board.suppressHoldClickUntil=performance.now()+1000;
+    drag=undefined;board.classList.remove('dragging');return;
+  }
   if(drag.renderFrame) {
     cancelAnimationFrame(drag.renderFrame);
     drag.renderFrame=0;
@@ -1569,8 +1627,8 @@ function endDrag(e) {
         const key=tap.key; drag=undefined; toggleTrackFocus(key);
       } else {
         if(tap.count===2 && !drag.hasClip && doubleClickEnabled){
-          const channel=drag.channel,point={clientX:e.clientX,clientY:e.clientY};
-          trackTapTimer=setTimeout(()=>{trackTapTimer=0;lastTrackTap=null;openTimelineComposer(channel,point);},500);
+          const key=tap.key;
+          trackTapTimer=setTimeout(()=>{trackTapTimer=0;lastTrackTap=null;toggleTrackFocus(key);},500);
         }
         selectTrack(Number(drag.channel));
       }
@@ -1581,6 +1639,8 @@ function endDrag(e) {
   board.classList.remove('dragging');
 }
 for (const type of ['pointerup','pointercancel','lostpointercapture']) board.addEventListener(type,endDrag);
+board.addEventListener('scroll',()=>{if(drag?.holdTimer){clearTimeout(drag.holdTimer);drag.holdTimer=0;}},true);
+board.addEventListener('click',e=>{if(board.suppressHoldClickUntil && performance.now()<=board.suppressHoldClickUntil){board.suppressHoldClickUntil=0;e.preventDefault();e.stopPropagation();}},true);
 $('exitTrackFocus').onclick=()=>{if(focusedTrackKey) toggleTrackFocus(focusedTrackKey);};
 window.addEventListener('resize',()=>{
   if(focusedTrackKey || (mode==='timeline' && window.matchMedia('(max-width:580px)').matches!==lastTrackMobile)) timeline();
