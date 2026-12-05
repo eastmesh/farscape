@@ -109,7 +109,7 @@ jobs:
           Download and extract \`$BIN-$tag-linux-x86_64.tar.gz\`, or follow [INSTALL.md](https://github.com/${GITHUB_REPOSITORY}/blob/$tag/INSTALL.md) to install the boot-enabled service on Debian/Ubuntu-family distributions.
 
           ## macOS and Windows
-          Download the standalone Windows x86_64 archive or macOS Apple Silicon / Intel archive below. Extract the archive and run `meshcore-rust-client` (`meshcore-rust-client.exe` on Windows). The service serves its UI in a browser at `http://127.0.0.1:8876/` by default. USB and Bluetooth permissions are controlled by the host OS.
+          Download the standalone Windows x86_64 archive or macOS Apple Silicon / Intel archive below. Extract the archive and run \`meshcore-rust-client\` (\`meshcore-rust-client.exe\` on Windows). The service serves its UI in a browser at \`http://127.0.0.1:8876/\` by default. USB and Bluetooth permissions are controlled by the host OS.
 
           ## Custom themes
           Download the standalone [Farscape Theme Tool for Windows and Linux Mint](https://github.com/eastmesh/farscape-theme-tool/releases/latest). Saved themes appear in Farscape under Settings → Display after a refresh.
