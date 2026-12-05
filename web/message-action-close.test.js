@@ -11,3 +11,8 @@ test('the close control remains available in desktop, mobile, and reply modes',(
  assert.ok(actions.includes('messageActionClose'));
  assert.ok(reply.includes('replaceChildren(wrap,messageActionClose)'));
 });
+test('bubble reply prefills the sender mention and refuses a mention-only reply', () => {
+  const app = require('node:fs').readFileSync(__dirname + '/app.js', 'utf8');
+  require('node:assert/strict').match(app, /const initialReply=readerReplyDraft\(''/);
+  require('node:assert/strict').match(app, /!readerHasReplyText\(original,initialReply\.autoPrefix\)/);
+});
