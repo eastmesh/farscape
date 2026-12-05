@@ -84,8 +84,10 @@ function sanitizeTrackGroups(value){
   if(!Array.isArray(value))return [];
   const seen=new Set();
   return value.filter(g=>g && typeof g.id==='string' && /^[a-z0-9]{1,32}$/.test(g.id) && typeof g.name==='string' && !seen.has(g.id) && seen.add(g.id))
-    .map(g=>({id:g.id,name:g.name.trim().slice(0,40)||'Group',emoji:typeof g.emoji==='string'?g.emoji.trim().slice(0,24):''}));
+    .map(g=>({id:g.id,name:g.name.trim().slice(0,40)||'Group',emoji:typeof g.emoji==='string'?g.emoji.trim().slice(0,24):'',color:trackGroupColor(g.color)}));
 }
+// A group colour is a #rrggbb hex; '' means the bar follows its first track's colour.
+function trackGroupColor(value){return typeof value==='string' && /^#[0-9a-f]{6}$/i.test(value.trim())?value.trim().toLowerCase():'';}
 function loadTrackGroups(){
   const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||fallback);}catch{return JSON.parse(fallback);}};
   trackGroups=sanitizeTrackGroups(read(TRACK_GROUPS_STORAGE,'[]'));
@@ -105,15 +107,16 @@ function persistTrackGroups(){
 }
 function trackGroupById(id){return trackGroups.find(g=>g.id===id)||null;}
 function trackGroupOf(key){const id=trackGroupAssignments[key];return id && trackGroupById(id)?id:null;}
-function createTrackGroup(name,emoji=''){
+function createTrackGroup(name,emoji='',color=''){
   let id;do id=`g${Date.now().toString(36)}${Math.random().toString(36).slice(2,6)}`;while(trackGroupById(id));
-  const group={id,name:String(name).trim().slice(0,40)||'Group',emoji:String(emoji||'').trim().slice(0,24)};
+  const group={id,name:String(name).trim().slice(0,40)||'Group',emoji:String(emoji||'').trim().slice(0,24),color:trackGroupColor(color)};
   trackGroups.push(group);persistTrackGroups();return group;
 }
 function updateTrackGroup(id,changes){
   const group=trackGroupById(id);if(!group)return;
   if(typeof changes.name==='string')group.name=changes.name.trim().slice(0,40)||group.name;
   if(typeof changes.emoji==='string')group.emoji=changes.emoji.trim().slice(0,24);
+  if(typeof changes.color==='string')group.color=trackGroupColor(changes.color);
   persistTrackGroups();
 }
 function deleteTrackGroup(id){
@@ -1315,7 +1318,7 @@ function timeline() {
     const group=trackGroupById(id),collapsed=collapsedTrackGroups.has(id),key=`group:${id}`;
     const r=element('div','','row track-group-row'),header=element('div','','track-header'),bar=element('div','','track-group-bar');
     r.dataset.trackGroupRow=id;r.dataset.groupKeys=items.map(t=>trackKey(t.kind,t.id)).join(' ');r.classList.toggle('collapsed',collapsed);
-    const color=trackColor(items[0].kind,items[0].id);
+    const color=group.color||trackColor(items[0].kind,items[0].id);
     r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
     const toggle=element('button','','name track-group-toggle');
     toggle.type='button';toggle.setAttribute('aria-expanded',String(!collapsed));
@@ -2607,7 +2610,7 @@ function syncChannelSettingsGroup() {
 }
 function prepareChannelSettingsGroup(kind,id) {
   channelSettingsGroupKey=trackKey(kind,id);
-  $('channelSettingsNewGroupName').value=$('channelSettingsNewGroupEmoji').value='';
+  $('channelSettingsNewGroupName').value=$('channelSettingsNewGroupEmoji').value='';$('channelSettingsNewGroupColor').value=defaultTrackGroupColor();
   syncChannelSettingsGroup();
 }
 $('channelSettingsGroup').onchange=()=>{
@@ -2620,15 +2623,25 @@ $('channelSettingsGroup').onchange=()=>{
 function createChannelSettingsGroup() {
   const key=channelSettingsGroupKey,name=$('channelSettingsNewGroupName').value.trim();if(!key)return;
   if(!name){$('channelSettingsStatus').textContent='Enter a name for the new group.';$('channelSettingsNewGroupName').focus();return;}
-  const group=createTrackGroup(name,$('channelSettingsNewGroupEmoji').value);
+  const group=createTrackGroup(name,$('channelSettingsNewGroupEmoji').value,$('channelSettingsNewGroupColor').value);
   setTrackGroup(key,group.id);
-  $('channelSettingsNewGroupName').value=$('channelSettingsNewGroupEmoji').value='';
+  $('channelSettingsNewGroupName').value=$('channelSettingsNewGroupEmoji').value='';$('channelSettingsNewGroupColor').value=defaultTrackGroupColor();
   syncChannelSettingsGroup();renderTrackGroupSettings();timeline();refreshPlaybackQueue();
   $('channelSettingsStatus').textContent=`Created ${group.name} and added this track.`;$('channelSettingsGroup').focus();
 }
 $('channelSettingsNewGroupCreate').onclick=createChannelSettingsGroup;
 for(const id of ['channelSettingsNewGroupName','channelSettingsNewGroupEmoji'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();createChannelSettingsGroup();}});
 $('channelSettingsDialog').addEventListener('close',()=>{channelSettingsGroupKey=null;});
+// New groups get the next colour from a small rotating palette, so consecutive groups differ.
+const TRACK_GROUP_PALETTE=['#4f8cff','#2fbf71','#f0ad4e','#e75b90','#9b6bff','#2bb5c4','#e5533d','#8bbf2f'];
+function defaultTrackGroupColor(){return TRACK_GROUP_PALETTE[trackGroups.length%TRACK_GROUP_PALETTE.length];}
+// The colour a group without its own colour shows: its first assigned track's, or the next palette colour.
+function trackGroupMemberColor(id){
+  const key=Object.keys(trackGroupAssignments).find(k=>trackGroupAssignments[k]===id);
+  if(!key)return defaultTrackGroupColor();
+  const [kind,raw]=key.split(':');
+  return trackGroupColor(trackColor(kind,Number(raw)))||defaultTrackGroupColor();
+}
 function renderTrackGroupSettings() {
   const list=$('trackGroupList');if(!list)return;
   if(!trackGroups.length){list.replaceChildren(element('p','No groups yet. Create one above, or choose “New group…” from a track’s palette button.','muted'));return;}
@@ -2638,6 +2651,11 @@ function renderTrackGroupSettings() {
     emoji.type='text';emoji.maxLength=24;emoji.autocomplete='off';emoji.placeholder='None';emoji.value=group.emoji;emoji.setAttribute('aria-label',`Emoji for group ${group.name}`);
     emoji.onchange=()=>{updateTrackGroup(group.id,{emoji:emoji.value});timeline();$('trackGroupStatus').textContent=`Updated ${group.name}.`;};
     emojiLabel.append(emoji);
+    const colorLabel=element('label','Colour '),color=document.createElement('input');
+    color.type='color';color.value=group.color||trackGroupMemberColor(group.id);color.setAttribute('aria-label',`Colour for group ${group.name}`);
+    color.title=group.color?'Group colour':'Following the first track’s colour; pick one to set the group colour';
+    color.onchange=()=>{updateTrackGroup(group.id,{color:color.value});color.title='Group colour';timeline();$('trackGroupStatus').textContent=`Updated the colour of ${group.name}.`;};
+    colorLabel.append(color);
     const nameLabel=element('label','Name '),name=document.createElement('input');
     name.type='text';name.maxLength=40;name.autocomplete='off';name.value=group.name;name.setAttribute('aria-label',`Name for group ${group.name}`);
     name.onchange=()=>{if(!name.value.trim()){name.value=group.name;return;}updateTrackGroup(group.id,{name:name.value});timeline();$('trackGroupStatus').textContent=`Renamed group to ${group.name}.`;};
@@ -2645,7 +2663,7 @@ function renderTrackGroupSettings() {
     const remove=element('button','Delete');remove.type='button';remove.setAttribute('aria-label',`Delete group ${group.name}`);
     remove.onclick=()=>{deleteTrackGroup(group.id);renderTrackGroupSettings();timeline();refreshPlaybackQueue();$('trackGroupStatus').textContent=`Deleted ${group.name}; its tracks are ungrouped.`;};
     const members=Object.keys(trackGroupAssignments).filter(key=>trackGroupAssignments[key]===group.id).map(trackDisplayName);
-    item.append(emojiLabel,nameLabel,remove,element('p',members.length?`Tracks: ${members.join(', ')}`:'No tracks yet. Use a track’s palette button to add one.','muted track-group-members'));
+    item.append(emojiLabel,colorLabel,nameLabel,remove,element('p',members.length?`Tracks: ${members.join(', ')}`:'No tracks yet. Use a track’s palette button to add one.','muted track-group-members'));
     return item;
   }));
 }
@@ -2653,10 +2671,11 @@ $('trackGroupCreate').onsubmit=e=>{
   e.preventDefault();
   const name=$('trackGroupName').value.trim();
   if(!name){$('trackGroupStatus').textContent='Enter a group name.';$('trackGroupName').focus();return;}
-  const group=createTrackGroup(name,$('trackGroupEmoji').value);
-  $('trackGroupName').value=$('trackGroupEmoji').value='';
+  const group=createTrackGroup(name,$('trackGroupEmoji').value,$('trackGroupColor').value);
+  $('trackGroupName').value=$('trackGroupEmoji').value='';$('trackGroupColor').value=defaultTrackGroupColor();
   renderTrackGroupSettings();$('trackGroupStatus').textContent=`Created ${group.name}.`;
 };
+$('trackGroupColor').value=defaultTrackGroupColor();
 renderTrackGroupSettings();
 window.addEventListener('storage',event=>{
   if(![TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE].includes(event.key) && event.key!==null)return;

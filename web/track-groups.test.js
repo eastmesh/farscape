@@ -49,3 +49,16 @@ test('timeline renders each group bar before its tracks and skips collapsed trac
  assert.match(app,/if\(!unit\.group \|\| !collapsedTrackGroups\.has\(unit\.group\)\)/);
  assert.match(app,/for\(const entry of displayRows\) \{\n    if\(entry\.groupBar\) \{groupRow\(entry\.groupBar,entry\.items\);continue;\}/);
 });
+
+test('groups keep a colour that can be set on creation and edited later',()=>{
+ const values=new Map();let ctx=load(values);
+ const g=ctx.createTrackGroup('Nets','','#AABBCC');assert.equal(g.color,'#aabbcc');
+ assert.equal(ctx.createTrackGroup('Plain').color,'','no colour means the bar follows its first track');
+ ctx.updateTrackGroup(g.id,{color:'#112233'});ctx=load(values);assert.equal(ctx.trackGroupById(g.id).color,'#112233');
+ ctx.updateTrackGroup(g.id,{color:'red'});assert.equal(ctx.trackGroupById(g.id).color,'','invalid colours are dropped');
+ values.set('farscape.track-groups.v1','[{"id":"a","name":"A","color":"#123456"},{"id":"b","name":"B","color":"url(x)"},{"id":"c","name":"C"}]');
+ assert.deepEqual([...load(values).state().trackGroups.map(g=>g.color)],['#123456','','']);
+ for(const id of ['trackGroupColor','channelSettingsNewGroupColor'])assert.match(html,new RegExp(`id="${id}" type="color"`),id);
+ assert.match(app,/const color=group\.color\|\|trackColor\(items\[0\]\.kind,items\[0\]\.id\);/);
+ assert.match(app,/updateTrackGroup\(group\.id,\{color:color\.value\}\)/);
+});
