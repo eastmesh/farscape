@@ -1,38 +1,62 @@
 # Farscape
 
-A **web-only** MeshCore companion client and host service. Open it in any browser on the host or trusted LAN. Chat and the DAW-inspired conversation timeline share one live companion backend and one composer. Supports USB serial, Bluetooth LE, and TCP companions, subject to host OS and firmware support.
+A **web-only** MeshCore companion client and host service. Run the service on the computer attached to your radio, then open it in any browser on that host or your trusted LAN. Chat and the DAW-inspired conversation timeline share one live companion backend and one composer. Supports USB serial, Bluetooth LE, and TCP companions, subject to host OS and firmware support.
 
 Based on [sblandford/meshcore-rust-client](https://github.com/sblandford/meshcore-rust-client). Upstream history and the [GPL-3.0-only license](LICENSE) are retained. This is independent software, not an official MeshCore app.
 
 ## Screenshots
 
-These screenshots show sample traffic, not messages from a live radio.
+These screenshots use the bundled radio simulator's sample traffic, not messages from a live radio.
 
-### Browser Timeline
+### Timeline
 
-![Timeline with colored message tracks, playback controls, a playhead clock, and the shared composer](docs/screenshots/web-timeline.png)
+Each channel, room, and direct conversation gets its own track. Messages sit at the time they were heard and are coloured by sender.
 
-### Browser Chat
+![Timeline with a track per channel and conversation, sender-coloured message bubbles, playback controls and the shared composer](docs/screenshots/web-timeline.png)
 
-![Browser Chat with the conversation list and an open conversation](docs/screenshots/web-chat.png)
+Theme style and colour scheme are chosen separately. This is **Capsule** with **Field Notes · Light**:
+
+![The same timeline in the Capsule style with the Field Notes light colour scheme](docs/screenshots/web-timeline-light.png)
+
+### Chat
+
+![Chat showing the Public channel with the searchable Conversations picker open](docs/screenshots/web-chat.png)
+
+### Settings
+
+![Companion settings open on the Display tab, showing theme style and colour scheme menus](docs/screenshots/web-settings-display.png)
+
+### Phone and e-reader
+
+<p>
+  <img src="docs/screenshots/web-mobile.png" alt="Chat on a phone-sized screen" width="300">
+  <img src="docs/screenshots/kindle.png" alt="The black-and-white e-reader timeline at /kindle" width="380">
+</p>
 
 ## Features
 
-- Chat lists recent conversations and all channels, rooms, and companions, including unused destinations. Chat and Timeline share the composer and per-conversation drafts.
-- Timeline opens by default and shows tracks with messages. Search by name, drag to pan, reorder tracks, choose track colors, and hide or temporarily show hidden tracks. Channel messages are colored by sender name.
-- Visual playback offers Jump and 1×, 2×, 4×, 8×, and 16× speeds. Click the local-time ruler to set the playhead; the time readout follows playback. Live edge shows the current local time in red.
+- **Timeline** opens by default and shows a track for each conversation with messages. Search tracks by name, drag to pan, reorder tracks, choose track colours, and hide tracks or temporarily show hidden ones. Channel messages are coloured by sender name.
+- **Track groups** gather channels and conversations under one bar that collapses and expands. Create them in Settings → Groups, or from a track's palette button.
+- **Per-conversation appearance:** each track's palette button sets an emoji, track colour, group, and notification sound (default chime, a custom audio file up to 1 MiB, or silent). Sounds and track preferences are stored in the browser.
+- **Visual playback** offers Jump and 1×, 2×, 4×, 8×, and 16× speeds, with a choice of playhead clock faces (Classic, Seven-segment, LED, Flip, Terminal, Minimal). Live edge tracks the current local time. Default shortcuts include **K** or **Space** (play/pause), **F** (follow latest), **T** (live edge), and **Home** / **End** (scroll earlier / jump to latest).
+- **Chat** has a searchable Conversations picker listing recent conversations and all channels, rooms, and companions, including ones you haven't used yet. Chat and Timeline share the composer and per-conversation drafts, and message input is limited to the MeshCore firmware sizes.
+- **Message actions:** click a message to copy, reply (prefilled with `@[sender]`), or favourite it; double-click to open it in the reader. **Search messages** (magnifier in the header) finds messages by channel, user, or text.
 - Outgoing messages are marked in Chat and Timeline only when sending fails. A failed or unconfirmed acknowledgment does not prove the recipient did not receive the message.
 - Add a companion or room server by public key from the **+** (new chat) dialog: paste the 64-character key or a `meshcore://contact/add` link. The contact is saved on the companion and preselected as the destination.
+- **Fullscreen / focus mode:** press **E** (or the fullscreen button) to toggle, and **Escape** to leave. When the header is hidden, the Farscape wordmark floats behind the timeline. On iPhone, Share → Add to Home Screen opens Farscape as an app.
+- **Customisable keyboard shortcuts** in Settings → Shortcuts.
 - Companion settings for RF, node preferences, channels, diagnostics, and firmware-supported advanced controls.
 - Saved companion profiles with reconnect after service restart; saved room login after the room confirms authentication.
+- **Updates** for installer-managed Linux services can be checked and installed from Settings → Updates.
 
 ## Timeline controls
 
-- Use the header to switch between **Timeline**, **Chat**, and **Settings**. Click a lane to choose the shared composer's destination; use **+** to start a conversation from Chat.
-- Click the local-time ruler to set a cue and playhead. Playback is visual, not audio: **Jump** advances between messages, while the numbered speeds advance timeline time at the selected multiple of real time. The timeline follows the playhead during playback.
-- Use the zoom buttons or Ctrl/Command+wheel for time zoom; zoom anchors on the playhead when one is set. Alt+wheel changes track height, ordinary wheel scrolls tracks vertically, and horizontal scrolling or Shift+wheel pans time.
-- Click a track name to choose its color. Drag its handle to reorder it, or use Alt+Up/Down while the handle is focused. Use its eye to hide or unhide it; **Show all** temporarily reveals hidden tracks without clearing their saved choices. Track display preferences are local to the browser.
-- **Follow latest** follows the selected conversation's newest message; **Live edge** tracks the current time. The top-right readout turns red and displays current local time while Live edge is active.
+- The header icons switch between **Chat**, **Timeline**, **Search**, and **Settings**. Click a track to choose the shared composer's destination; use **+** to start a new conversation.
+- Click the local-time ruler to set a cue and playhead. Playback is visual, not audio: **Jump** advances between messages, while the numbered speeds advance timeline time at the selected multiple of real time. The timeline follows the playhead during playback. Previous/next message buttons stay within the selected track.
+- The slider at the left of the ruler sets the visible time range (1 minute to 24 hours); Ctrl/Command+wheel zooms too, anchoring on the playhead when one is set. The toolbar's track-height slider and single-line button set how many lines each track shows. Ordinary wheel scrolls tracks vertically; horizontal scrolling or Shift+wheel pans time.
+- Drag a track's handle to reorder it, or use Alt+Up/Down while the handle is focused. Use its eye to hide or unhide it; **Show all** temporarily reveals hidden tracks without clearing their saved choices. Track display preferences are local to the browser.
+- **Follow latest** follows the selected conversation's newest message; **Live edge** tracks the current time. They keep running when you change the time range, and playback keeps running when tracks are hidden or shown.
+- With the toolbar collapsed, the playhead clock can be shown centred on the ruler (Settings → Display).
 
 ## E-reader (Kindle) view
 
@@ -52,7 +76,9 @@ Settings → Display has two independent menus. **Theme style** is shape and tex
 
 The standalone [**Farscape Theme Tool**](https://github.com/eastmesh/farscape-theme-tool/releases/latest) provides Windows and Linux Mint downloads for creating colour schemes and theme styles in a WYSIWYG editor: colours, borders, layout, icons, and drag-to-move elements. Saved themes appear under Settings → Display, in the Color scheme and Theme style menus.
 
-## Linux installation
+## Installation
+
+### Linux (installer)
 
 The installer supports Debian/Ubuntu-family Linux, including Linux Mint. Run as the user who should own the service—not as root:
 
@@ -62,7 +88,11 @@ cd farscape
 ./scripts/install.sh
 ```
 
-Fresh installs bind to **`0.0.0.0:8876`** so other LAN devices can reach the page. On the host, open `http://127.0.0.1:8876/`; elsewhere, use the host’s LAN IP. For local-only access, pass `--bind 127.0.0.1:8876`. The service starts at boot; updates use `./scripts/update.sh`. On supported graphical desktops, the optional tray launcher opens the web UI.
+Fresh installs bind to **`0.0.0.0:8876`** so other LAN devices can reach the page. On the host, open `http://127.0.0.1:8876/`; elsewhere, use the host’s LAN IP. For local-only access, pass `--bind 127.0.0.1:8876`. The service starts at boot; updates use `./scripts/update.sh` or Settings → Updates. On supported graphical desktops, the optional tray launcher opens the web UI.
+
+### Prebuilt downloads
+
+[Releases](https://github.com/eastmesh/farscape/releases) include portable builds of the service for Linux x86_64, Windows x86_64, and macOS (Apple Silicon and Intel), with a `SHA256SUMS.txt`. Unpack one and run the `meshcore-rust-client` executable, then open `http://127.0.0.1:8876/`. These run in the foreground; they are not installed as a service and don't self-update.
 
 ## Run from source
 
@@ -70,13 +100,14 @@ Fresh installs bind to **`0.0.0.0:8876`** so other LAN devices can reach the pag
 cargo run --locked                          # Start the web service
 cargo run --locked -- --bind 127.0.0.1:8876 # Bind only to loopback
 cargo run --locked -- --help                # Options and diagnostics
-cargo test --locked
+cargo test --locked                         # Rust tests
+npm ci && npm test                          # Browser-side tests (Node)
 ```
 
 The default listener is all IPv4 interfaces at port 8876. Set `MESHCORE_BIND` or use `--bind IP:PORT` to choose another address. The browser can connect to a companion attached to the host; a browser on a different device does not directly access its local USB or Bluetooth radios.
 
 ## Security
 
-The LAN client has no login or TLS. Anyone who can reach it may read conversations, operate the companion, transmit, and access settings. Keep it on trusted networks; do not expose it to the internet.
+The LAN client has no login or TLS. Anyone who can reach it may read conversations, operate the companion, transmit, install updates, and access settings. Keep it on trusted networks; do not expose it to the internet.
 
 See [INSTALL.md](INSTALL.md) for setup and [EASTMESH.md](EASTMESH.md) for service details. Upstream client notes are retained in [UPSTREAM.md](UPSTREAM.md).

@@ -58,8 +58,12 @@ Room passwords are saved only after room login succeeds and are stored in the se
 
 The browser UI has **no login or TLS**. Any device that can reach the service can read conversations, send through the companion, alter radio configuration, and access sensitive identity operations. Bind only to a trusted network; do not port-forward or expose it to the public internet.
 
-## Verify downloads
+## Prebuilt downloads
 
-For a Linux archive from Releases, check its SHA-256 using `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+[Releases](https://github.com/eastmesh/farscape/releases) include portable service builds for Linux x86_64 (`.tar.gz`), Windows x86_64 (`.zip`) and macOS Apple Silicon and Intel (`.tar.gz`). Unpack the archive and run `meshcore-rust-client` (`meshcore-rust-client.exe` on Windows); it accepts the same `--bind` option and `MESHCORE_BIND` variable as a source build. These builds run in the foreground: they are not installed as a service, don't start at boot, and don't use Settings → Updates.
+
+### Verify downloads
+
+Check an archive's SHA-256 against the release's `SHA256SUMS.txt`, for example with `sha256sum -c SHA256SUMS.txt --ignore-missing` on Linux or `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` on macOS.
 
 The project is licensed under GPL-3.0-only. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
