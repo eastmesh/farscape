@@ -2399,7 +2399,9 @@ async function loadSettings() {
   if (!$('radio').open || !radioReady) { advanced.hidden=true; settingsSignature=''; return; }
   const response=await fetch('/api/settings'); if(!response.ok) return;
   const cfg=await response.json(), signature=JSON.stringify(cfg);
-  if (signature===settingsSignature || advanced.contains(document.activeElement)) return;
+  // Only hold the readback while something is being typed: after a button (Save, Remove)
+  // the list must catch up, or a removed channel looks as if it is still there.
+  if (signature===settingsSignature || (advanced.contains(document.activeElement) && document.activeElement.matches?.('input,select,textarea'))) return;
   // The readback changes often (battery voltage is re-polled every minute), so keep the
   // sections the user opened and any values they typed but have not saved yet.
   const openGroups=new Set([...advanced.querySelectorAll('details[open]')].map(d=>d.dataset.shortcutScope));
@@ -2445,7 +2447,7 @@ async function loadSettings() {
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
     run(row,name?'Save channel':'Add channel','channel',()=>({slot,name:n.value,key:key.value}));
     if(name){button(row,'Reveal key',async()=>{if(ask('REVEAL','Show this channel key over the LAN?')){const d=await action('channel-key',{slot,confirm:'REVEAL'}); key.value=d.key;key.type='text';}});
-      button(row,'Remove',async()=>{if(ask('REMOVE',`Remove ${name}?`)) await queue('channel',{slot,remove:true,confirm:'REMOVE'});});}
+      button(row,'Remove from radio',async()=>{if(ask('REMOVE',`Remove ${name} from the radio? Its messages stay in history.`)) await queue('channel',{slot,remove:true,confirm:'REMOVE'});});}
   }
   if(cfg.custom.length){const custom=group('Sensor settings');for(const [name,value] of cfg.custom){const fieldValue=field(custom,name,value);run(custom,'Save '+name,'custom',()=>({name,value:fieldValue.value}));}}
   const identity=group('Identity (private key)'); identity.append(element('p','Anyone who obtains this key can impersonate your node. This LAN connection is not encrypted.'));
