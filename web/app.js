@@ -2733,10 +2733,10 @@ document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobil
 $('hideChannelNamesMobile').onchange=()=>{hideChannelNamesMobile=$('hideChannelNamesMobile').checked;document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobile);try{localStorage.setItem('hideChannelNamesMobile',hideChannelNamesMobile?'on':'off');}catch{};timeline();};
 $('channelEmojiSize').value=channelEmojiSize;
 $('channelEmojiSize').onchange=()=>{const value=$('channelEmojiSize').value;channelEmojiSize=Object.hasOwn(CHANNEL_EMOJI_SIZES,value)?value:'normal';applyChannelEmojiSize();try{localStorage.setItem('channelEmojiSize',channelEmojiSize);}catch{};timeline();};
-$('timelineGridLines').checked=timelineGridLines;
-$('timelineGridLines').onchange=()=>{timelineGridLines=$('timelineGridLines').checked;document.documentElement.dataset.gridLines=timelineGridLines?'on':'off';try{localStorage.setItem('timelineGridLines',timelineGridLines?'on':'off');}catch{}};
 $('compactTrackColumn').checked=compactTrackColumn;
 $('compactTrackColumn').onchange=()=>{compactTrackColumn=$('compactTrackColumn').checked;document.body.classList.toggle('compact-track-column',compactTrackColumn);try{localStorage.setItem('compactTrackColumn',compactTrackColumn?'on':'off');}catch{}timeline();};
+$('timelineGridLines').checked=timelineGridLines;
+$('timelineGridLines').onchange=()=>{timelineGridLines=$('timelineGridLines').checked;document.documentElement.dataset.gridLines=timelineGridLines?'on':'off';try{localStorage.setItem('timelineGridLines',timelineGridLines?'on':'off');}catch{}};
 $('rulerPlayheadClock').checked=rulerPlayheadClock;
 $('rulerPlayheadClock').onchange=()=>{rulerPlayheadClock=$('rulerPlayheadClock').checked;try{localStorage.setItem('rulerPlayheadClock',rulerPlayheadClock?'on':'off');}catch{}syncCollapseControlPlacement();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
