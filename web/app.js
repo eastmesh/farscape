@@ -2459,13 +2459,22 @@ async function action(op, fields={}) {
   const result = await response.json(); if (!response.ok) {const err=Error(result.error);err.serverRejected=true;throw err;} return result;
 }
 let signature = '', refreshing = false;
+// A state request can stall without ever failing, for example on a connection left half-open
+// by laptop sleep or a Wi-Fi change. Because only one refresh runs at a time, one stalled
+// request would stop every later poll and leave the page in demo mode, so give up and retry.
+const STATE_REQUEST_TIMEOUT_MS = 8000;
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), STATE_REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch('/api/state',{cache:'no-store'});
-    if (!response.ok) throw Error('Radio server unavailable');
-    const state = await response.json();
+    let state;
+    try {
+      const response = await fetch('/api/state',{cache:'no-store',signal:abort.signal});
+      if (!response.ok) throw Error('Radio server unavailable');
+      state = await response.json();
+    } catch(err) { throw abort.signal.aborted ? Error('Radio server not responding; retrying') : err; }
+    finally { clearTimeout(timer); }
     if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeReader(false); drafts.fill(''); }
     $('liveToggle').disabled=!live;
     const channelNotice=state.connection==='Connected' && state.channelSyncReady===false ? ' · verifying channels; message sync paused' : '';

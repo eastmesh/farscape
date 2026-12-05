@@ -7,7 +7,7 @@ const source=app.slice(app.indexOf("let signature = '', refreshing = false;"),ap
 const connectionIndicator=app.slice(app.indexOf('function setConnectionIndicator('),app.indexOf('const messageActionCopy='));
 function harness(fetchImpl,view) {
  const elements=new Map();const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'Loading…',hidden:false,value:'',dataset:{},querySelector:()=>({textContent:''}),querySelectorAll:()=>[],setAttribute(k,v){this[k]=v}});return elements.get(id)};
- const context={fetch:fetchImpl,view,document:{},$:element,live:false,latest:600,start:0,span:600,selected:null,readerMessage:null,activeChannel:0,drafts:[],radioReady:false,byteLimits:{dm:160,room:151,channel:0},syncByteNotice(){},channels:[],channelPreferenceIds:new Map(),contactPreferenceIds:new Map(),channelAudioDetector:{reset(){}},processChannelNotifications(){},contacts:new Map(),data:[],mode:'timeline',closeReader(){},syncComposer(){},hardwareSettingsPage(){return false},selectSettingsPage(){},title(){return ''}};
+ const context={AbortController,setTimeout,clearTimeout,fetch:fetchImpl,view,document:{},$:element,live:false,latest:600,start:0,span:600,selected:null,readerMessage:null,activeChannel:0,drafts:[],radioReady:false,byteLimits:{dm:160,room:151,channel:0},syncByteNotice(){},channels:[],channelPreferenceIds:new Map(),contactPreferenceIds:new Map(),channelAudioDetector:{reset(){}},processChannelNotifications(){},contacts:new Map(),data:[],mode:'timeline',closeReader(){},syncComposer(){},hardwareSettingsPage(){return false},selectSettingsPage(){},title(){return ''}};
  runInNewContext(connectionIndicator+source,context);return {context,element};
 }
 test('initial API failure replaces loading with an actionable status',async()=>{
@@ -29,4 +29,14 @@ test('identical state is retried if its first render throws',async()=>{
  let calls=0;const state={connection:'Connected',radio:null,remembered:false,limit:160,channels:[],contacts:[]};
  const {context,element}=harness(async()=>({ok:true,json:async()=>state}),()=>{calls++;if(calls===1)throw Error('fixture render failed')});
  await context.refresh();assert.equal(element('connection')['aria-label'],'fixture render failed');await context.refresh();assert.equal(calls,2);
+});
+test('a stalled state request times out so later polls can leave demo mode',async()=>{
+ const state={connection:'Connected',radio:null,remembered:false,limit:160,channels:[],contacts:[]};
+ let calls=0;
+ const {context,element}=harness((url,{signal})=>{calls++;if(calls>1)return Promise.resolve({ok:true,json:async()=>state});return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted'))));},()=>{});
+ context.setTimeout=(fn)=>setTimeout(fn,0);
+ await context.refresh();
+ assert.equal(element('connection')['aria-label'],'Radio server not responding; retrying');assert.equal(context.live,false);
+ await context.refresh();
+ assert.equal(calls,2);assert.equal(context.live,true);
 });
