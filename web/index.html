@@ -725,11 +725,13 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 #pageHeader .brand-wordmark{display:inline-block;vertical-align:middle;width:min(180px,calc(100vw - 390px));height:20px;font-size:0;background-color:var(--theme-ink,#e6ebed);mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
 @media(max-width:580px){#pageHeader .brand-wordmark{width:clamp(90px,calc(100vw - 220px),124px);height:20px}}
 @media(min-width:581px){#pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader){width:36px;height:36px;min-inline-size:36px;min-block-size:36px;padding:5px}}
+/* Brand stays left; every other header control sits on the right. */
+#pageHeader>strong{margin-right:auto}
 @media(max-width:580px){ /* Compact single-row header */
  #pageHeader{display:flex;flex-wrap:nowrap;gap:2px;padding:4px 6px}
  #pageHeader>strong{flex:0 0 auto;margin:0;padding:0;line-height:1}
  #pageHeader .brand-wordmark{width:clamp(64px,calc(100vw - 250px),300px);height:32px}
- #pageHeader #connection{flex:0 0 auto;margin-inline:auto}
+ #pageHeader #connection{flex:0 0 auto;margin-inline:auto 4px}
  #pageHeader .view-nav{flex:none;gap:2px}
  #pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader){width:32px;height:32px;min-width:32px;min-height:32px;padding:4px}
  #pageHeader :is(#chatTab,#timelineTab,#globalSearchButton,#radioButton) svg{width:19px;height:19px}

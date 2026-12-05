@@ -9,3 +9,7 @@ test('mobile header keeps brand, status, navigation and clock in one compact row
  assert.match(html,/#pageHeader \.brand-wordmark\{width:clamp\(64px,calc\(100vw - 250px\),300px\);height:32px\}/);
  assert.match(html,/#pageHeader :is\(#chatTab,#timelineTab,#globalSearchButton,#radioButton,#collapseHeader\)\{width:32px;height:32px;min-width:32px;min-height:32px/);
 });
+test('only the brand stays left; all other header controls sit right',()=>{
+ assert.match(html,/#pageHeader>strong\{margin-right:auto\}/);
+ assert.match(html,/#pageHeader #connection\{flex:0 0 auto;margin-inline:auto 4px\}/);
+});
