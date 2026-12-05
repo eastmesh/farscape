@@ -33,3 +33,17 @@ test('a suspended context that never resumes times out without playing later',as
  await assert.rejects(audio.play(new Blob(['sound'],{type:'audio/wav'}),env,20),/timed out/);
  context.state='running';resume();await new Promise(resolve=>setTimeout(resolve,5));assert.equal(starts,0);
 });
+test('a context that never resumes falls back to an audio element',async()=>{
+ const played=[];
+ const context={state:'suspended',resume(){return new Promise(()=>{});},createBufferSource(){throw Error('should not use web audio');}};
+ const env={AudioContext:class{constructor(){return context;}},URL:{createObjectURL:()=> 'blob:x',revokeObjectURL(){}},Audio:class{constructor(u){this.u=u;}play(){played.push(this.u);return Promise.resolve();}addEventListener(){}}};
+ await audio.play(new Blob(['sound'],{type:'audio/wav'}),env,20);
+ assert.deepEqual(played,['blob:x']);
+});
+test('a codec Web Audio cannot decode falls back to an audio element',async()=>{
+ let played=0;
+ const context={state:'running',async decodeAudioData(){throw new Error('EncodingError');}};
+ const env={AudioContext:class{constructor(){return context;}},URL:{createObjectURL:()=> 'blob:x',revokeObjectURL(){}},Audio:class{play(){played++;return Promise.resolve();}addEventListener(){}}};
+ await audio.play(new Blob(['sound'],{type:'audio/ogg'}),env,20);
+ assert.equal(played,1);
+});

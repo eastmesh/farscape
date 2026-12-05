@@ -17,23 +17,28 @@ function createDetector(){
 let sharedAudioContext,sharedAudioContextCtor;
 function getAudioContext(env){const Ctor=env.AudioContext||env.webkitAudioContext;if(!Ctor)return null;if(!sharedAudioContext||sharedAudioContextCtor!==Ctor){sharedAudioContext=new Ctor();sharedAudioContextCtor=Ctor;}return sharedAudioContext;}
 async function unlock(env=globalThis){const context=getAudioContext(env);if(!context)return false;if(context.state!=='running')await context.resume();return context.state==='running';}
+function withTimeout(promise,timeoutMs){let timer;return Promise.race([Promise.resolve(promise),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Audio playback timed out')),timeoutMs);})]).finally(()=>clearTimeout(timer));}
+async function playElement(blob,env,timeoutMs){
+ const url=env.URL.createObjectURL(blob);let player;
+ try{
+  player=new env.Audio(url);
+  await withTimeout(player.play(),timeoutMs);
+  player.addEventListener('ended',()=>env.URL.revokeObjectURL(url),{once:true});player.addEventListener('error',()=>env.URL.revokeObjectURL(url),{once:true});
+ }catch(e){player?.pause?.();env.URL.revokeObjectURL(url);throw e;}
+}
+// Web Audio is preferred because an unlocked context can play later notifications
+// without a gesture. Some Linux audio stacks leave resume() pending or reject the
+// file's codec in decodeAudioData, so fall back to an <audio> element when they do.
 async function play(blob,env=globalThis,timeoutMs=2000){
  const context=getAudioContext(env);
  if(context){
-  if(context.state!=='running'){
-   let timer;
-   try{await Promise.race([context.resume(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Audio playback timed out')),timeoutMs);})]);}
-   finally{clearTimeout(timer);}
-  }
-  const buffer=await context.decodeAudioData(await blob.arrayBuffer());
-  const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);source.start();return;
+  try{
+   if(context.state!=='running')await withTimeout(context.resume(),timeoutMs);
+   const buffer=await withTimeout(context.decodeAudioData(await blob.arrayBuffer()),timeoutMs);
+   const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);source.start();return;
+  }catch(error){if(!env.Audio||!env.URL)throw error;}
  }
- const url=env.URL.createObjectURL(blob);let player,timer;
- try{
-  player=new env.Audio(url);
-  await Promise.race([Promise.resolve(player.play()),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Audio playback timed out')),timeoutMs);})]);
-  clearTimeout(timer);player.addEventListener('ended',()=>env.URL.revokeObjectURL(url),{once:true});player.addEventListener('error',()=>env.URL.revokeObjectURL(url),{once:true});
- }catch(e){clearTimeout(timer);player?.pause?.();env.URL.revokeObjectURL(url);throw e;}
+ await playElement(blob,env,timeoutMs);
 }
 const MAX_FILE_BYTES=1024*1024,MAX_TOTAL_BYTES=10*MAX_FILE_BYTES;
 function soundMode(mode,hasFile){return ['default','custom','silent'].includes(mode)?mode:(hasFile?'custom':'default');}

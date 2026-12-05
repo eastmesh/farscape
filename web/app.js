@@ -1888,6 +1888,12 @@ async function readConversationRecord(key){
   const {record,blob}=await channelAudioStore.readRecord(key,legacyKey);if(record)return record;
   return {revision:0,blob:blob||null,mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!reference),emoji:channelEmojis[key]||'',legacyKey};
 }
+// The file input is always empty when the dialog opens, so say what is already stored.
+function savedSoundDescription(record){
+  if(!record?.blob)return record?.mode==='custom'?'No custom sound is saved yet. Choose an audio file.':'';
+  const name=typeof record.blob.name==='string'&&record.blob.name?`“${record.blob.name}”`:'A custom sound';
+  return `${name} is saved (${Math.max(1,Math.round(record.blob.size/1024))} KiB)${record.mode==='custom'?'':' but not in use; choose Custom sound to use it'}.`;
+}
 async function openChannelSettings(id,name,kind='channel'){
   const identity=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id)||null;
   const key=identity?(kind==='channel'?identity:`${kind}:${identity}`):null;
@@ -1906,7 +1912,7 @@ async function openChannelSettings(id,name,kind='channel'){
     target.record=record;if(record.revision)applyConversationRecord(key,record);$('channelSettingsEmoji').value=record.emoji;
     $('channelSettingsSoundMode').value=record.mode;$('channelSettingsColor').disabled=false;
     $('channelSettingsSave').disabled=$('channelSettingsEmoji').disabled=$('channelSettingsSoundMode').disabled=$('channelSettingsTest').disabled=$('channelSettingsAudio').disabled=$('channelSettingsRemove').disabled=false;
-    $('channelSettingsStatus').textContent='';
+    $('channelSettingsStatus').textContent=savedSoundDescription(record);
   }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to load sound settings: ${error.message||error}`;}
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
@@ -1928,7 +1934,7 @@ $('channelSettingsTest').onclick=async()=>{
     if(!sound)throw Error('Choose a sound file first.');
     if(channelSettingsTarget!==target)return;
     await window.ChannelAudio.play(sound);if(channelSettingsTarget===target)$('channelSettingsStatus').textContent='Sound playback started.';
-  }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to play sound: ${error.message || error}. Your browser may require a tap to allow audio.`;}
+  }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to play sound: ${error.message || error}. ${/timed out/i.test(String(error?.message||error))?' The browser did not start audio output. Check that an output device is available and the site is allowed to play sound.':' Your browser may require a tap to allow audio.'}`;}
 };
 $('channelSettingsSave').onclick=async()=>{
   const target=channelSettingsTarget;if(!target)return;
