@@ -20,3 +20,8 @@ test('logo still shows when tracks end above the bottom of the board, as on a ta
  assert.match(sync,/querySelectorAll\('\.row\[data-track-key\] \.lane,\.track-group-bar,:scope > \.timeline-logo-space'\)/,'the spacer and group bars carry logo slices');
  assert.match(html,/#board>\.timeline-logo-space\{[^}]*position:sticky;left:0[^}]*overflow:hidden/);
 });
+
+test('floating wordmark is compact, and smaller still on phones',()=>{
+ assert.match(html,/#board \.timeline-logo-wordmark\{width:180px;height:20px;/);
+ assert.match(html,/@media\(max-width:580px\)\{#board \.timeline-logo\{--timeline-logo-inset:10px\}#board \.timeline-logo-wordmark\{width:100px;height:11px\}/);
+});
