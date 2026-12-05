@@ -13,8 +13,9 @@ test('timeline track bubbles clip overflow instead of becoming scroll containers
   assert.match(compact[1], /overflow\s*:\s*clip\s*(?:;|$)/);
 });
 
-test('multi-line tracks size bubbles to their text and grow the row to fit', () => {
+test('track height is a fixed limit; bubbles fit text, stack while there is room, then overlap', () => {
   const app = fs.readFileSync(__dirname + '/app.js', 'utf8');
-  assert.match(app, /clipInset>0\?'none':`\$\{clipHeight\}px`/);
-  assert.match(app, /const needed=Math\.ceil\(2\*clipInset\+stackHeights\.reduce/);
+  assert.match(app, /clipInset>0\?Math\.max\(1,rowHeight-2\*clipInset\):clipHeight/);
+  assert.doesNotMatch(app, /const needed=Math\.ceil\(2\*clipInset/);
+  assert.match(app, /spacingScale=Math\.min\(spacingScale/);
 });

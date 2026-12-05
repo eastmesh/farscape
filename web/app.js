@@ -967,8 +967,8 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
     if(layout.rowHeight!==rowHeight){rowHeight=layout.rowHeight;lane.parentElement.style.height=`${rowHeight}px`;lane.parentElement.style.minHeight=`${rowHeight}px`;lane.style.setProperty('--track-row-height',`${rowHeight}px`);}
     const overlay=clipInset===0&&messageStacking==='individual';
     const clipHeight=timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay);
-    // Multi-line tracks size each bubble to its text; the row grows to fit (see positionTrackStacks). Single-line tracks stay capped.
-    lane.style.setProperty('--track-clip-height',clipInset>0?'none':`${clipHeight}px`);
+    // Track height is a fixed limit. Bubbles fit their text (up to the track height), stack below the previous one while there is room, and overlap once there is not (see positionTrackStacks).
+    lane.style.setProperty('--track-clip-height',`${clipInset>0?Math.max(1,rowHeight-2*clipInset):clipHeight}px`);
     const stackClips=[];
     let renderOrder=0;
     const clipFragment=document.createDocumentFragment(), orderedClips=[];
@@ -1033,7 +1033,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
         else lane.insertBefore(clip,next);
       }
     }
-    return {stackClips,rowHeight,clipInset,stackGap,row:lane.parentElement,lane};
+    return {stackClips,rowHeight,clipInset,stackGap};
   }
   return {renderTrack,nextBoundary:()=>nextPlaybackBoundary};
 }
@@ -1209,12 +1209,7 @@ function timeline() {
   const renderTrack=renderer.renderTrack;
   const stackLayouts=trackRows.map(renderTrack);
   const measuredStacks=stackLayouts.map(({stackClips})=>stackClips.map(clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)));
-  function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap,row,lane},stackHeights) {
-    if(clipInset>0&&row&&stackHeights.length){
-      const needed=Math.ceil(2*clipInset+stackHeights.reduce((n,h)=>n+h,0)+(stackHeights.length-1)*stackGap);
-      if(needed>rowHeight){rowHeight=needed;}
-      if(row.style.height!==`${rowHeight}px`){row.style.height=`${rowHeight}px`;row.style.minHeight=`${rowHeight}px`;lane.style.setProperty('--track-row-height',`${rowHeight}px`);}
-    }
+  function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap},stackHeights) {
     let stackTop=clipInset, spacingScale=1;
     for(const height of stackHeights) {
       const offset=stackTop-clipInset;
@@ -1802,10 +1797,18 @@ function previewTrackResize(state,lines) {
   const clips=[...lane.querySelectorAll('.clip')],stacks=clips.map(clip=>Number(clip.dataset.stack)||0);
   const stackCount=Math.max(0,...stacks)+1,clipInset=lines===1&&!focusedTrackKey?0:3,stackGap=messageStacking==='individual'?0:8;
   const overlay=clipInset===0&&messageStacking==='individual',clipHeight=timelineClipMaxHeight(height,clipInset,stackCount,stackGap,overlay);
-  lane.style.setProperty('--track-clip-height',`${clipHeight}px`);
-  const available=height-2*clipInset,step=clipHeight+stackGap;
-  const scale=stackCount>1?Math.min(1,Math.max(0,(available-clipHeight)/((stackCount-1)*step))):1;
-  clips.forEach((clip,index)=>{clip.style.height='';clip.style.top=`${clipInset+stacks[index]*step*scale}px`;});
+  lane.style.setProperty('--track-clip-height',`${clipInset>0?Math.max(1,height-2*clipInset):clipHeight}px`);
+  if(clipInset>0&&clips.some(clip=>clip.offsetHeight>0)){
+    const heights=Array.from({length:stackCount},(_,stack)=>clips.reduce((n,clip,index)=>stacks[index]===stack?Math.max(n,clip.offsetHeight):n,0));
+    let top=clipInset,scale=1;
+    for(const h of heights){const offset=top-clipInset;if(offset>0)scale=Math.min(scale,Math.max(0,(height-2*clipInset-h)/offset));top+=h+stackGap;}
+    const tops=[];top=clipInset;for(const h of heights){tops.push(clipInset+(top-clipInset)*scale);top+=h+stackGap;}
+    clips.forEach((clip,index)=>{clip.style.height='';clip.style.top=`${tops[stacks[index]]}px`;});
+  }else{
+    const available=height-2*clipInset,step=clipHeight+stackGap;
+    const scale=stackCount>1?Math.min(1,Math.max(0,(available-clipHeight)/((stackCount-1)*step))):1;
+    clips.forEach((clip,index)=>{clip.style.height='';clip.style.top=`${clipInset+stacks[index]*step*scale}px`;});
+  }
   const value=row.querySelector('.track-height-value');if(value)value.textContent=`${lines}L`;
   const decrease=row.querySelector('.track-height-decrease'),increase=row.querySelector('.track-height-increase');
   if(decrease){decrease.disabled=lines<=1;decrease.setAttribute('aria-label',`Decrease track height; currently ${lines} lines`);}
