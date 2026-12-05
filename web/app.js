@@ -810,7 +810,6 @@ function renderMessageReader() {
 }
 function openMessageReader(message) {
   if(!message) return;
-  if(window.matchMedia('(max-width:580px)').matches){showMobileMessageBubble(message);return;}
   readerMessage=message;readerAutoMention='';selected=message;
   const previousStart=start;
   selectTrack(message[0],false);
@@ -1666,10 +1665,6 @@ const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActi
 const timelineReplyDrafts=new Map();
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
 document.addEventListener('click',e=>{const bubble=$('messageActionsBubble'),path=e.composedPath();if(!bubble.hidden&&!bubble.contains(e.target)&&!path.includes(bubble)&&!path.includes(actionBubbleAnchor))closeMessageActionsBubble();});
-function showMobileMessageBubble(message){
-  const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(message));
-  showMessageActionsBubble(message,clip || {getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3})});
-}
 function styleMessageActionsForTrack(message,bubble){
   const kind=trackKind(message[0]),key=trackKey(kind,message[0]);
   const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
@@ -1693,21 +1688,9 @@ function styleMessageActionsForTrack(message,bubble){
 function showMessageActionsBubble(message,clip){
   actionBubbleMessage=message;
   actionBubbleAnchor=clip;
-  const bubble=$('messageActionsBubble'),rect=clip.getBoundingClientRect(),mobile=window.matchMedia('(max-width:580px)').matches;
-  bubble.style.cssText='';bubble.classList.toggle('mobile-message-bubble',mobile);
-  if(mobile){
-    styleTimelineComposer(message[0],bubble);
-    const body=element('div','','mobile-message-body'),marker=favoriteMarker(message),actions=element('div','','mobile-message-actions');
-    renderInviteText(body,message[3]);if(marker)body.prepend(marker,document.createTextNode(' '));
-    const group=clip.visibleMessages||[];
-    if(group.length>1){
-      const index=group.indexOf(message),previous=element('button','←','mobile-message-previous'),next=element('button','→','mobile-message-next');
-      previous.type=next.type='button';previous.setAttribute('aria-label','Previous grouped message');next.setAttribute('aria-label','Next grouped message');previous.disabled=index<=0;next.disabled=index<0||index>=group.length-1;
-      previous.addEventListener('click',()=>showMessageActionsBubble(group[index-1],clip));next.addEventListener('click',()=>showMessageActionsBubble(group[index+1],clip));
-      actions.append(previous,next);
-    }
-    actions.append(messageActionCopy,messageActionReply,messageActionFavorite);bubble.replaceChildren(body,actions);
-  }else if(/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''))){
+  const bubble=$('messageActionsBubble'),rect=clip.getBoundingClientRect();
+  bubble.style.cssText='';
+  if(/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''))){
     const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
     renderInviteText(body,message[3]);actions.append(messageActionCopy,messageActionReply,messageActionFavorite);bubble.replaceChildren(body,actions);
   }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite);
@@ -1715,8 +1698,8 @@ function showMessageActionsBubble(message,clip){
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
   styleMessageActionsForTrack(message,bubble);
   bubble.hidden=false;
-  bubble.style.left=`${(mobile?0:window.scrollX)+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
-  bubble.style.top=`${(mobile?0:window.scrollY)+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
+  bubble.style.left=`${window.scrollX+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
+  bubble.style.top=`${window.scrollY+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
 }
 messageActionFavorite.onclick=()=>{
   if(!actionBubbleMessage)return;
@@ -2229,7 +2212,7 @@ $('messageOutlines').onchange=()=>{const value=$('messageOutlines').checked?'on'
 $('messageEdgeHighlights').onchange=()=>{const value=$('messageEdgeHighlights').checked?'on':'off';document.documentElement.dataset.messageEdgeHighlights=value;try{localStorage.setItem('messageEdgeHighlights',value);}catch{}};
 $('buttonOutlines').onchange=()=>{const value=$('buttonOutlines').checked?'on':'off';document.documentElement.dataset.buttonOutlines=value;try{localStorage.setItem('buttonOutlines',value);}catch{}};
 $('favoriteMessageEmoji').value=favoriteEmoji;
-$('favoriteMessageEmoji').onchange=()=>{favoriteEmoji=[...$('favoriteMessageEmoji').value.trim()].slice(0,4).join('')||'⭐';$('favoriteMessageEmoji').value=favoriteEmoji;try{localStorage.setItem('farscape.favorite-emoji.v1',favoriteEmoji);}catch{}if(mode==='chat')chat();else timeline();if(!$('messageActionsBubble').hidden&&actionBubbleMessage)showMobileMessageBubble(actionBubbleMessage);};
+$('favoriteMessageEmoji').onchange=()=>{favoriteEmoji=[...$('favoriteMessageEmoji').value.trim()].slice(0,4).join('')||'⭐';$('favoriteMessageEmoji').value=favoriteEmoji;try{localStorage.setItem('farscape.favorite-emoji.v1',favoriteEmoji);}catch{}if(mode==='chat')chat();else timeline();if(!$('messageActionsBubble').hidden&&actionBubbleMessage){const m=actionBubbleMessage,fresh=[...$('board').querySelectorAll('.clip')].find(c=>c.messages?.includes(m));showMessageActionsBubble(m,fresh||actionBubbleAnchor);}};
 $('messageStacking').value=messageStacking;
 $('messageStacking').onchange=()=>{messageStacking=$('messageStacking').value==='individual'?'individual':'grouped';try{localStorage.setItem('messageStacking',messageStacking);}catch{}timeline();};
 $('showBottomComposer').checked=showBottomComposer;
