@@ -7,7 +7,7 @@ const source=app.slice(app.indexOf("let signature = '', refreshing = false;"),ap
 const connectionIndicator=app.slice(app.indexOf('function setConnectionIndicator('),app.indexOf('const messageActionCopy='));
 function harness(fetchImpl,view) {
  const elements=new Map();const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'Loading…',hidden:false,value:'',dataset:{},querySelector:()=>({textContent:''}),querySelectorAll:()=>[],setAttribute(k,v){this[k]=v}});return elements.get(id)};
- const context={fetch:fetchImpl,view,document:{},$:element,live:false,latest:600,start:0,span:600,selected:null,readerMessage:null,activeChannel:0,drafts:[],radioReady:false,byteLimit:0,channels:[],channelPreferenceIds:new Map(),contactPreferenceIds:new Map(),channelAudioDetector:{reset(){}},processChannelNotifications(){},contacts:new Map(),data:[],mode:'timeline',closeReader(){},syncComposer(){},hardwareSettingsPage(){return false},selectSettingsPage(){},title(){return ''}};
+ const context={fetch:fetchImpl,view,document:{},$:element,live:false,latest:600,start:0,span:600,selected:null,readerMessage:null,activeChannel:0,drafts:[],radioReady:false,byteLimits:{dm:160,room:151,channel:0},syncByteNotice(){},channels:[],channelPreferenceIds:new Map(),contactPreferenceIds:new Map(),channelAudioDetector:{reset(){}},processChannelNotifications(){},contacts:new Map(),data:[],mode:'timeline',closeReader(){},syncComposer(){},hardwareSettingsPage(){return false},selectSettingsPage(){},title(){return ''}};
  runInNewContext(connectionIndicator+source,context);return {context,element};
 }
 test('initial API failure replaces loading with an actionable status',async()=>{

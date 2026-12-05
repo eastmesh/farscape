@@ -142,7 +142,29 @@ let playbackSpeed='jump', playbackClockAt=0, playbackClockTime=0, playbackRulerF
 let timedPlaybackLayout=null, timelinePanLayout=null;
 const drafts = ['', '', ''];
 const element = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el; };
-let live = false, radioReady = false, byteLimit = 0;
+let live = false, radioReady = false;
+// MeshCore firmware limits in UTF-8 bytes; the host reports them, the channel one depends on the companion's name.
+let byteLimits = {dm:160, room:151, channel:0};
+const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
+function messageByteLimit(destination) { const kind=trackKind(destination); return kind==='room' ? byteLimits.room : kind==='channel' ? byteLimits.channel : byteLimits.dm; }
+// What is sent is the trimmed text, so that is what counts toward the limit.
+function messageBytes(destination,text) { const used=utf8Length(String(text ?? '').trim()), limit=messageByteLimit(destination); return {used,limit,left:limit-used,over:used>limit}; }
+// Stop text at the destination's byte limit. Whatever overflows is cut from just before the caret, i.e. the end of
+// what was typed or pasted, so text already written after it survives. IME composition is limited once it ends.
+function limitMessageInput(input,destination) {
+  const limit=messageByteLimit(destination);
+  if(utf8Length(input.value.trim())<=limit) return false;
+  const end=input.selectionEnd ?? input.value.length,before=Array.from(input.value.slice(0,end));let after=input.value.slice(end);
+  while(before.length && utf8Length((before.join('')+after).trim())>limit) before.pop();
+  if(utf8Length((before.join('')+after).trim())>limit){const tail=Array.from(after);while(tail.length && utf8Length((before.join('')+tail.join('')).trim())>limit) tail.pop();after=tail.join('');}
+  const kept=before.join('');input.value=kept+after;
+  try{input.setSelectionRange(kept.length,kept.length);}catch{}
+  return true;
+}
+function limitMessageInputOn(input,destination) {
+  const apply=e=>{if(e?.isComposing) return;if(limitMessageInput(input,destination())) input.dispatchEvent(new Event('input',{bubbles:true}));};
+  input.addEventListener('input',apply);input.addEventListener('compositionend',apply);
+}
 const appearanceThemes=['modern','original','logic','logic-vivid','mixer','studio80','capsule','block','leaf','wire','ticket'];
 const colorSchemes=['standard-dark','standard-light','aurora-dark','aurora-light','field-dark','field-light','amber-dark','amber-light','ember-dark','ember-light','tidepool-dark','tidepool-light','topo-dark','topo-light','paper-dark','paper-light','blueprint-dark','blueprint-light','contrast-dark','contrast-light'];
 function legacyAppearance(choice) {
@@ -558,8 +580,10 @@ function syncComposer() {
   $('destination').textContent = title(channel()) || 'No conversation';
   const draftValue=drafts[channel()] || '';
   if($('draft').value!==draftValue) $('draft').value=draftValue;
+  if(live && limitMessageInput($('draft'),channel())) drafts[channel()]=$('draft').value;
   $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && (c?.kind!=='room' || c.joined));
   syncReaderReplyHint();
+  syncByteNotice();
 }
 function selectTrack(i, redraw=true) {
   if (activeChannel !== i) $('roomPassword').value='';
@@ -1451,6 +1475,11 @@ $('addContactForm').onsubmit = async e => {
 };
 $('search').oninput = sidebar;
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; };
+limitMessageInputOn($('draft'),()=>channel());
+function syncByteNotice() {
+  if(!live) return;
+  $('demoNotice').textContent=radioReady ? `${messageByteLimit(channel())} UTF-8 bytes maximum` : 'Connect a companion to send and receive.';
+}
 $('composer').onsubmit = async e => {
   e.preventDefault();
   const draftText=drafts[channel()] || '';
@@ -1462,8 +1491,7 @@ $('composer').onsubmit = async e => {
   if(!$('draft').disabled) draft.focus({preventScroll:true});
   if (live) {
     const ch = channel();
-    const limit=contacts.has(ch)?150:byteLimit;
-    if (new TextEncoder().encode(text).length > limit) { $('demoNotice').textContent = `Message exceeds ${limit} UTF-8 bytes`; return; }
+    if (messageBytes(ch,text).over) return;
     try { await action('send',{destination:ch,text}); if (drafts[ch]?.trim() === text) drafts[ch]=''; syncComposer(); await refresh(); }
     catch (err) { $('demoNotice').textContent = err.message; }
     return;
@@ -1777,11 +1805,11 @@ messageActionReply.onclick=()=>{
   if(!actionBubbleMessage)return;
   const message=actionBubbleMessage,draftKey=messageKey(message),wrap=element('div','','message-reply-compose'),input=document.createElement('textarea');
   const initialReply=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
-  input.rows=1;input.placeholder='Reply…';input.maxLength=160;input.enterKeyHint='send';input.value=timelineReplyDrafts.has(draftKey)?timelineReplyDrafts.get(draftKey):initialReply.text;input.setAttribute('aria-label','Reply message');
-  const sendReply=async()=>{const original=input.value,text=original.trim();if(!text||!readerHasReplyText(original,initialReply.autoPrefix)||input.dataset.sending)return;input.dataset.sending='1';activeChannel=message[0];try{await action('send',{destination:message[0],text});if(timelineReplyDrafts.get(draftKey)===original)timelineReplyDrafts.delete(draftKey);if(actionBubbleMessage===message && $('messageActionsBubble').contains(input) && input.value===original)closeMessageActionsBubble();await refresh();}catch(err){const error=err.message||'Unable to send';if(!$('messageActionsBubble').hidden && $('messageActionsBubble').contains(input)){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}finally{delete input.dataset.sending;}};
+  input.rows=1;input.placeholder='Reply…';input.enterKeyHint='send';input.value=timelineReplyDrafts.has(draftKey)?timelineReplyDrafts.get(draftKey):initialReply.text;input.setAttribute('aria-label','Reply message');
+  const sendReply=async()=>{const original=input.value,text=original.trim();if(!text||!readerHasReplyText(original,initialReply.autoPrefix)||input.dataset.sending)return;if(messageBytes(message[0],original).over)return;input.dataset.sending='1';activeChannel=message[0];try{await action('send',{destination:message[0],text});if(timelineReplyDrafts.get(draftKey)===original)timelineReplyDrafts.delete(draftKey);if(actionBubbleMessage===message && $('messageActionsBubble').contains(input) && input.value===original)closeMessageActionsBubble();await refresh();}catch(err){const error=err.message||'Unable to send';if(!$('messageActionsBubble').hidden && $('messageActionsBubble').contains(input)){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}finally{delete input.dataset.sending;}};
   input.addEventListener('input',()=>{timelineReplyDrafts.set(draftKey,input.value);input.setCustomValidity('');resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));});
   input.addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendReply,closeMessageActionsBubble);});
-  wrap.append(input);styleAsOutgoingMessage(message[0],$('messageActionsBubble'),outgoingLook);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  limitMessageInputOn(input,()=>message[0]);wrap.append(input);limitMessageInput(input,message[0]);styleAsOutgoingMessage(message[0],$('messageActionsBubble'),outgoingLook);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));input.focus();input.setSelectionRange(input.value.length,input.value.length);
 };
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
 // Copy the look of a message we send to `destination` (a hidden sample clip in its lane), so what we type matches what appears after sending.
@@ -1807,6 +1835,7 @@ function closeTimelineComposer(){const bubble=$('timelineComposeBubble'),input=$
 async function sendTimelineComposer(){
   const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput'),original=input.value,text=original.trim(),destination=bubble.dataset.destination;
   if(!text||input.dataset.sending)return;
+  if(messageBytes(Number(destination),original).over)return;
   timelineComposerDrafts.set(destination,original);
   input.dataset.sending='1';
   try{await action('send',{destination:Number(destination),text});if(timelineComposerDrafts.get(destination)===original)timelineComposerDrafts.delete(destination);if(bubble.dataset.destination===destination && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
@@ -1821,7 +1850,7 @@ function openTimelineComposer(channelId=activeChannel,point=null) {
     bubble.dataset.destination=String(activeChannel);
     styleTimelineComposer(activeChannel,bubble);
     bubble.hidden=false;
-    input.value=timelineComposerDrafts.get(bubble.dataset.destination)||'';input.setCustomValidity('');resizeMessageBubble(input);
+    input.value=timelineComposerDrafts.get(bubble.dataset.destination)||'';input.setCustomValidity('');limitMessageInput(input,activeChannel);resizeMessageBubble(input);
     bubble.style.left=`${Math.max(8,Math.min(window.innerWidth-(bubble.offsetWidth||300)-8,point.clientX+8))}px`;
     bubble.style.top=`${Math.max(8,Math.min(window.innerHeight-(bubble.offsetHeight||70)-8,point.clientY+8))}px`;
     input.focus();
@@ -1833,6 +1862,7 @@ function openTimelineComposer(channelId=activeChannel,point=null) {
   $('draft').focus();
 }
 $('timelineComposeInput').addEventListener('input',e=>{timelineComposerDrafts.set($('timelineComposeBubble').dataset.destination,e.target.value);e.target.setCustomValidity('');resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
+limitMessageInputOn($('timelineComposeInput'),()=>Number($('timelineComposeBubble').dataset.destination));
 $('timelineComposeInput').addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
 document.addEventListener('click',e=>{const bubble=$('timelineComposeBubble');if(!bubble.hidden&&!bubble.contains(e.target)&&!e.composedPath().includes(bubble))closeTimelineComposer();});
 function handleTimelineBackgroundClick(lane,event) {
@@ -2124,7 +2154,7 @@ async function refresh() {
     $('connectionDetail').textContent=state.connection+channelNotice;
     $('forget').hidden=!state.remembered;
     radioReady=state.connection==='Connected' && !!state.radio;
-    byteLimit=state.limit;
+    if(state.limits) byteLimits={...byteLimits,...state.limits}; else if(Number.isFinite(state.limit)) byteLimits.channel=state.limit;
     $('radioSettings').hidden=!radioReady;
     $('deviceSettings').hidden=!radioReady;
     for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.disabled=!radioReady && hardwareSettingsPage(tab.dataset.settingsTab);
@@ -2142,7 +2172,7 @@ async function refresh() {
     }
     $('composer').querySelector('button').textContent='Send';
     $('draft').placeholder='Type a message…';
-    $('demoNotice').textContent=radioReady ? `${byteLimit} UTF-8 bytes maximum` : 'Connect a companion to send and receive.';
+    syncByteNotice();
     const next=JSON.stringify([state.channels,state.contacts]);
     if (next!==signature) {
       const prior=selected, priorReader=readerMessage;

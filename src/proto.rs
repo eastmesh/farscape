@@ -95,7 +95,14 @@ pub const PUSH_CONTACTS_FULL: u8 = 0x90;
 
 pub const TXT_PLAIN: u8 = 0;
 pub const TXT_CLI_DATA: u8 = 1;
-pub const MAX_TEXT_LEN: usize = 150;
+/// MeshCore firmware text limits, in UTF-8 bytes (meshcore-dev/MeshCore):
+/// `MAX_TEXT_LEN` is `10*CIPHER_BLOCK_SIZE` in BaseChatMesh.h; longer direct messages are rejected.
+pub const MAX_TEXT_LEN: usize = 160;
+/// Room servers keep at most `MAX_POST_TEXT_LEN` (`160-9`) bytes of a post and silently drop the rest.
+pub const MAX_ROOM_POST_LEN: usize = 151;
+/// Channel messages are sent as "<node name>: <text>" and the firmware truncates that combined string to
+/// `MAX_TEXT_LEN` bytes, so the room left for text depends on the companion's name.
+pub fn channel_text_limit(node_name: &str) -> usize { MAX_TEXT_LEN.saturating_sub(node_name.len() + 2) }
 pub const TXT_SIGNED_PLAIN: u8 = 2;
 
 pub const ADV_CHAT: u8 = 1;
@@ -945,5 +952,15 @@ pub mod tests {
         let v = decode_lpp(&d);
         assert_eq!(v[0].1, "4.10 V");
         assert_eq!(v[1].1, "-20.0 °C");
+    }
+
+    #[test]
+    fn text_limits_follow_the_firmware() {
+        assert_eq!(MAX_TEXT_LEN, 160);
+        assert_eq!(MAX_ROOM_POST_LEN, 151);
+        assert_eq!(channel_text_limit("Alice"), 153);
+        assert_eq!(channel_text_limit("Desk Node"), 149);
+        assert_eq!(channel_text_limit("Bob 🚲"), 160 - 8 - 2);
+        assert_eq!(channel_text_limit(&"x".repeat(31)), 127);
     }
 }
