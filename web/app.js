@@ -36,7 +36,8 @@ try {const saved=localStorage.getItem('channelLabelMode');if(['name','emoji-name
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-sounds.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelSoundKeys=saved;}catch{}
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-sound-modes.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelSoundModes=saved;}catch{}
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-emojis.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelEmojis=saved;}catch{}
-const CHANNEL_EMOJI_SIZES={small:.8,normal:1,large:1.4,xlarge:1.9,huge:2.5};
+// Auto starts at the normal size; fitAutoTrackEmojis then sizes each emoji to its track.
+const CHANNEL_EMOJI_SIZES={small:.8,normal:1,large:1.4,xlarge:1.9,huge:2.5,auto:1};
 let channelEmojiSize='normal';
 try {const saved=localStorage.getItem('channelEmojiSize');if(Object.hasOwn(CHANNEL_EMOJI_SIZES,saved))channelEmojiSize=saved;}catch{}
 function applyChannelEmojiSize(){document.documentElement.style.setProperty('--channel-emoji-size',`${CHANNEL_EMOJI_SIZES[channelEmojiSize]}em`);document.documentElement.dataset.channelEmojiSize=channelEmojiSize;}
@@ -1107,6 +1108,44 @@ function fillChannelTrackLabel(title,kind,id,name) {
   title.replaceChildren(mark);
   if(channelLabelMode==='emoji-name')title.append(` ${name}`);
 }
+// Auto emoji size: each track emoji fills the height its header leaves free (all of a one-line
+// track's label; the space above the track buttons on taller tracks), then shrinks if it would be
+// wider than the label. In emoji-and-name mode up to half the label width stays for the name.
+function fitAutoTrackEmojis(trackRows) {
+  if(channelEmojiSize!=='auto')return;
+  const px=value=>parseFloat(value)||0;
+  for(const {lane} of trackRows) {
+    const header=lane.previousElementSibling,label=header?.querySelector('.name'),mark=label?.querySelector('.track-emoji');
+    if(!mark)continue;
+    mark.style.fontSize='';
+    const headerStyle=getComputedStyle(header),labelStyle=getComputedStyle(label);
+    const compact=header.parentElement.classList.contains('compact-track-row');
+    const labelChrome=px(labelStyle.paddingTop)+px(labelStyle.paddingBottom)+px(labelStyle.borderTopWidth)+px(labelStyle.borderBottomWidth);
+    let height;
+    if(compact) height=label.getBoundingClientRect().height-labelChrome;
+    else {
+      const others=[...header.children].filter(child=>child!==label && !child.hidden && !['absolute','fixed'].includes(getComputedStyle(child).position) && child.getBoundingClientRect().height>0);
+      const othersHeight=others.reduce((sum,child)=>{const cs=getComputedStyle(child);return sum+child.getBoundingClientRect().height+px(cs.marginTop)+px(cs.marginBottom);},0);
+      height=header.clientHeight-px(headerStyle.paddingTop)-px(headerStyle.paddingBottom)-othersHeight-px(headerStyle.rowGap)*others.length-labelChrome;
+    }
+    const icon=label.querySelector('.track-type-icon'),iconWidth=icon?icon.getBoundingClientRect().width+px(getComputedStyle(icon).marginLeft)+px(getComputedStyle(icon).marginRight):0;
+    const contentWidth=label.clientWidth-px(labelStyle.paddingLeft)-px(labelStyle.paddingRight)-iconWidth;
+    let nameWidth=0;
+    if(mark.nextSibling) {const range=document.createRange();range.setStartAfter(mark);range.setEndAfter(label.lastChild);nameWidth=range.getBoundingClientRect().width;}
+    const width=contentWidth-Math.min(nameWidth,contentWidth/2);
+    if(!(height>0 && width>0))continue;
+    mark.style.fontSize=`${height}px`;
+    const box=mark.getBoundingClientRect();
+    let size=Math.max(8,Math.floor(height*Math.min(1,width/box.width,height/box.height)));
+    mark.style.fontSize=`${size}px`;
+    // The label's line box can be a little taller than the emoji; trim any remaining overflow.
+    for(let tries=0;tries<4;tries++) {
+      const over=Math.max(compact?label.scrollHeight-label.clientHeight:header.scrollHeight-header.clientHeight,mark.getBoundingClientRect().width-width);
+      if(over<=0 || size<=8)break;
+      size=Math.max(8,size-Math.ceil(over));mark.style.fontSize=`${size}px`;
+    }
+  }
+}
 function stableMessageKey(message){
   if(!message)return '';
   const [id,time,sender,text,messageId]=message;
@@ -1419,6 +1458,7 @@ function timeline() {
     const normalWidth=10*(parseFloat(getComputedStyle(document.documentElement).fontSize)||16);
     board.style.setProperty('--compact-track-width',`${compactTrackColumnWidth(labelWidths,controlsWidth,normalWidth)}px`);
   }
+  fitAutoTrackEmojis(trackRows);
   syncRulerTicks(ruler);
   const laneWidths=trackRows.map(({lane})=>lane.clientWidth);
   const renderer=createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets});

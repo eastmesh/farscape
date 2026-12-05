@@ -40,3 +40,12 @@ test('track labels wrap the emoji in a sizable span and keep the name in emoji-a
  ctx.channelLabelMode='emoji';const t2={...title,children:[]};ctx.fillChannelTrackLabel(t2,'channel',2,'#ops');assert.equal(t2.children.length,1);
  const t3={textContent:''};ctx.fillChannelTrackLabel(t3,'channel',3,'#ops');assert.equal(t3.textContent,'#ops');
 });
+
+test('auto channel emoji size is accepted, persisted and restored',()=>{
+ const startup=app.slice(app.indexOf('const CHANNEL_EMOJI_SIZES='),app.indexOf('applyChannelEmojiSize();\n')+'applyChannelEmojiSize();\n'.length);
+ const wiring=app.slice(app.indexOf("$('channelEmojiSize').value=channelEmojiSize;"),app.indexOf("$('compactTrackColumn').checked=compactTrackColumn;"));
+ const values=new Map(),control={value:''};const localStorage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)};
+ const run=()=>{const root={style:{setProperty(){}},dataset:{}};const ctx={localStorage,document:{documentElement:root},$:()=>control,timeline(){}};vm.createContext(ctx);vm.runInContext(startup+wiring,ctx);return root;};
+ run();control.value='auto';control.onchange();assert.equal(values.get('channelEmojiSize'),'auto');
+ const root=run();assert.equal(control.value,'auto');assert.equal(root.dataset.channelEmojiSize,'auto');
+});
