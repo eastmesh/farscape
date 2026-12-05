@@ -1748,6 +1748,28 @@ const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActi
 const timelineReplyDrafts=new Map();
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
 document.addEventListener('click',e=>{const bubble=$('messageActionsBubble'),path=e.composedPath();if(!bubble.hidden&&!bubble.contains(e.target)&&!path.includes(bubble)&&!path.includes(actionBubbleAnchor))closeMessageActionsBubble();});
+// Icon and text ink for the actions bubble follows the colour actually painted behind it, not the track colour.
+let colorProbe=null;
+function cssColorRgba(value){
+  colorProbe??=document.createElement('canvas').getContext?.('2d',{willReadFrequently:true});
+  if(!colorProbe)return null;
+  colorProbe.clearRect(0,0,1,1);colorProbe.fillStyle='#000';colorProbe.fillStyle=value;colorProbe.fillRect(0,0,1,1);
+  return [...colorProbe.getImageData(0,0,1,1).data];
+}
+function paintedBackground(node){
+  const layers=[];
+  for(let current=node;current&&current.nodeType===1;current=current.parentElement){
+    const rgba=cssColorRgba(getComputedStyle(current).backgroundColor);
+    if(rgba&&rgba[3]>0){layers.push(rgba);if(rgba[3]===255)break;}
+  }
+  let rgb=[255,255,255];
+  for(const [r,g,b,a] of layers.reverse()){const alpha=a/255;rgb=[r*alpha+rgb[0]*(1-alpha),g*alpha+rgb[1]*(1-alpha),b*alpha+rgb[2]*(1-alpha)];}
+  return rgb.map(Math.round);
+}
+function inkMessageActionsByBackground(bubble){
+  bubble.style.setProperty('color',readableInk(...paintedBackground(bubble)));
+  for(const button of bubble.querySelectorAll('button'))button.style.setProperty('color',readableInk(...paintedBackground(button)));
+}
 function styleMessageActionsForTrack(message,bubble){
   const kind=trackKind(message[0]),key=trackKey(kind,message[0]);
   const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
@@ -1781,6 +1803,7 @@ function showMessageActionsBubble(message,clip){
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
   styleMessageActionsForTrack(message,bubble);
   bubble.hidden=false;
+  inkMessageActionsByBackground(bubble);
   bubble.style.left=`${window.scrollX+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
   bubble.style.top=`${window.scrollY+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
 }
