@@ -3,7 +3,7 @@ const app=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dir
 const storeCode=app.slice(app.indexOf("const TRACK_GROUPS_STORAGE="),app.indexOf("try {\n  const saved=localStorage.getItem(TRACK_HEIGHT_LINES_STORAGE)"));
 function load(values=new Map()){
  const localStorage={getItem:k=>values.has(k)?values.get(k):null,setItem:(k,v)=>values.set(k,v)};
- const ctx={localStorage,values,timeline(){},invalidatePlaybackQueue(){},$:()=>({querySelector:()=>null})};
+ const ctx={localStorage,values,timeline(){},refreshPlaybackQueue(){},$:()=>({querySelector:()=>null})};
  vm.createContext(ctx);vm.runInContext(storeCode+';this.state=()=>({trackGroups,trackGroupAssignments,collapsedTrackGroups});',ctx);return ctx;
 }
 const order=units=>[...units].map(u=>u.group?`${u.group}[${u.items.join(',')}]`:u.items[0]);

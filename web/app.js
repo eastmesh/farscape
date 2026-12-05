@@ -127,7 +127,7 @@ function setTrackGroup(key,id){
 }
 function toggleTrackGroupCollapsed(id){
   if(collapsedTrackGroups.has(id))collapsedTrackGroups.delete(id);else collapsedTrackGroups.add(id);
-  persistTrackGroups();invalidatePlaybackQueue();timeline();
+  persistTrackGroups();timeline();refreshPlaybackQueue();
   $('board').querySelector(`.row[data-track-group-row="${id}"] .track-group-toggle`)?.focus({preventScroll:true});
 }
 // Groups sit where their first member would be in track order; ungrouped tracks keep their place.
@@ -457,9 +457,30 @@ function updateTrackVisibilityControls() {
   button.title=showAllOverride?'Showing hidden tracks; click to restore hiding':hiddenTracks.size?'Hidden tracks excluded; click to show all':'Show all tracks';
   button.classList.toggle('has-hidden-tracks',!showAllOverride && hiddenTracks.size>0);
 }
-function invalidatePlaybackQueue() {
-  if(playbackRunning) pausePlayback();
-  playbackQueue=[];playbackIndex=-1;syncPlaybackControls();
+// Hiding, showing or collapsing tracks changes which messages play. Rebuild the queue from the
+// tracks now on screen and carry on from the same playhead instead of stopping. Call it after
+// timeline() so the visible tracks are current.
+function playbackIndexAfterRebuild(queue,{jump,current,playhead}) {
+  if(jump && current) {
+    const after=(m,c)=>m[1]>c[1] || (m[1]===c[1] && (m[4]??0)>(c[4]??0));
+    const exact=queue.findIndex(m=>messageKey(m)===messageKey(current));
+    if(exact>=0) return exact;
+    const next=queue.findIndex(m=>after(m,current));
+    return (next<0?queue.length:next)-1;
+  }
+  if(!Number.isFinite(playhead)) return -1;
+  const next=queue.findIndex(m=>m[1]>playhead);
+  return (next<0?queue.length:next)-1;
+}
+function refreshPlaybackQueue() {
+  if(!playbackQueue.length) return;
+  const jump=playbackSpeed==='jump',current=playbackQueue[playbackIndex]||null;
+  playbackQueue=playbackMessagesFromCue();
+  playbackIndex=playbackIndexAfterRebuild(playbackQueue,{jump,current,playhead:playheadTime});
+  if(playbackRunning && (!playbackQueue.length || (playbackIndex>=playbackQueue.length-1 && (jump || playheadTime>=playbackQueue.at(-1)[1])))) {
+    pausePlayback();$('timelineNotice').textContent='Playback reached the last visible message.';$('timelineNotice').hidden=false;
+  }
+  syncPlaybackControls();
 }
 function mergeVisibleTrackOrder(fullOrder,beforeOrder,afterOrder) {
   const visible=new Set(beforeOrder),replacement=[...afterOrder],merged=[];
@@ -511,9 +532,8 @@ function hideTrack(kind,id) {
   persistHiddenTracks();timeline();
 }
 function showAllTracks() {
-  invalidatePlaybackQueue();
   showAllOverride=!showAllOverride;
-  timeline();
+  timeline();refreshPlaybackQueue();
 }
 
 const title = id => contacts.get(id)?.name || channels[id];
@@ -1252,7 +1272,7 @@ function timeline() {
       hide.type='button';hide.title=`${isHidden?'Unhide':'Hide'} track: ${label}`;hide.setAttribute('aria-label',`${isHidden?'Unhide':'Hide'} track: ${label}`);
       hide.setAttribute('aria-pressed',String(isHidden));
       hide.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><path d="m4 4 16 16"/></svg>';
-      hide.onclick=e=>{e.stopPropagation();invalidatePlaybackQueue();hideTrack(kind,i);};
+      hide.onclick=e=>{e.stopPropagation();hideTrack(kind,i);refreshPlaybackQueue();};
       const actions=element('div','','track-actions');
       actions.append(reorder,hide,colorButton);
       const heightControls=element('div','','track-height-controls');
@@ -2582,7 +2602,7 @@ $('channelSettingsGroup').onchange=()=>{
   const key=channelSettingsGroupKey,value=$('channelSettingsGroup').value;if(!key)return;
   if(value==='__new'){$('channelSettingsNewGroup').hidden=false;$('channelSettingsNewGroupName').focus();return;}
   $('channelSettingsNewGroup').hidden=true;
-  setTrackGroup(key,value||null);renderTrackGroupSettings();invalidatePlaybackQueue();timeline();
+  setTrackGroup(key,value||null);renderTrackGroupSettings();timeline();refreshPlaybackQueue();
   const group=trackGroupById(value);$('channelSettingsStatus').textContent=group?`Added to ${group.name}.`:'Removed from its group.';
 };
 function createChannelSettingsGroup() {
@@ -2591,7 +2611,7 @@ function createChannelSettingsGroup() {
   const group=createTrackGroup(name,$('channelSettingsNewGroupEmoji').value);
   setTrackGroup(key,group.id);
   $('channelSettingsNewGroupName').value=$('channelSettingsNewGroupEmoji').value='';
-  syncChannelSettingsGroup();renderTrackGroupSettings();invalidatePlaybackQueue();timeline();
+  syncChannelSettingsGroup();renderTrackGroupSettings();timeline();refreshPlaybackQueue();
   $('channelSettingsStatus').textContent=`Created ${group.name} and added this track.`;$('channelSettingsGroup').focus();
 }
 $('channelSettingsNewGroupCreate').onclick=createChannelSettingsGroup;
@@ -2611,7 +2631,7 @@ function renderTrackGroupSettings() {
     name.onchange=()=>{if(!name.value.trim()){name.value=group.name;return;}updateTrackGroup(group.id,{name:name.value});timeline();$('trackGroupStatus').textContent=`Renamed group to ${group.name}.`;};
     nameLabel.append(name);
     const remove=element('button','Delete');remove.type='button';remove.setAttribute('aria-label',`Delete group ${group.name}`);
-    remove.onclick=()=>{deleteTrackGroup(group.id);renderTrackGroupSettings();timeline();$('trackGroupStatus').textContent=`Deleted ${group.name}; its tracks are ungrouped.`;};
+    remove.onclick=()=>{deleteTrackGroup(group.id);renderTrackGroupSettings();timeline();refreshPlaybackQueue();$('trackGroupStatus').textContent=`Deleted ${group.name}; its tracks are ungrouped.`;};
     const members=Object.keys(trackGroupAssignments).filter(key=>trackGroupAssignments[key]===group.id).map(trackDisplayName);
     item.append(emojiLabel,nameLabel,remove,element('p',members.length?`Tracks: ${members.join(', ')}`:'No tracks yet. Use a track’s palette button to add one.','muted track-group-members'));
     return item;
