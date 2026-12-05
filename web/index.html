@@ -408,6 +408,8 @@ html[data-theme^="studio80"] #zoomSlider::-moz-range-thumb{width:17px;height:20p
 #board .timeline-logo-wordmark{width:240px;height:27px;mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
 @media(max-width:580px){#board .timeline-logo{--timeline-logo-inset:10px}#board .timeline-logo-wordmark{width:150px;height:17px}}
 body:not(.header-collapsed) #board .timeline-logo{display:none}
+#board>.timeline-logo-space{position:sticky;left:0;width:100%;min-width:0;overflow:hidden;z-index:0;pointer-events:none}
+.track-group-bar{position:relative;overflow:hidden;z-index:0}
 @media(forced-colors:active){#board .timeline-logo{display:none}}
 #board .track-emoji{display:inline-block;font-size:var(--channel-emoji-size,1em);line-height:1;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 html:is([data-channel-emoji-size="large"],[data-channel-emoji-size="xlarge"],[data-channel-emoji-size="huge"]) #board .row[data-track-key]:not(.compact-track-row) .track-header .name:has(.track-emoji){height:auto}

@@ -1443,6 +1443,7 @@ function timeline() {
   syncTrackHeightSlider();
   updateTrackVisibilityControls();
   syncCollapseControlPlacement();
+  scheduleTimelineLogo();
   if(liveTrack) scheduleLiveFrame();
   else schedulePlaybackRulerFrame();
 }
@@ -1557,14 +1558,26 @@ let timelineLogoFrame=0;
 function scheduleTimelineLogo(){if(!timelineLogoFrame && typeof requestAnimationFrame==='function')timelineLogoFrame=requestAnimationFrame(syncTimelineLogo);}
 function syncTimelineLogo(){
   timelineLogoFrame=0;
-  const board=$('board'),lanes=[...board.querySelectorAll('.row[data-track-key] .lane')];
-  if(!document.body.classList.contains('header-collapsed') || mode!=='timeline'){for(const logo of board.querySelectorAll('.timeline-logo'))logo.remove();return;}
+  const board=$('board');
+  if(!document.body.classList.contains('header-collapsed') || mode!=='timeline'){for(const el of board.querySelectorAll('.timeline-logo,.timeline-logo-space'))el.remove();return;}
+  // A tall portrait screen can leave empty board below the last track, exactly where the logo
+  // sits; a spacer fills that gap so it carries a slice too.
+  let space=board.querySelector(':scope > .timeline-logo-space');
+  const rows=[...board.children].filter(el=>el!==space),last=rows[rows.length-1];
+  const rect=board.getBoundingClientRect(),boardBottom=rect.top+board.clientTop+board.clientHeight;
+  const gap=last?Math.floor(boardBottom-last.getBoundingClientRect().bottom):0;
+  if(gap>=1){
+    if(!space){space=element('div','','timeline-logo-space');space.setAttribute('aria-hidden','true');}
+    if(space.parentElement!==board || board.lastElementChild!==space)board.append(space);
+    space.style.height=`${gap}px`;
+  } else space?.remove();
+  const lanes=[...board.querySelectorAll('.row[data-track-key] .lane,.track-group-bar,:scope > .timeline-logo-space')];
   for(const lane of lanes) if(!lane.querySelector(':scope > .timeline-logo')) {
     const logo=element('span','','timeline-logo');logo.setAttribute('aria-hidden','true');
     logo.append(element('span','','timeline-logo-wordmark'));lane.append(logo);
   }
   const first=lanes[0]?.querySelector(':scope > .timeline-logo');if(!first)return;
-  const rect=board.getBoundingClientRect(),inset=parseFloat(getComputedStyle(first).getPropertyValue('--timeline-logo-inset'))||16;
+  const inset=parseFloat(getComputedStyle(first).getPropertyValue('--timeline-logo-inset'))||16;
   const right=rect.left+board.clientLeft+board.clientWidth-inset,bottom=rect.top+board.clientTop+board.clientHeight-inset;
   const width=first.offsetWidth,height=first.offsetHeight;
   for(const lane of lanes) {

@@ -13,3 +13,10 @@ test('floating timeline logo sits beneath message bubbles and only shows with th
  assert.match(sync,/header-collapsed/);assert.match(sync,/mode!=='timeline'/);assert.match(sync,/aria-hidden/);
  assert.match(app,/board\.addEventListener\('scroll',scheduleTimelineLogo/);
 });
+
+test('logo still shows when tracks end above the bottom of the board, as on a tall portrait phone',()=>{
+ const sync=app.slice(app.indexOf('function syncTimelineLogo('),app.indexOf('function setHeaderCollapsed('));
+ assert.match(sync,/timeline-logo-space/,'a spacer fills the empty board below the last track');
+ assert.match(sync,/querySelectorAll\('\.row\[data-track-key\] \.lane,\.track-group-bar,:scope > \.timeline-logo-space'\)/,'the spacer and group bars carry logo slices');
+ assert.match(html,/#board>\.timeline-logo-space\{[^}]*position:sticky;left:0[^}]*overflow:hidden/);
+});
