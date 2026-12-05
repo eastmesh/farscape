@@ -1808,15 +1808,13 @@ function resizeMessageBubble(input){
   const borders=input.offsetHeight-input.clientHeight,limit=Math.max(32,(window.innerHeight||0)-16),height=input.scrollHeight+borders;
   input.style.height=`${Math.min(height,limit)}px`;input.style.overflowY=height>limit?'auto':'hidden';
 }
+// Reply uses the normal floating composer, placed where the actions bubble was, with the reply mention filled in.
 messageActionReply.onclick=()=>{
   if(!actionBubbleMessage)return;
-  const message=actionBubbleMessage,draftKey=messageKey(message),wrap=element('div','','message-reply-compose'),input=document.createElement('textarea');
-  const initialReply=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
-  input.rows=1;input.placeholder='Reply…';input.enterKeyHint='send';input.value=timelineReplyDrafts.has(draftKey)?timelineReplyDrafts.get(draftKey):initialReply.text;input.setAttribute('aria-label','Reply message');
-  const sendReply=async()=>{const original=input.value,text=original.trim();if(!text||!readerHasReplyText(original,initialReply.autoPrefix)||input.dataset.sending)return;if(messageBytes(message[0],original).over)return;input.dataset.sending='1';activeChannel=message[0];try{await action('send',{destination:message[0],text});if(timelineReplyDrafts.get(draftKey)===original)timelineReplyDrafts.delete(draftKey);if(actionBubbleMessage===message && $('messageActionsBubble').contains(input) && input.value===original)closeMessageActionsBubble();await refresh();}catch(err){const error=err.message||'Unable to send';if(!$('messageActionsBubble').hidden && $('messageActionsBubble').contains(input)){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}finally{delete input.dataset.sending;}};
-  input.addEventListener('input',()=>{timelineReplyDrafts.set(draftKey,input.value);input.setCustomValidity('');resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));});
-  input.addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendReply,closeMessageActionsBubble);});
-  limitMessageInputOn(input,()=>message[0]);wrap.append(input);limitMessageInput(input,message[0]);styleAsOutgoingMessage(message[0],$('messageActionsBubble'),outgoingLook);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  const message=actionBubbleMessage,rect=$('messageActionsBubble').getBoundingClientRect();
+  const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
+  closeMessageActionsBubble();
+  openTimelineComposer(message[0],{clientX:rect.left-8,clientY:rect.top-8},{text:initial.text,autoPrefix:initial.autoPrefix,draftKey:messageKey(message)});
 };
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
 // Copy the look of a message we send to `destination` (a hidden sample clip in its lane), so what we type matches what appears after sending.
@@ -1838,29 +1836,36 @@ function keepTimelineComposerVisible(bubble,viewportHeight) {
   bubble.style.top=`${Math.max(8,Math.min(top,viewportHeight-bubble.offsetHeight-8))}px`;
 }
 const timelineComposerDrafts=new Map();
-function closeTimelineComposer(){const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput');if(bubble.dataset.destination!==undefined)timelineComposerDrafts.set(bubble.dataset.destination,input.value);bubble.hidden=true;}
+function saveTimelineComposerDraft(){
+  const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput');if(bubble.dataset.destination===undefined)return;
+  if(bubble.dataset.replyKey!==undefined)timelineReplyDrafts.set(bubble.dataset.replyKey,input.value);
+  else timelineComposerDrafts.set(bubble.dataset.destination,input.value);
+}
+function closeTimelineComposer(){saveTimelineComposerDraft();$('timelineComposeBubble').hidden=true;}
 async function sendTimelineComposer(){
-  const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput'),original=input.value,text=original.trim(),destination=bubble.dataset.destination;
-  if(!text||input.dataset.sending)return;
+  const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput'),original=input.value,text=original.trim(),destination=bubble.dataset.destination,replyKey=bubble.dataset.replyKey;
+  if(!text||input.dataset.sending||!readerHasReplyText(original,input.dataset.replyPrefix||''))return;
   if(messageBytes(Number(destination),original).over)return;
-  timelineComposerDrafts.set(destination,original);
+  saveTimelineComposerDraft();
   input.dataset.sending='1';
-  try{await action('send',{destination:Number(destination),text});if(timelineComposerDrafts.get(destination)===original)timelineComposerDrafts.delete(destination);if(bubble.dataset.destination===destination && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
+  try{await action('send',{destination:Number(destination),text});const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.delete(key);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
   catch(err){const error=err.message||'Unable to send';if(!bubble.hidden && bubble.dataset.destination===destination){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}
   finally{delete input.dataset.sending;}
 }
-function openTimelineComposer(channelId=activeChannel,point=null) {
+function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
   activeChannel=Number.isFinite(Number(channelId))?Number(channelId):activeChannel;
   if(point) {
     const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput');
-    if(!bubble.hidden && bubble.dataset.destination!==undefined)timelineComposerDrafts.set(bubble.dataset.destination,input.value);
+    if(!bubble.hidden)saveTimelineComposerDraft();
     bubble.dataset.destination=String(activeChannel);
+    if(reply){bubble.dataset.replyKey=reply.draftKey;input.dataset.replyPrefix=reply.autoPrefix||'';}else{delete bubble.dataset.replyKey;delete input.dataset.replyPrefix;}
+    input.placeholder=reply?'Reply…':'Message…';input.setAttribute('aria-label',reply?'Reply message':'Timeline message');
     styleTimelineComposer(activeChannel,bubble);
     bubble.hidden=false;
-    input.value=timelineComposerDrafts.get(bubble.dataset.destination)||'';input.setCustomValidity('');limitMessageInput(input,activeChannel);resizeMessageBubble(input);
+    input.value=reply?(timelineReplyDrafts.has(reply.draftKey)?timelineReplyDrafts.get(reply.draftKey):reply.text):(timelineComposerDrafts.get(bubble.dataset.destination)||'');input.setCustomValidity('');limitMessageInput(input,activeChannel);resizeMessageBubble(input);
     bubble.style.left=`${Math.max(8,Math.min(window.innerWidth-(bubble.offsetWidth||300)-8,point.clientX+8))}px`;
     bubble.style.top=`${Math.max(8,Math.min(window.innerHeight-(bubble.offsetHeight||70)-8,point.clientY+8))}px`;
-    input.focus();
+    input.focus();input.setSelectionRange(input.value.length,input.value.length);
     return;
   }
   $('timelineComposer').hidden=false;
@@ -1868,10 +1873,10 @@ function openTimelineComposer(channelId=activeChannel,point=null) {
   syncComposer();
   $('draft').focus();
 }
-$('timelineComposeInput').addEventListener('input',e=>{timelineComposerDrafts.set($('timelineComposeBubble').dataset.destination,e.target.value);e.target.setCustomValidity('');resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
+$('timelineComposeInput').addEventListener('input',e=>{saveTimelineComposerDraft();e.target.setCustomValidity('');resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
 limitMessageInputOn($('timelineComposeInput'),()=>Number($('timelineComposeBubble').dataset.destination));
 $('timelineComposeInput').addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
-document.addEventListener('click',e=>{const bubble=$('timelineComposeBubble');if(!bubble.hidden&&!bubble.contains(e.target)&&!e.composedPath().includes(bubble))closeTimelineComposer();});
+document.addEventListener('click',e=>{const bubble=$('timelineComposeBubble'),path=e.composedPath();if(!bubble.hidden&&!bubble.contains(e.target)&&!path.includes(bubble)&&!path.includes(messageActionReply))closeTimelineComposer();});
 function handleTimelineBackgroundClick(lane,event) {
   const time=start+Math.max(0,Math.min(1,(event.clientX-lane.getBoundingClientRect().left)/lane.clientWidth))*span;
   setRulerPosition(time);

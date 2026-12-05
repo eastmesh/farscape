@@ -32,7 +32,6 @@ test('typing stops at the limit and an overlong paste is cut at its end, keeping
 test('composers limit input instead of showing a counter',()=>{
   assert.match(js,/limitMessageInputOn\(\$\('draft'\),\(\)=>channel\(\)\)/);
   assert.match(js,/limitMessageInputOn\(\$\('timelineComposeInput'\),/);
-  assert.match(js,/limitMessageInputOn\(input,\(\)=>message\[0\]\)/);
   assert.doesNotMatch(html,/byte-count/);
 });
 test('host limits from the state replace the defaults',()=>{

@@ -19,7 +19,7 @@ test('sample uses the intended track and copies its computed appearance',()=>{
 });
 test('the reply box takes the look our message will have after sending, not the replied-to message',()=>{
  const reply=js.slice(js.indexOf('messageActionReply.onclick='),js.indexOf('function styleTimelineComposer('));
- assert.match(reply,/styleAsOutgoingMessage\(message\[0\],\$\('messageActionsBubble'\),outgoingLook\)/);
+ assert.match(reply,/openTimelineComposer\(message\[0\],/,'reply opens the floating composer, which samples an outgoing message');
  const code=js.slice(js.indexOf('function styleTimelineComposer('),js.indexOf('function openTimelineComposer('));let marked;const copied={};
  const sample={style:{setProperty(k,v){this[k]=v}},remove(){}};const lane={append(){}};
  const rows=[{dataset:{trackKey:'dm:3'},querySelector:()=>lane}];
@@ -28,6 +28,6 @@ test('the reply box takes the look our message will have after sending, not the 
  vm.createContext(ctx);vm.runInContext(code,ctx);
  assert.equal(vm.runInContext('styleAsOutgoingMessage',ctx)(3,{style:{setProperty:(k,v)=>copied[k]=v}},vm.runInContext('outgoingLook',ctx)),true);
  assert.equal(marked[7],true,'sampled as an outgoing message');assert.equal(marked[2],'You');
- assert.equal(copied.background,'computed-background');assert.equal(copied.color,'computed-color');assert.equal(copied.width,undefined,'reply box keeps its own width');
- assert.match(html,/message-reply-compose textarea::placeholder\{color:inherit/);
+ assert.equal(copied.background,'computed-background');assert.equal(copied.color,'computed-color');
+ assert.match(html,/timeline-compose-bubble textarea::placeholder\{color:inherit/);
 });
