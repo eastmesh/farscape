@@ -63,4 +63,6 @@ jobs:
           The service has no login or TLS. Do not expose it to untrusted networks or the public internet. Verify the archive with \`SHA256SUMS.txt\`. Licensed under GPL-3.0-only; see \`THIRD-PARTY-NOTICES.txt\`.
           EOF
           notes="$(< notes.md)"
-          gh release create "$tag" dist/* --title "Farscape $tag" --notes "$notes" --generate-notes --verify-tag
+          # Tags with a suffix (v0.9-beta, v1.0-rc1) are published as pre-releases.
+          prerelease=; case "$tag" in *-*) prerelease=--prerelease;; esac
+          gh release create "$tag" dist/* --title "Farscape $tag" --notes "$notes" --generate-notes --verify-tag $prerelease
