@@ -1747,7 +1747,6 @@ function setConnectionIndicator(label,connected,detail=''){const el=$('connectio
 const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite');
 const timelineReplyDrafts=new Map();
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
-document.addEventListener('click',e=>{const bubble=$('messageActionsBubble'),path=e.composedPath();if(!bubble.hidden&&!bubble.contains(e.target)&&!path.includes(bubble)&&!path.includes(actionBubbleAnchor))closeMessageActionsBubble();});
 // Icon and text ink for the actions bubble follows the colour actually painted behind it, not the track colour.
 let colorProbe=null;
 function cssColorRgba(value){
@@ -1899,7 +1898,17 @@ function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
 $('timelineComposeInput').addEventListener('input',e=>{saveTimelineComposerDraft();e.target.setCustomValidity('');resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
 limitMessageInputOn($('timelineComposeInput'),()=>Number($('timelineComposeBubble').dataset.destination));
 $('timelineComposeInput').addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
-document.addEventListener('click',e=>{const bubble=$('timelineComposeBubble'),path=e.composedPath();if(!bubble.hidden&&!bubble.contains(e.target)&&!path.includes(bubble)&&!path.includes(messageActionReply))closeTimelineComposer();});
+// The floating actions, message and reply boxes close when the user presses anywhere else or scrolls.
+// Pointer-down (in the capture phase) is used rather than click: the timeline's own pointer
+// handling captures and re-renders lanes, so a click there never reaches the document.
+// Only user scrolling (wheel or a touch drag) closes them; live tracking scrolls the board itself.
+function dismissFloatingBoxes(event,{scrolling=false}={}){
+  const path=event.composedPath?.()||[],actions=$('messageActionsBubble'),composer=$('timelineComposeBubble');
+  if(!actions.hidden&&!path.includes(actions)&&(scrolling||!path.includes(actionBubbleAnchor)))closeMessageActionsBubble();
+  if(!composer.hidden&&!path.includes(composer)&&(scrolling||!path.includes(messageActionReply)))closeTimelineComposer();
+}
+document.addEventListener('pointerdown',e=>dismissFloatingBoxes(e),true);
+for(const type of ['wheel','touchmove'])document.addEventListener(type,e=>dismissFloatingBoxes(e,{scrolling:true}),{capture:true,passive:true});
 function handleTimelineBackgroundClick(lane,event) {
   const time=start+Math.max(0,Math.min(1,(event.clientX-lane.getBoundingClientRect().left)/lane.clientWidth))*span;
   setRulerPosition(time);
@@ -2167,6 +2176,7 @@ document.addEventListener('keydown',e=>{
   }
   if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;
   if(mode==='timeline' && window.handleTimelineShortcut && window.handleTimelineShortcut(e)) return;
+  if(e.key==='Escape' && !e.defaultPrevented && !$('messageActionsBubble').hidden){closeMessageActionsBubble();e.preventDefault();return;}
   if(e.key==='Escape' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && exitFullscreenFromKeyboard()) e.preventDefault();
 });
 view('timeline');
