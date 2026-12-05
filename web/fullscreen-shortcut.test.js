@@ -18,7 +18,8 @@ test('Escape leaves fullscreen or focus mode only when nothing else owns Escape'
   for(const owner of ['dialog','bubble','compose']) assert.deepEqual(exitFrom({fullscreen:true,[owner]:true}),{result:false,clicked:0},owner);
 });
 test('Escape is tried after timeline shortcuts and never from a text box',()=>{
-  const handler=js.slice(js.indexOf("if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;"),js.indexOf("view('timeline');"));
+  const start=js.indexOf("if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;"),handler=js.slice(start,js.indexOf('});',start));
+  assert.ok(start>0);
   assert.ok(handler.indexOf('handleTimelineShortcut(e)')<handler.indexOf('exitFullscreenFromKeyboard()'));
   assert.match(html,/Press Escape to leave it\./);
 });
