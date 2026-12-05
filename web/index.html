@@ -71,7 +71,7 @@ body>header .view-nav button{white-space:nowrap}
 #playheadTimeDisplay[data-clock-style="led"] .led-on .led-shine{fill-opacity:.75}
 #playheadTimeDisplay[data-clock-style="led"] .led-off .led-shine{fill-opacity:.18}
 #playheadTimeDisplay[data-clock-style="led"] .clock-glyph:not(.clock-digit){text-shadow:0 0 5px currentColor}
-html :is(#controls,.ruler-collapse-controls) #playheadClock:has(#playheadTimeDisplay[data-clock-style="led"]),html :is(#controls,.ruler-collapse-controls) #playheadClock.live:has(#playheadTimeDisplay[data-clock-style="led"]){background:#0c0606!important;border-color:#3a1815!important;box-shadow:inset 0 1px 4px #000}
+html :is(#controls,.ruler-clock-slot) #playheadClock:has(#playheadTimeDisplay[data-clock-style="led"]),html :is(#controls,.ruler-clock-slot) #playheadClock.live:has(#playheadTimeDisplay[data-clock-style="led"]){background:#0c0606!important;border-color:#3a1815!important;box-shadow:inset 0 1px 4px #000}
 #playheadTimeDisplay[data-clock-color] , #playheadTimeDisplay[data-clock-color] .clock-glyph{color:var(--clock-ink)!important}
 #playheadTimeDisplay .playhead-milliseconds{font:inherit;font-size:50%;letter-spacing:inherit;color:inherit;vertical-align:baseline}
 /* Styled clocks use a matched palette surface and ink, including transparent themes. */
@@ -403,11 +403,10 @@ html[data-theme^="studio80"] #zoomSlider::-moz-range-thumb{width:17px;height:20p
 /* Two line-height units must fit both the title and the track actions. */
 #board .row[data-track-key] .track-header{gap:0}
 #board .row[data-track-key] .track-header .name{height:32px;min-height:32px;padding:3px 8px}
-#board .timeline-logo{--timeline-logo-inset:16px;position:absolute;left:0;top:0;z-index:-1;display:flex;align-items:center;gap:10px;pointer-events:none;user-select:none;opacity:.16;color:var(--theme-ink,#e6ebed)}
+#board .timeline-logo{--timeline-logo-inset:16px;position:absolute;left:0;top:0;z-index:-1;display:block;pointer-events:none;user-select:none;opacity:.16;color:var(--theme-ink,#e6ebed)}
 #board .timeline-logo>span{display:block;background-color:currentColor}
-#board .timeline-logo-icon{width:40px;height:40px;mask:url('/assets/farscape-icon-white.png') center/contain no-repeat;-webkit-mask:url('/assets/farscape-icon-white.png') center/contain no-repeat}
-#board .timeline-logo-wordmark{width:200px;height:22px;mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
-@media(max-width:580px){#board .timeline-logo{--timeline-logo-inset:10px;gap:6px}#board .timeline-logo-icon{width:28px;height:28px}#board .timeline-logo-wordmark{width:128px;height:14px}}
+#board .timeline-logo-wordmark{width:240px;height:27px;mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
+@media(max-width:580px){#board .timeline-logo{--timeline-logo-inset:10px}#board .timeline-logo-wordmark{width:150px;height:17px}}
 body:not(.header-collapsed) #board .timeline-logo{display:none}
 @media(forced-colors:active){#board .timeline-logo{display:none}}
 #board .track-emoji{display:inline-block;font-size:var(--channel-emoji-size,1em);line-height:1;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
@@ -542,8 +541,8 @@ html[data-theme="mixer"] #controls .control-group--track-height{background-image
 html[data-theme="mixer"] #controls .control-group--transport{gap:5px;padding:4px 7px;border-radius:12px;box-shadow:inset 0 1px #ffffff30,inset 0 -2px #0007,0 3px 5px #0008}
 html[data-theme="studio80"] #controls .control-group{position:relative;gap:3px;padding:9px 4px 4px;border:1px solid color-mix(in srgb,var(--console-accent,var(--scene-accent)) 34%,var(--theme-border));border-radius:3px;background:linear-gradient(180deg,color-mix(in srgb,var(--console-accent,var(--scene-accent)) 10%,var(--theme-surface)),var(--theme-surface));box-shadow:inset 0 1px #ffffff24,0 2px 4px #0008}
 html[data-theme="studio80"] #controls .control-group::before{content:"";position:absolute;top:3px;left:5px;right:5px;height:2px;background:linear-gradient(90deg,var(--console-accent,var(--scene-accent)) 0 16%,transparent 16% 22%,#f0ad4e 22% 38%,transparent 38% 44%,#e75b90 44% 60%,transparent 60% 66%,#75e0c5 66% 82%,transparent 82%);opacity:.8;pointer-events:none}
-html[data-theme="studio80"] :is(#controls .control-group--transport,.ruler-collapse-controls) .playhead-readout{border-radius:2px;border-color:var(--console-accent,var(--scene-accent));box-shadow:inset 0 0 10px color-mix(in srgb,var(--console-accent,var(--scene-accent)) 20%,transparent)}
-html[data-theme="studio80"] :is(#controls .control-group--transport,.ruler-collapse-controls) .playhead-readout output{text-shadow:0 0 8px var(--console-accent,var(--scene-accent))}
+html[data-theme="studio80"] :is(#controls .control-group--transport,.ruler-clock-slot) .playhead-readout{border-radius:2px;border-color:var(--console-accent,var(--scene-accent));box-shadow:inset 0 0 10px color-mix(in srgb,var(--console-accent,var(--scene-accent)) 20%,transparent)}
+html[data-theme="studio80"] :is(#controls .control-group--transport,.ruler-clock-slot) .playhead-readout output{text-shadow:0 0 8px var(--console-accent,var(--scene-accent))}
 #globalSearchDialog{width:min(620px,calc(100vw - 24px));max-height:min(80vh,720px);padding:16px;color:var(--theme-ink);background-color:var(--theme-surface);border:1px solid var(--theme-border);border-radius:10px}#globalSearchDialog[open]{display:flex;flex-direction:column;gap:10px}#globalSearchDialog .search-head{display:flex;align-items:center;justify-content:space-between;gap:12px}#globalSearchDialog h1{font-size:1.2rem;margin:0}#globalSearchDialog .search-fields{display:flex;gap:8px;flex-wrap:wrap}#globalSearchDialog input{flex:1 1 180px;min-width:0}#globalSearchResults{overflow-y:auto;overscroll-behavior:contain;min-height:80px;max-height:50vh;display:flex;flex-direction:column;gap:6px}#globalSearchResults button{text-align:left;white-space:normal;overflow-wrap:anywhere;flex:none}#globalSearchResults small{display:block;opacity:.8}#globalSearchStatus{margin:0}#globalSearchDialog .search-scope{margin:0;opacity:.8;font-size:.85em}
 #channelSettingsDialog{width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:16px;border:1px solid var(--theme-border);border-radius:10px;background:var(--theme-surface);color:var(--theme-ink)}#channelSettingsDialog .settings-header{padding:0;gap:8px}#channelSettingsDialog h1{font-size:1.2rem}#channelSettingsDialog .channel-settings-fields{display:grid;gap:10px}#channelSettingsDialog label{display:grid;gap:4px}#channelSettingsAudio{width:100%;min-width:0}#channelSettingsStatus{margin:0;overflow-wrap:anywhere}
 /* ---- New theme styles: shape language per style (palettes come from the colour scheme). ---- */
@@ -604,8 +603,8 @@ html[data-theme="wire"] #controls #playToggle[aria-pressed=true]{background:colo
 html[data-theme="wire"] #controls #liveToggle[aria-pressed=true]{background:color-mix(in srgb,#e68676 24%,transparent)!important;color:var(--theme-ink)}
 html[data-theme="wire"] #controls #showAll[aria-pressed=true]{background:color-mix(in srgb,#54ba72 24%,transparent)!important;color:var(--theme-ink)}
 html[data-theme="wire"] :is(input:not([type=checkbox]):not([type=range]):not([type=color]),select){background:transparent;border-style:solid;border-width:0 0 2px;border-radius:0;box-shadow:none}
-html[data-theme="wire"] :is(#controls,.ruler-collapse-controls) #playheadClock:has(#playheadTimeDisplay[data-clock-style]:not([data-clock-style="classic"])){background:var(--theme-surface,#24221c)!important}
-html[data-theme="wire"] :is(#controls,.ruler-collapse-controls) #playheadClock.live:has(#playheadTimeDisplay[data-clock-style]:not([data-clock-style="classic"])){background:#402020!important}
+html[data-theme="wire"] :is(#controls,.ruler-clock-slot) #playheadClock:has(#playheadTimeDisplay[data-clock-style]:not([data-clock-style="classic"])){background:var(--theme-surface,#24221c)!important}
+html[data-theme="wire"] :is(#controls,.ruler-clock-slot) #playheadClock.live:has(#playheadTimeDisplay[data-clock-style]:not([data-clock-style="classic"])){background:#402020!important}
 html[data-theme="wire"] #controls .icon-button{border-radius:0}
 html[data-theme="wire"] #board .clip{border-radius:2px;box-shadow:none}
 html[data-theme="wire"] #board .row[data-track-key] .track-header .name{border-radius:0}
@@ -784,8 +783,8 @@ html[data-no-extra-padding="on"] .chatlog{margin:0}
 #controls :is(#playheadClock,#playbackSpeed,select){align-items:center;justify-content:center;padding-block:0}
 #controls #playheadClock{padding-inline:8px}
 #controls #playheadTimeDisplay{line-height:1}
-.ruler-collapse-controls #playheadClock{box-sizing:border-box;height:36px;min-height:36px;margin:0;align-self:center;align-items:center;justify-content:center;padding-block:0;padding-inline:8px}.ruler-collapse-controls #playheadTimeDisplay{line-height:1}
-@media(max-width:580px), (max-height:500px) and (orientation:landscape){.ruler-collapse-controls #playheadClock{height:34px;min-height:34px;padding-inline:6px}}
+#timeline{position:relative}.ruler-clock-slot{position:absolute;left:50%;top:0;z-index:50;display:flex;transform:translate(-50%,-50%) scale(var(--ruler-clock-scale,1))}.ruler-clock-slot #playheadClock{box-sizing:border-box;height:36px;min-height:36px;margin:0;align-self:center;align-items:center;justify-content:center;padding-block:0;padding-inline:8px}.ruler-clock-slot #playheadTimeDisplay{line-height:1}
+@media(max-width:580px), (max-height:500px) and (orientation:landscape){.ruler-clock-slot #playheadClock{height:34px;min-height:34px;padding-inline:6px}}
 #controls .control-group{align-items:center}
 #controls input[type=range]{height:var(--toolbar-h);min-height:0;margin-block:0}
 </style>

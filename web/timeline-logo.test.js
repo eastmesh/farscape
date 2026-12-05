@@ -6,7 +6,7 @@ test('floating timeline logo sits beneath message bubbles and only shows with th
  assert.match(rule,/z-index:-1/,'logo paints below bubbles inside each lane');
  assert.match(rule,/pointer-events:none/,'logo never intercepts taps on the timeline');
  assert.match(html,/body:not\(\.header-collapsed\) #board \.timeline-logo\{display:none\}/);
- assert.match(html,/\.timeline-logo-wordmark\{[^}]*farscape-wordmark\.png/);
+ assert.match(html,/\.timeline-logo-wordmark\{[^}]*farscape-wordmark\.png/);assert.doesNotMatch(html+app,/timeline-logo-icon/,'watermark is the wordmark only');
  const collapse=app.slice(app.indexOf('function setHeaderCollapsed('),app.indexOf("$('collapseHeader').onclick"));
  assert.match(collapse,/scheduleTimelineLogo\(\)/,'collapsing or expanding the header updates the logo');
  const sync=app.slice(app.indexOf('function syncTimelineLogo('),app.indexOf('function setHeaderCollapsed('));

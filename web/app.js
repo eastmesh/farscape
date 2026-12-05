@@ -1446,7 +1446,7 @@ function syncTimelineLogo(){
   if(!document.body.classList.contains('header-collapsed') || mode!=='timeline'){for(const logo of board.querySelectorAll('.timeline-logo'))logo.remove();return;}
   for(const lane of lanes) if(!lane.querySelector(':scope > .timeline-logo')) {
     const logo=element('span','','timeline-logo');logo.setAttribute('aria-hidden','true');
-    logo.append(element('span','','timeline-logo-icon'),element('span','','timeline-logo-wordmark'));lane.append(logo);
+    logo.append(element('span','','timeline-logo-wordmark'));lane.append(logo);
   }
   const first=lanes[0]?.querySelector(':scope > .timeline-logo');if(!first)return;
   const rect=board.getBoundingClientRect(),inset=parseFloat(getComputedStyle(first).getPropertyValue('--timeline-logo-inset'))||16;
@@ -1787,17 +1787,42 @@ function syncCollapseControlPlacement() {
   toolbarTarget.append($('collapseToolbar'));
   syncRulerPlayheadClock(host);
 }
-// Optionally carry the playhead clock onto the time ruler while the toolbar is collapsed, and
+// Optionally carry the playhead clock onto the time ruler while the toolbar is collapsed, centred
+// over the visible timeline (nudged right of the ruler's own controls when space is tight), and
 // return it to its slot between the transport buttons otherwise. The node keeps its id and handlers.
 let rulerPlayheadClock=false;
 try{rulerPlayheadClock=localStorage.getItem('rulerPlayheadClock')==='on';}catch{}
 const playheadClockButton=$('playheadClock'),playheadClockHome=$('previousMessage');
+let rulerClockSlot=null;
 function syncRulerPlayheadClock(host){
   const onRuler=rulerPlayheadClock && document.body.classList.contains('toolbar-collapsed') && !!host;
-  if(onRuler){if(host.lastElementChild!==playheadClockButton)host.append(playheadClockButton);}
-  else if(playheadClockHome.nextElementSibling!==playheadClockButton)playheadClockHome.after(playheadClockButton);
+  if(onRuler){
+    if(!rulerClockSlot){rulerClockSlot=element('div','','ruler-clock-slot');$('timeline').append(rulerClockSlot);}
+    if(playheadClockButton.parentElement!==rulerClockSlot)rulerClockSlot.append(playheadClockButton);
+    positionRulerClock(host);
+  } else {
+    if(playheadClockHome.nextElementSibling!==playheadClockButton)playheadClockHome.after(playheadClockButton);
+    rulerClockSlot?.remove();rulerClockSlot=null;
+  }
   document.body.classList.toggle('ruler-playhead-clock',onRuler);
 }
+function positionRulerClock(host=$('board').querySelector('.ruler-collapse-controls')){
+  if(!rulerClockSlot?.isConnected)return;
+  const board=$('board'),ruler=board.querySelector('.row:first-child'),timelineBox=$('timeline').getBoundingClientRect(),boardBox=board.getBoundingClientRect();
+  if(!ruler)return;
+  const natural=rulerClockSlot.offsetWidth,left=boardBox.left+board.clientLeft-timelineBox.left,width=board.clientWidth;
+  const controls=[host,board.querySelector('.ruler-zoom')].filter(Boolean).map(el=>el.getBoundingClientRect().right-timelineBox.left);
+  const floor=controls.length?Math.max(left,...controls)+6:left+4,ceiling=left+width-4;
+  // Narrow screens: shrink the clock to the room beside the ruler controls rather than cover them.
+  const scale=natural>0?Math.max(.6,Math.min(1,(ceiling-floor)/natural)):1,half=natural*scale/2;
+  rulerClockSlot.style.setProperty('--ruler-clock-scale',String(Math.round(scale*100)/100));
+  let centre=Math.max(left+width/2,floor+half);
+  centre=Math.min(centre,ceiling-half);
+  rulerClockSlot.style.left=`${Math.round(centre)}px`;
+  rulerClockSlot.style.top=`${Math.round(boardBox.top+board.clientTop-timelineBox.top+ruler.offsetHeight/2)}px`;
+}
+window.addEventListener('resize',()=>positionRulerClock());
+if(typeof ResizeObserver==='function')new ResizeObserver(()=>positionRulerClock()).observe($('board'));
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
 const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite');
