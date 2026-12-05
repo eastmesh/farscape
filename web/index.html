@@ -403,6 +403,13 @@ html[data-theme^="studio80"] #zoomSlider::-moz-range-thumb{width:17px;height:20p
 /* Two line-height units must fit both the title and the track actions. */
 #board .row[data-track-key] .track-header{gap:0}
 #board .row[data-track-key] .track-header .name{height:32px;min-height:32px;padding:3px 8px}
+#board .timeline-logo{--timeline-logo-inset:16px;position:absolute;left:0;top:0;z-index:-1;display:flex;align-items:center;gap:10px;pointer-events:none;user-select:none;opacity:.16;color:var(--theme-ink,#e6ebed)}
+#board .timeline-logo>span{display:block;background-color:currentColor}
+#board .timeline-logo-icon{width:40px;height:40px;mask:url('/assets/farscape-icon-white.png') center/contain no-repeat;-webkit-mask:url('/assets/farscape-icon-white.png') center/contain no-repeat}
+#board .timeline-logo-wordmark{width:200px;height:22px;mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat;-webkit-mask:url('/assets/farscape-wordmark.png') left center/contain no-repeat}
+@media(max-width:580px){#board .timeline-logo{--timeline-logo-inset:10px;gap:6px}#board .timeline-logo-icon{width:28px;height:28px}#board .timeline-logo-wordmark{width:128px;height:14px}}
+body:not(.header-collapsed) #board .timeline-logo{display:none}
+@media(forced-colors:active){#board .timeline-logo{display:none}}
 #board .track-emoji{display:inline-block;font-size:var(--channel-emoji-size,1em);line-height:1;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
 html:is([data-channel-emoji-size="large"],[data-channel-emoji-size="xlarge"],[data-channel-emoji-size="huge"]) #board .row[data-track-key]:not(.compact-track-row) .track-header .name:has(.track-emoji){height:auto}
 #board .track-actions{padding:0 3px}

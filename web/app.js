@@ -1093,6 +1093,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
         else lane.insertBefore(clip,next);
       }
     }
+    scheduleTimelineLogo();
     return {stackClips,rowHeight,clipInset,stackGap};
   }
   return {renderTrack,nextBoundary:()=>nextPlaybackBoundary};
@@ -1434,12 +1435,35 @@ const headerCollapseIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3
 const headerExpandIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M8 16l4-4 4 4"/></svg>';
 const toolbarCollapseIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>';
 const toolbarExpandIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>';
+// While the header is collapsed the brand floats at the bottom-right of the timeline. Lanes paint
+// opaque backgrounds and are their own stacking contexts, so each lane carries a clipped slice of
+// the logo at z-index:-1: the slices line up into one logo above the lane colour but beneath bubbles.
+let timelineLogoFrame=0;
+function scheduleTimelineLogo(){if(!timelineLogoFrame && typeof requestAnimationFrame==='function')timelineLogoFrame=requestAnimationFrame(syncTimelineLogo);}
+function syncTimelineLogo(){
+  timelineLogoFrame=0;
+  const board=$('board'),lanes=[...board.querySelectorAll('.row[data-track-key] .lane')];
+  if(!document.body.classList.contains('header-collapsed') || mode!=='timeline'){for(const logo of board.querySelectorAll('.timeline-logo'))logo.remove();return;}
+  for(const lane of lanes) if(!lane.querySelector(':scope > .timeline-logo')) {
+    const logo=element('span','','timeline-logo');logo.setAttribute('aria-hidden','true');
+    logo.append(element('span','','timeline-logo-icon'),element('span','','timeline-logo-wordmark'));lane.append(logo);
+  }
+  const first=lanes[0]?.querySelector(':scope > .timeline-logo');if(!first)return;
+  const rect=board.getBoundingClientRect(),inset=parseFloat(getComputedStyle(first).getPropertyValue('--timeline-logo-inset'))||16;
+  const right=rect.left+board.clientLeft+board.clientWidth-inset,bottom=rect.top+board.clientTop+board.clientHeight-inset;
+  const width=first.offsetWidth,height=first.offsetHeight;
+  for(const lane of lanes) {
+    const box=lane.getBoundingClientRect(),logo=lane.querySelector(':scope > .timeline-logo');
+    logo.style.transform=`translate(${Math.round(right-width-box.left)}px,${Math.round(bottom-height-box.top)}px)`;
+  }
+}
 function setHeaderCollapsed(collapsed){
   document.body.classList.toggle('header-collapsed',collapsed);
   $('collapseHeader').setAttribute('aria-expanded',String(!collapsed));
   $('collapseHeader').innerHTML=collapsed?headerExpandIcon:headerCollapseIcon;
   $('collapseHeader').title=collapsed?'Expand header':'Collapse header';
   syncCollapseControlPlacement();
+  scheduleTimelineLogo();
 }
 $('collapseHeader').onclick=()=>{if(mode==='timeline') setHeaderCollapsed(!document.body.classList.contains('header-collapsed'));};
 $('collapseToolbar').onclick=()=>{
@@ -1596,6 +1620,8 @@ document.addEventListener('webkitfullscreenchange',updateFullscreenButton);
 updateFullscreenButton();
 const board = $('board');
 board.addEventListener('scroll',()=>{if(!liveTrack && !Number.isFinite(playheadTime)) updateTimeReadout();},{passive:true});
+board.addEventListener('scroll',scheduleTimelineLogo,{passive:true});
+window.addEventListener('resize',scheduleTimelineLogo);
 let wheelPanFrame=0, wheelPanStart, wheelPanSpan;
 function panTimelinePixels(deltaPixels,width) {
   if(!Number.isFinite(deltaPixels) || !Number.isFinite(width) || width<=0 || !deltaPixels) return;
