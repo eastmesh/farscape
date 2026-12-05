@@ -9,7 +9,7 @@ test('DM and room popups sample the selected sender, including grouped messages 
   vm.createContext(ctx);vm.runInContext(code,ctx);
   for(const message of [[3,1,'Alice','a',1,'Received',null,false],[3,2,'Bob','b',2,'Failed',null,true]]){
    const result={},bubble={style:{setProperty:(k,v)=>result[k]=v}};ctx.styleMessageActionsForTrack(message,bubble);
-   const failed=kind==='dm'&&message[7]&&message[5]==='Failed';
+   const failed=message[7]&&message[5]==='Failed';
    assert.equal(result.background,`background:${message[2]}:${failed}`);assert.equal(result.color,`color:${message[2]}:${failed}`);assert.equal(result['border-left'],`border-left:${message[2]}:${failed}`);assert.equal(values.removed,true);
   }
  }

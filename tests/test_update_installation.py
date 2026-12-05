@@ -9,8 +9,16 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+RUNNING_AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+# Tests that do not run update.sh to completion, so they also work as root.
+ROOT_SAFE_TESTS = {"test_worker_respects_shell_update_lock", "test_root_is_refused_without_changes"}
+
+
 class UpdateInstallationTests(unittest.TestCase):
     def setUp(self):
+        # update.sh deliberately refuses root, so as root only the refusal itself can be tested.
+        if RUNNING_AS_ROOT and self._testMethodName not in ROOT_SAFE_TESTS:
+            self.skipTest("update.sh refuses to run as root by design; run these tests as a normal user")
         self.tmp = tempfile.TemporaryDirectory(prefix="updater-", dir=os.environ.get("TMPDIR"))
         self.addCleanup(self.tmp.cleanup)
         base = Path(self.tmp.name)
@@ -151,6 +159,15 @@ class UpdateInstallationTests(unittest.TestCase):
         self.assert_old()
         self.assertEqual((self.checkout / "version").read_text(), "local edit\n")
         self.assertNotIn("cargo ", self.log.read_text())
+        self.assertFalse((self.checkout / ".git/FETCH_HEAD").exists())
+
+    @unittest.skipUnless(RUNNING_AS_ROOT, "only meaningful when the tests run as root")
+    def test_root_is_refused_without_changes(self):
+        result = self.run_update("--expected", self.new)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not sudo", result.stderr)
+        self.assert_old()
+        self.assertFalse(self.log.exists() and "cargo " in self.log.read_text())
         self.assertFalse((self.checkout / ".git/FETCH_HEAD").exists())
 
 

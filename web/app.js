@@ -457,15 +457,12 @@ function sidebar() {
     target.value=destinationEntries().some(e=>String(e.id)===current)?current:'';
   }
 }
+// Outgoing messages (direct, channel or room) are only marked when they fail.
 function dmDelivery(status) {
-  if (status === 'Pending') return 'Sending…';
-  if (status === 'Sent') return 'Sent · awaiting acknowledgment';
-  if (status === 'Failed') return 'Failed';
-  if (/^Delivered\(\d+\)$/.test(status)) return 'Delivered';
-  return '';
+  return status === 'Failed' ? 'Failed' : '';
 }
 function renderTimelineClipContent(clip,message) {
-  const status=trackKind(message[0])==='dm' && message[7]===true ? dmDelivery(message[5]) : '';
+  const status=message[7]===true ? dmDelivery(message[5]) : '';
   const author=element('span',String(message[2] ?? ''),'clip-sender');
   const body=document.createTextNode(` · ${message[3] ?? ''}`);
   const count=(clip.visibleMessages||clip.messages||[]).length;
@@ -489,6 +486,25 @@ function parseMeshcoreInvite(invite) {
     if(match[1]==='channel' ? !/^[a-f\d]{32}$/i.test(params.get('secret')) : !/^[a-f\d]{64}$/i.test(params.get('public_key')) || !/^[1-4]$/.test(params.get('type'))) return null;
     return {name,type:match[1]==='channel'?'Channel':`Contact (type ${params.get('type')})`};
   } catch { return null; }
+}
+// Accepts a bare 64-hex public key (spaces and colons ignored) or a meshcore://contact/add link.
+function parseContactKeyInput(text) {
+  text=String(text??'').trim();
+  if(/^meshcore:\/\//i.test(text)) {
+    if(!text.startsWith('meshcore://contact/add?') || !parseMeshcoreInvite(text)) return {link:true,error:'That is not a valid MeshCore contact link.'};
+    const params=new URLSearchParams(text.slice(text.indexOf('?')+1)), type=params.get('type');
+    if(type!=='1' && type!=='3') return {link:true,error:'Only companion and room server contacts can be added here.'};
+    return {link:true,key:params.get('public_key').toLowerCase(),name:params.get('name').trim(),type:type==='3'?'room':'dm'};
+  }
+  const key=text.replace(/[\s:]+/g,'');
+  if(!/^[0-9a-f]{64}$/i.test(key)) return {error:'Enter a public key of 64 hexadecimal characters.'};
+  if(/^0+$/.test(key)) return {error:'That public key is not valid.'};
+  return {key:key.toLowerCase()};
+}
+function contactNameError(name) {
+  if(new TextEncoder().encode(name).length>31) return 'Contact names are limited to 31 bytes.';
+  if(/[\u0000-\u001f\u007f-\u009f]/.test(name)) return 'Contact names cannot contain control characters.';
+  return '';
 }
 function renderInviteText(target,text) {
   text=String(text??'');target.replaceChildren();
@@ -516,9 +532,9 @@ function chat() {
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
     const body=element('p','');renderInviteText(body,m[3]);
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
-    if (outgoing && contacts.get(channel())?.kind === 'dm') {
+    if (outgoing) {
       const label = dmDelivery(m[5]);
-      if (label) item.append(element('small',label,`dm-delivery${m[5] === 'Failed' ? ' failed' : ''}`));
+      if (label) item.append(element('small',label,'dm-delivery failed'));
     }
     return item;
   }));
@@ -980,7 +996,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       const contentChanged=!b.messages || b.messages.length!==group.length || b.messages.some((message,index)=>message!==group[index]);
       b.messages=group;b.visibleMessages=group;
       if(contentChanged) renderTimelineClipContent(b,m);
-      b.classList.toggle('dm-failed',kind==='dm' && m[7]===true && m[5]==='Failed');
+      b.classList.toggle('dm-failed',m[7]===true && m[5]==='Failed');
       setSenderBubbleColor(b.style,kind,m,contactPreferenceIds.get(i));
       b.style.height='';
       b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
@@ -1326,7 +1342,7 @@ function updateLiveFrame() {
         renderTimelineClipContent(clip,message);
         const kind=trackKind(message[0]);
         setSenderBubbleColor(clip.style,kind,message,contactPreferenceIds.get(message[0]));
-        clip.classList.toggle('dm-failed',kind==='dm' && message[7]===true && message[5]==='Failed');
+        clip.classList.toggle('dm-failed',message[7]===true && message[5]==='Failed');
       }
       const title=visible.length>1?`${visible.length} messages — open and use Previous/Next`:message[3];
       if(clip.title!==title) clip.title=title;
@@ -1389,7 +1405,7 @@ $('collapseToolbar').onclick=()=>{
 };
 $('chatPickerOpen').onclick = () => { sidebar(); $('chatPickerDialog').showModal(); $('search').focus(); };
 $('chatPickerClose').onclick = () => $('chatPickerDialog').close();
-$('timelineNewChat').onclick = () => { sidebar(); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
+$('timelineNewChat').onclick = () => { sidebar(); if(!addingContact) setAddContactStatus(''); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
 $('timelineChatCancel').onclick = () => $('timelineChatDialog').close();
 $('timelineChatForm').onsubmit = e => {
   e.preventDefault(); const value=$('timelineChatTarget').value; if(value==='') return;
@@ -1400,6 +1416,34 @@ $('timelineChatForm').onsubmit = e => {
   $('timelineChatDialog').close(); syncComposer(); timeline();
   const board=$('board'), row=[...board.querySelectorAll('.row[data-track-key]')].find(r=>r.dataset.trackKey===key);
   if(row) { const bounds=board.getBoundingClientRect(), target=row.getBoundingClientRect(); if(target.bottom>bounds.bottom) board.scrollTop+=target.bottom-bounds.bottom; else if(target.top<bounds.top) board.scrollTop-=bounds.top-target.top; }
+};
+let addingContact=false;
+function setAddContactStatus(text,error=false){ const status=$('addContactStatus'); status.textContent=text; status.classList.toggle('error',error); }
+$('addContactKey').oninput = () => {
+  const parsed=parseContactKeyInput($('addContactKey').value);
+  if(!parsed.link || parsed.error) return;
+  $('addContactKey').value=parsed.key; $('addContactName').value=parsed.name; $('addContactType').value=parsed.type;
+  setAddContactStatus(`Filled in from the ${parsed.type==='room'?'room server':'companion'} link for ${parsed.name}.`);
+};
+$('addContactForm').onsubmit = async e => {
+  e.preventDefault(); if(addingContact) return;
+  const parsed=parseContactKeyInput($('addContactKey').value), name=$('addContactName').value.trim();
+  if(parsed.error) { setAddContactStatus(parsed.error,true); $('addContactKey').focus(); return; }
+  const nameError=contactNameError(name);
+  if(nameError) { setAddContactStatus(nameError,true); $('addContactName').focus(); return; }
+  if(!radioReady) { setAddContactStatus('Connect a companion before adding contacts.',true); return; }
+  addingContact=true; $('addContactSubmit').disabled=true; setAddContactStatus('Adding contact…');
+  try {
+    const result=await action('add-contact',{key:parsed.key,name,type:parsed.link?parsed.type:$('addContactType').value});
+    const id=Number(result.id), deadline=Date.now()+20000;
+    while(!contacts.has(id) && Date.now()<deadline) { await new Promise(resolve=>setTimeout(resolve,1000)); await refresh(); }
+    if(!contacts.has(id)) { setAddContactStatus("The companion didn't confirm the contact. Check the connection and try again.",true); return; }
+    sidebar(); $('timelineChatTarget').value=String(id);
+    $('addContactKey').value=''; $('addContactName').value='';
+    setAddContactStatus(`${result.existing?'Already in your contacts':'Added'}: ${contacts.get(id).name}. It is selected above; choose Start chat to open it.`);
+    if($('timelineChatDialog').open) $('timelineChatSubmit').focus();
+  } catch(err) { setAddContactStatus(err.message || 'Could not add the contact.',true); }
+  finally { addingContact=false; $('addContactSubmit').disabled=false; }
 };
 $('search').oninput = sidebar;
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; };
@@ -1672,7 +1716,7 @@ function styleMessageActionsForTrack(message,bubble){
     const lane=row?.querySelector('.lane');if(!lane)return;
     const sample=document.createElement('button');sample.type='button';sample.className='clip';
     sample.style.setProperty('visibility','hidden');sample.style.setProperty('pointer-events','none');
-    sample.classList.toggle('dm-failed',kind==='dm' && message[7]===true && message[5]==='Failed');
+    sample.classList.toggle('dm-failed',message[7]===true && message[5]==='Failed');
     const original=[...(lane.querySelectorAll?.('.clip')||[])].find(clip=>clip.messages?.includes(message));
     if(original?.getAttribute('aria-current')==='true')sample.setAttribute('aria-current','true');
     setSenderBubbleColor(sample.style,kind,message,contactPreferenceIds.get(message[0]));
@@ -1703,13 +1747,13 @@ function showMessageActionsBubble(message,clip){
 }
 messageActionFavorite.onclick=()=>{
   if(!actionBubbleMessage)return;
-  const message=actionBubbleMessage,wasFavorite=toggleFavoriteMessage(message);
+  const message=actionBubbleMessage;toggleFavoriteMessage(message);
   if(mode==='chat')chat();else timeline();
   const freshAnchor=[...$('board').querySelectorAll('.clip')].find(clip=>clip.messages?.includes(message));
+  // Re-showing the bubble also relabels the button from the message's new favourite state.
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
-  messageActionFavorite.setAttribute('aria-label',wasFavorite?'Favourite':'Unfavourite');messageActionFavorite.title=wasFavorite?'Favourite':'Unfavourite';
 };
-messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(String(actionBubbleMessage[3]??''));else{const a=document.createElement('textarea');a.value=String(actionBubbleMessage[3]??'');document.body.append(a);a.select();document.execCommand('copy');a.remove();}closeMessageActionsBubble();}catch{}};
+messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(String(actionBubbleMessage[3]??''));else{const a=document.createElement('textarea');a.value=String(actionBubbleMessage[3]??'');a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.append(a);try{a.select();if(!document.execCommand('copy'))throw Error('copy failed');}finally{a.remove();}}closeMessageActionsBubble();}catch{}};
 function resizeMessageBubble(input){input.style.height='auto';input.style.height=`${Math.min(input.scrollHeight,160)}px`;}
 messageActionReply.onclick=()=>{
   if(!actionBubbleMessage)return;
@@ -1973,7 +2017,8 @@ $('copyMessage').onclick = async () => {
     if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
     else {
       const area=document.createElement('textarea'); area.value=text; area.setAttribute('readonly',''); area.style.position='fixed'; area.style.opacity='0';
-      document.body.append(area); area.select(); if(!document.execCommand('copy')) throw Error('copy failed'); area.remove();
+      document.body.append(area);
+      try { area.select(); if(!document.execCommand('copy')) throw Error('copy failed'); } finally { area.remove(); }
     }
     $('copyMessage').textContent='Copied'; setTimeout(()=>{if($('reader').open)$('copyMessage').textContent='Copy';},1200);
   } catch { $('copyMessage').textContent='Copy unavailable'; }
@@ -2261,11 +2306,18 @@ async function loadSettings() {
   const response=await fetch('/api/settings'); if(!response.ok) return;
   const cfg=await response.json(), signature=JSON.stringify(cfg);
   if (signature===settingsSignature || advanced.contains(document.activeElement)) return;
+  // The readback changes often (battery voltage is re-polled every minute), so keep the
+  // sections the user opened and any values they typed but have not saved yet.
+  const openGroups=new Set([...advanced.querySelectorAll('details[open]')].map(d=>d.dataset.shortcutScope));
+  const editedValues=new Map([...advanced.querySelectorAll('[data-edited]')].map(input=>[input.dataset.fieldKey,input.type==='checkbox'?input.checked:input.value]));
   settingsSignature=signature; advanced.hidden=false; advanced.replaceChildren();
-  const group=title=>{const d=element('details','');d.dataset.shortcutScope=title;d.append(element('summary',title)); advanced.append(d); return d;};
+  const group=title=>{const d=element('details','');d.dataset.shortcutScope=title;d.open=openGroups.has(title);d.append(element('summary',title)); advanced.append(d); return d;};
   const field=(parent,label,value='',type='text')=>{
     const l=element('label',label+' '), input=element('input',''); input.type=type;
     if(type==='checkbox') input.checked=!!value; else input.value=value;
+    input.dataset.fieldKey=`${parent.closest('[data-shortcut-scope]')?.dataset.shortcutScope||''}\n${label}`;
+    if(editedValues.has(input.dataset.fieldKey)){const saved=editedValues.get(input.dataset.fieldKey);if(type==='checkbox')input.checked=saved;else input.value=saved;input.dataset.edited='1';}
+    for(const event of ['input','change'])input.addEventListener(event,()=>{input.dataset.edited='1';});
     l.append(input); parent.append(l); return input;
   };
   const button=(parent,label,fn)=>{const b=element('button',label);b.dataset.shortcutAction=JSON.stringify([parent.closest('[data-shortcut-scope]')?.dataset.shortcutScope||'advanced',label]); b.onclick=async()=>{
@@ -2273,7 +2325,7 @@ async function loadSettings() {
   }; parent.append(b);};
   const queue=async(op,values)=>{await action(op,values); $('radioError').textContent='Request queued; waiting for device readback';};
   const ask=(phrase,label)=>window.prompt(`${label} Type ${phrase} to continue.`)===phrase;
-  const run=(parent,label,op,args)=>button(parent,label,async()=>{await queue(op,args());});
+  const run=(parent,label,op,args)=>button(parent,label,async()=>{await queue(op,args());for(const input of parent.querySelectorAll('[data-edited]'))delete input.dataset.edited;});
   const dev=group('Device information and maintenance');
   dev.append(element('p',[cfg.model,cfg.firmware,cfg.battery ? (cfg.battery[0]/1000).toFixed(2)+' V':null].filter(Boolean).join(' · ')));
   const diagnostics=element('pre',''); diagnostics.style.whiteSpace='pre-wrap';
@@ -2288,7 +2340,7 @@ async function loadSettings() {
   if(cfg.tuning){const rx=field(adv,'Receive delay base',cfg.tuning[0]/1000,'number'), air=field(adv,'Airtime factor',cfg.tuning[1]/1000,'number');run(adv,'Save tuning','tuning',()=>({rx:Math.round(rx.valueAsNumber*1000),air:Math.round(air.valueAsNumber*1000)}));}
   if(cfg.preferences){const [manual,telemetry,share,acks]=cfg.preferences, node=group('Node preferences');
     const m=field(node,'Limit automatic contact additions',manual,'checkbox'), l=field(node,'Include location in adverts',share,'checkbox'), a=field(node,'Extra ACKs',acks,'checkbox');
-    const modes=['Basic','Location','Sensor'].map((label,i)=>{const el=element('select',''); const wrap=element('label',label+' telemetry '); ['Nobody','Favourites','Everyone'].forEach((name,n)=>{const o=element('option',name);o.value=n;el.append(o);}); el.value=Math.min(2,(telemetry>>(i*2))&3);wrap.append(el);node.append(wrap);return el;});
+    const modes=['Basic','Location','Sensor'].map((label,i)=>{const el=element('select',''); const wrap=element('label',label+' telemetry '); ['Nobody','Favourites','Everyone'].forEach((name,n)=>{const o=element('option',name);o.value=n;el.append(o);}); el.value=Math.min(2,(telemetry>>(i*2))&3);el.dataset.fieldKey=`${node.dataset.shortcutScope}\n${label} telemetry`;if(editedValues.has(el.dataset.fieldKey)){el.value=editedValues.get(el.dataset.fieldKey);el.dataset.edited='1';}el.addEventListener('change',()=>{el.dataset.edited='1';});wrap.append(el);node.append(wrap);return el;});
     const types=cfg.autoadd?['Overwrite oldest non-favourite','Companions','Repeaters','Room servers','Sensors'].map((x,i)=>field(node,x,cfg.autoadd[0]&(1<<i),'checkbox')):[];
     const hops=cfg.autoadd?field(node,'Maximum hops (0 = unlimited)',cfg.autoadd[1],'number'):null;
     run(node,'Save preferences','preferences',()=>({manual:+m.checked,share:+l.checked,acks:+a.checked,basic:+modes[0].value,location:+modes[1].value,sensor:+modes[2].value,config:types.reduce((v,e,i)=>v|(+e.checked<<i),0),hops:hops?.valueAsNumber}));
@@ -2304,7 +2356,7 @@ async function loadSettings() {
   if(cfg.custom.length){const custom=group('Sensor settings');for(const [name,value] of cfg.custom){const fieldValue=field(custom,name,value);run(custom,'Save '+name,'custom',()=>({name,value:fieldValue.value}));}}
   const identity=group('Identity (private key)'); identity.append(element('p','Anyone who obtains this key can impersonate your node. This LAN connection is not encrypted.'));
   const imported=field(identity,'Import key','','password');
-  button(identity,'Replace identity',async()=>{if(ask('IMPORT','Replace this companion identity?')){await queue('key-import',{key:imported.value,confirm:'IMPORT'});imported.value='';}});
+  button(identity,'Replace identity',async()=>{if(ask('IMPORT','Replace this companion identity?')){await queue('key-import',{key:imported.value,confirm:'IMPORT'});imported.value='';delete imported.dataset.edited;}});
   const output=field(identity,'Exported key'); output.readOnly=true; output.hidden=true;
   button(identity,'Export key',async()=>{if(!ask('EXPORT','Reveal this private key?'))return; await action('key-export',{confirm:'EXPORT'}); for(let i=0;i<10 && $('radio').open;i++){await new Promise(r=>setTimeout(r,400));const d=await action('key-read',{confirm:'EXPORT'});if(d.key){output.value=d.key;output.hidden=false;return;}}throw Error('No private key received');});
   button(identity,'Hide key',()=>{output.value='';output.hidden=true;});
