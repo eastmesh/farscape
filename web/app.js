@@ -1662,10 +1662,9 @@ function syncCollapseControlPlacement() {
 }
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
-const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionClose=$('messageActionClose');
+const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite');
 const timelineReplyDrafts=new Map();
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
-messageActionClose.onclick=closeMessageActionsBubble;
 document.addEventListener('click',e=>{const bubble=$('messageActionsBubble'),path=e.composedPath();if(!bubble.hidden&&!bubble.contains(e.target)&&!path.includes(bubble)&&!path.includes(actionBubbleAnchor))closeMessageActionsBubble();});
 function showMobileMessageBubble(message){
   const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(message));
@@ -1707,11 +1706,11 @@ function showMessageActionsBubble(message,clip){
       previous.addEventListener('click',()=>showMessageActionsBubble(group[index-1],clip));next.addEventListener('click',()=>showMessageActionsBubble(group[index+1],clip));
       actions.append(previous,next);
     }
-    actions.append(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);bubble.replaceChildren(body,actions);
+    actions.append(messageActionCopy,messageActionReply,messageActionFavorite);bubble.replaceChildren(body,actions);
   }else if(/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''))){
     const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
-    renderInviteText(body,message[3]);actions.append(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);bubble.replaceChildren(body,actions);
-  }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite,messageActionClose);
+    renderInviteText(body,message[3]);actions.append(messageActionCopy,messageActionReply,messageActionFavorite);bubble.replaceChildren(body,actions);
+  }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite);
   const favourite=isFavoriteMessage(message);messageActionFavorite.setAttribute('aria-label',favourite?'Unfavourite':'Favourite');messageActionFavorite.title=favourite?'Unfavourite':'Favourite';
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
   styleMessageActionsForTrack(message,bubble);
