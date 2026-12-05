@@ -157,8 +157,8 @@
     else if(key==='id:nextMessage')seekPlayback(1);
     else if(key==='id:liveToggle')setLiveTrack(!liveTrack);
     else if(key==='id:followToggle')setFollow(!followLive);
-    else if(key==='context:zoomIn'||key==='alternate:zoomIn'){if(liveTrack){liveTrack=false;liveLastSecond=-1;}zoom(span/1.5);timeline();}
-    else if(key==='context:zoomOut'||key==='alternate:zoomOut'){if(liveTrack){liveTrack=false;liveLastSecond=-1;}zoom(span*1.5);timeline();}
+    else if(key==='context:zoomIn'||key==='alternate:zoomIn'){zoom(span/1.5);timeline();}
+    else if(key==='context:zoomOut'||key==='alternate:zoomOut'){zoom(span*1.5);timeline();}
     else if(action.button && !action.button.disabled && !action.button.hidden)action.button.click();
     else return false;
     event.preventDefault();return true;

@@ -18,7 +18,7 @@ test('system clock and horizontal modifier zoom are wired',()=>{
  assert.match(app,/Math\.abs\(e\.deltaX\)\s*>\s*Math\.abs\(e\.deltaY\)/);
  assert.match(html,/Ctrl.*horizontal.*scroll/i);
  assert.match(app,/selectedAnchor=horizontal/);
- assert.match(app,/if\(liveTrack\)\{liveTrack=false;liveLastSecond=-1;\}/);
+ assert.doesNotMatch(app,/if\(liveTrack\)\{liveTrack=false;liveLastSecond=-1;\}\n    zoom\(/,'zooming keeps live tracking on');
  assert.doesNotMatch(app,/\brender\(\)/);
  assert.match(app,/playToggle'\)\.title=.*Space \/ K/);
  assert.match(app,/liveToggle'\)\.title=.*· T/);

@@ -750,9 +750,9 @@ function setLiveTrack(enabled) {
   syncTrackingControls();syncPlaybackControls();
   timeline();
 }
+// Changing the timescale keeps playback, Live and Follow running: live and follow re-anchor the
+// view on every redraw, and timed playback centres on the playhead.
 function zoom(next, fraction = .5, anchorOverride = null) {
-  followLive=false;
-  syncTrackingControls();
   next = Math.max(MIN_TIME_SPAN, Math.min(MAX_TIME_SPAN, next));
   const anchorTime=Number.isFinite(anchorOverride)?anchorOverride:playheadTime;
   if(Number.isFinite(anchorTime)) {
@@ -1346,7 +1346,6 @@ function timeline() {
     slider.setAttribute('aria-label','Timeline time range');slider.title='Adjust timeline time range (1 minute to 24 hours)';
     slider.addEventListener('input',()=>{
       const value=Number(slider.value)/1000;
-      if(liveTrack){liveTrack=false;liveLastSecond=-1;}
       zoom(MIN_TIME_SPAN*Math.pow(MAX_TIME_SPAN/MIN_TIME_SPAN,1-value));
       timeline();
     });
@@ -1810,7 +1809,6 @@ board.addEventListener('wheel', e => {
     const horizontal=Math.abs(e.deltaX)>Math.abs(e.deltaY);
     const delta=horizontal?e.deltaX:e.deltaY;
     const selectedAnchor=horizontal && selected && selected[0]===channel() && Number.isFinite(selected[1])?selected[1]:null;
-    if(liveTrack){liveTrack=false;liveLastSecond=-1;}
     zoom(span*(delta<0?1/1.25:1.25),(e.clientX-r.left)/r.width,selectedAnchor);
     timeline();return;
   }
