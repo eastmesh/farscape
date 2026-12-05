@@ -1566,6 +1566,13 @@ fullscreenButton.onclick=async()=>{
   }catch(err){if(!activeFullscreenElement())toggleFocusMode();else {$('fullscreenNoticeText').textContent='Unable to exit fullscreen. Use your browser or device controls to exit.';$('fullscreenNotice').hidden=false;}}
 };
 $('fullscreenNoticeClose').onclick=()=>{$('fullscreenNotice').hidden=true;};
+// Escape leaves fullscreen or focus mode, unless something on screen owns Escape (a dialog, the reader or an open bubble).
+// Browsers usually exit true fullscreen on Escape themselves; this also covers focus mode and browsers that don't.
+function exitFullscreenFromKeyboard(){
+  if(!focusModeRestore && !activeFullscreenElement()) return false;
+  if(document.querySelector('dialog[open]') || !$('messageActionsBubble').hidden || !$('timelineComposeBubble').hidden) return false;
+  fullscreenButton.click();return true;
+}
 document.addEventListener('fullscreenchange',updateFullscreenButton);
 document.addEventListener('webkitfullscreenchange',updateFullscreenButton);
 updateFullscreenButton();
@@ -2130,8 +2137,9 @@ document.addEventListener('keydown',e=>{
     if(!handled && e.key==='Escape' && [...document.querySelectorAll('dialog[open]')].at(-1)===$('reader'))e.preventDefault();
     return;
   }
-  if(mode!=='timeline' || e.repeat || keyboardTargetIsTextEntry(e.target)) return;
-  if(window.handleTimelineShortcut)window.handleTimelineShortcut(e);
+  if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;
+  if(mode==='timeline' && window.handleTimelineShortcut && window.handleTimelineShortcut(e)) return;
+  if(e.key==='Escape' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && exitFullscreenFromKeyboard()) e.preventDefault();
 });
 view('timeline');
 

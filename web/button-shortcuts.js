@@ -5,7 +5,7 @@
     'context:previous':'J','id:previousMessage':'ArrowLeft',
     'id:playToggle':'K','alternate:playToggle':'Space',
     'context:next':'L','id:nextMessage':'ArrowRight',
-    'op:earlier':'Home','op:reset':'End','id:liveToggle':'T','id:followToggle':'F',
+    'op:earlier':'Home','op:reset':'End','id:liveToggle':'T','id:followToggle':'F','id:fullscreenToggle':'E',
     'context:zoomIn':'+','alternate:zoomIn':'=','context:zoomOut':'-','alternate:zoomOut':'_',
     'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
