@@ -14,3 +14,9 @@ test('the connect-a-companion note hides once the settings it stands in for are 
   assert.match(html,/section:not\(\[hidden\]\)\+\.settings-unavailable\{display:none\}/);
   for(const id of ['radioSettings','deviceSettings','advanced'])assert.match(html,new RegExp(`<section id="${id}"[^]*?</section><p class="muted settings-unavailable">`));
 });
+
+test('a channel slot keeps its buttons together in one action group',()=>{
+  assert.match(source,/element\('div','','channel-slot'\)/);
+  assert.match(source,/const actions=element\('div','','channel-slot-actions'\);actions\.append\(\.\.\.row\.querySelectorAll\(':scope>button'\)\);row\.append\(actions\);/);
+  assert.match(html,/#advanced \.channel-slot\{display:flex;flex-wrap:wrap;align-items:flex-end/);
+});

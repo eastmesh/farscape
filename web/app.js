@@ -2443,11 +2443,13 @@ async function loadSettings() {
   }
   const ch=group('Channels');
   for(const [slot,name] of [...cfg.channels,...(cfg.free===null?[]:[[cfg.free,'']])]){
-    const row=element('div','');row.dataset.shortcutScope=`Channels:slot:${slot}`;ch.append(row);
+    const row=element('div','','channel-slot');row.dataset.shortcutScope=`Channels:slot:${slot}`;ch.append(row);
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
     run(row,name?'Save channel':'Add channel','channel',()=>({slot,name:n.value,key:key.value}));
     if(name){button(row,'Reveal key',async()=>{if(ask('REVEAL','Show this channel key over the LAN?')){const d=await action('channel-key',{slot,confirm:'REVEAL'}); key.value=d.key;key.type='text';}});
       button(row,'Remove from radio',async()=>{if(ask('REMOVE',`Remove ${name} from the radio? Its messages stay in history.`)) await queue('channel',{slot,remove:true,confirm:'REMOVE'});});}
+    // Keep a slot's buttons together beside its fields instead of wrapping under the name.
+    const actions=element('div','','channel-slot-actions');actions.append(...row.querySelectorAll(':scope>button'));row.append(actions);
   }
   if(cfg.custom.length){const custom=group('Sensor settings');for(const [name,value] of cfg.custom){const fieldValue=field(custom,name,value);run(custom,'Save '+name,'custom',()=>({name,value:fieldValue.value}));}}
   const identity=group('Identity (private key)'); identity.append(element('p','Anyone who obtains this key can impersonate your node. This LAN connection is not encrypted.'));
