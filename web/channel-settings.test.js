@@ -18,3 +18,25 @@ test('Display label setting restores, persists, and redraws immediately',()=>{
 test('automatic playback failures do not show warnings',async()=>{const code=app.slice(app.indexOf('function processChannelNotifications('),app.indexOf('function syncCollapseControlPlacement('));for(const failure of [Object.assign(new Error('blocked'),{name:'NotAllowedError'}),new Error('Unable to decode audio data')]){const warnings=[],played=[];const ctx={channelAudioDetector:{update:()=>['key'],reset(){}},channelSoundModes:{},channelSoundKeys:{},channelAudioStore:{},window:{ChannelAudio:{soundMode:()=> 'default',defaultSound:()=> 'chime',play:async sound=>{played.push(sound);throw failure;}}},channelSoundWarning:s=>warnings.push(s)};ctx.readConversationRecord=async key=>({mode:ctx.channelSoundModes[key]||'default',blob:ctx.channelSoundKeys[key]?await ctx.channelAudioStore.get(key):null});vm.createContext(ctx);vm.runInContext(code,ctx);ctx.processChannelNotifications({connection:'Connected',channelSyncReady:true,radioIdentity:'r',preferenceSession:'s',channels:[]});await new Promise(r=>setTimeout(r,0));assert.deepEqual(played,['chime']);assert.deepEqual(warnings,[]);}});
 
 test('manual sound test reports playback failure in channel settings',async()=>{const code=app.slice(app.indexOf("$('channelSettingsTest').onclick="),app.indexOf("$('channelSettingsSave').onclick="));const elements={channelSettingsTest:{},channelSettingsAudio:{files:[]},channelSettingsSoundMode:{value:'default'},channelSettingsStatus:{textContent:''}};const ctx={$:id=>elements[id],channelSettingsTarget:{key:'key'},window:{ChannelAudio:{defaultSound:()=> 'chime',play:async()=>{throw Error('Unable to decode audio data');}}}};vm.createContext(ctx);vm.runInContext(code,ctx);await elements.channelSettingsTest.onclick();assert.match(elements.channelSettingsStatus.textContent,/Unable to play sound: Unable to decode audio data/);});
+
+test('channel emoji size setting restores, persists, applies a CSS size and redraws',()=>{
+ const startup=app.slice(app.indexOf('const CHANNEL_EMOJI_SIZES='),app.indexOf('applyChannelEmojiSize();\n')+'applyChannelEmojiSize();\n'.length);
+ const wiring=app.slice(app.indexOf("$('channelEmojiSize').value=channelEmojiSize;"),app.indexOf("$('compactTrackColumn').checked=compactTrackColumn;"));
+ const values=new Map(),control={value:''};let redraws=0;const localStorage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)};
+ const run=()=>{const props={},root={style:{setProperty:(k,v)=>props[k]=v},dataset:{}};const ctx={localStorage,document:{documentElement:root},$:()=>control,timeline:()=>redraws++};vm.createContext(ctx);vm.runInContext(startup+wiring,ctx);return {props,root};};
+ let r=run();assert.equal(control.value,'normal');assert.equal(r.props['--channel-emoji-size'],'1em');
+ control.value='huge';control.onchange();assert.equal(values.get('channelEmojiSize'),'huge');assert.equal(r.props['--channel-emoji-size'],'2.5em');assert.equal(r.root.dataset.channelEmojiSize,'huge');assert.equal(redraws,1);
+ r=run();assert.equal(control.value,'huge');values.set('channelEmojiSize','bogus');r=run();assert.equal(control.value,'normal');
+ assert.match(html,/data-settings-page="display"[\s\S]*?id="channelEmojiSize"/);for(const v of ['small','normal','large','xlarge','huge'])assert.match(html,new RegExp(`id="channelEmojiSize"[^]*?<option value="${v}">`));
+ assert.match(html,/#board \.track-emoji\{[^}]*font-size:var\(--channel-emoji-size/);
+});
+
+test('track labels wrap the emoji in a sizable span and keep the name in emoji-and-name mode',()=>{
+ const code=app.slice(app.indexOf('function channelTrackLabel('),app.indexOf('function stableMessageKey('));
+ const mk=(tag,text,cls)=>({tag,text,className:cls});
+ const ctx={channelPreferenceIds:new Map([[2,'opaque']]),contactPreferenceIds:new Map(),channelEmojis:{opaque:'📻'},channelLabelMode:'emoji-name',element:mk};vm.createContext(ctx);vm.runInContext(code,ctx);
+ const title={children:[],textContent:'',replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);}};
+ ctx.fillChannelTrackLabel(title,'channel',2,'#ops');assert.equal(title.children[0].className,'track-emoji');assert.equal(title.children[0].text,'📻');assert.equal(title.children[1],' #ops');
+ ctx.channelLabelMode='emoji';const t2={...title,children:[]};ctx.fillChannelTrackLabel(t2,'channel',2,'#ops');assert.equal(t2.children.length,1);
+ const t3={textContent:''};ctx.fillChannelTrackLabel(t3,'channel',3,'#ops');assert.equal(t3.textContent,'#ops');
+});

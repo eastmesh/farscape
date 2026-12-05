@@ -36,6 +36,11 @@ try {const saved=localStorage.getItem('channelLabelMode');if(['name','emoji-name
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-sounds.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelSoundKeys=saved;}catch{}
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-sound-modes.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelSoundModes=saved;}catch{}
 try {const saved=JSON.parse(localStorage.getItem('farscape.channel-emojis.v1')||'{}');if(saved && typeof saved==='object' && !Array.isArray(saved))channelEmojis=saved;}catch{}
+const CHANNEL_EMOJI_SIZES={small:.8,normal:1,large:1.4,xlarge:1.9,huge:2.5};
+let channelEmojiSize='normal';
+try {const saved=localStorage.getItem('channelEmojiSize');if(Object.hasOwn(CHANNEL_EMOJI_SIZES,saved))channelEmojiSize=saved;}catch{}
+function applyChannelEmojiSize(){document.documentElement.style.setProperty('--channel-emoji-size',`${CHANNEL_EMOJI_SIZES[channelEmojiSize]}em`);document.documentElement.dataset.channelEmojiSize=channelEmojiSize;}
+applyChannelEmojiSize();
 const contactPreferenceIds=new Map();
 let favoriteMessages=new Set(),favoriteEmoji='⭐';
 function refreshConversationPreferences(event){
@@ -970,10 +975,22 @@ function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMess
   return {items:dense?groupDenseTimelineItems(placed,bubbleWidth):placed.map(item=>({...item,messages:[item.message]})),dense,rowHeight,stackCount:dense?1:count};
 }
 function channelTrackLabel(kind,id,name) {
+  const emoji=channelTrackEmoji(kind,id);
+  if(!emoji)return name;
+  return channelLabelMode==='emoji-name'?`${emoji} ${name}`:emoji;
+}
+function channelTrackEmoji(kind,id) {
+  if(channelLabelMode==='name')return '';
   const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
   const key=stable?(kind==='channel'?stable:`${kind}:${stable}`):null,emoji=key && channelEmojis[key];
-  if(channelLabelMode==='name' || typeof emoji!=='string' || !emoji.trim())return name;
-  return channelLabelMode==='emoji-name'?`${emoji} ${name}`:emoji;
+  return typeof emoji==='string' && emoji.trim()?emoji:'';
+}
+function fillChannelTrackLabel(title,kind,id,name) {
+  const emoji=channelTrackEmoji(kind,id);
+  if(!emoji){title.textContent=name;return;}
+  const mark=element('span',emoji,'track-emoji');
+  title.replaceChildren(mark);
+  if(channelLabelMode==='emoji-name')title.append(` ${name}`);
 }
 function stableMessageKey(message){
   if(!message)return '';
@@ -1114,8 +1131,9 @@ function timeline() {
   } else board.replaceChildren();
   function row(label, i, kind) {
     const r=element('div','','row'),lane=element('div','','lane'),header=element('div','','track-header');
-    const title=element(i===undefined?'div':'button',i===undefined?label:channelTrackLabel(kind,i,label),'name');
+    const title=element(i===undefined?'div':'button',i===undefined?label:'','name');
     if(i!==undefined) {
+      fillChannelTrackLabel(title,kind,i,label);
       const key=trackKey(kind,i),color=trackColor(kind,i);
       r.dataset.trackKey=key;r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
       title.dataset.channel=i;
@@ -2371,6 +2389,8 @@ $('channelLabelMode').onchange=()=>{channelLabelMode=$('channelLabelMode').value
 $('hideChannelNamesMobile').checked=hideChannelNamesMobile;
 document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobile);
 $('hideChannelNamesMobile').onchange=()=>{hideChannelNamesMobile=$('hideChannelNamesMobile').checked;document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobile);try{localStorage.setItem('hideChannelNamesMobile',hideChannelNamesMobile?'on':'off');}catch{};timeline();};
+$('channelEmojiSize').value=channelEmojiSize;
+$('channelEmojiSize').onchange=()=>{const value=$('channelEmojiSize').value;channelEmojiSize=Object.hasOwn(CHANNEL_EMOJI_SIZES,value)?value:'normal';applyChannelEmojiSize();try{localStorage.setItem('channelEmojiSize',channelEmojiSize);}catch{};timeline();};
 $('compactTrackColumn').checked=compactTrackColumn;
 $('compactTrackColumn').onchange=()=>{compactTrackColumn=$('compactTrackColumn').checked;document.body.classList.toggle('compact-track-column',compactTrackColumn);try{localStorage.setItem('compactTrackColumn',compactTrackColumn?'on':'off');}catch{}timeline();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
