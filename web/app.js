@@ -463,12 +463,14 @@ function dmDelivery(status) {
 }
 function renderTimelineClipContent(clip,message) {
   const status=message[7]===true ? dmDelivery(message[5]) : '';
-  const author=element('span',String(message[2] ?? ''),'clip-sender');
-  const body=document.createTextNode(` · ${message[3] ?? ''}`);
+  // Incoming direct messages carry no author name: show the text alone rather than an empty sender chip.
+  const name=String(message[2] ?? '');
+  const author=name.trim()?element('span',name,'clip-sender'):null;
+  const body=document.createTextNode(author?` · ${message[3] ?? ''}`:String(message[3] ?? ''));
   const count=(clip.visibleMessages||clip.messages||[]).length;
   const badge=count>1?element('span',`${count} messages`,'clip-group-count'):null;
   const favorite=(clip.messages||[message]).some(isFavoriteMessage)?element('span',favoriteEmoji,'favorite-message-marker'):null;
-  clip.replaceChildren(...(badge?[badge]:[]),...(status?[document.createTextNode(`${status} · `)]:[]),...(favorite?[favorite]:[]),author,body);
+  clip.replaceChildren(...(badge?[badge]:[]),...(status?[document.createTextNode(`${status} · `)]:[]),...(favorite?[favorite]:[]),...(author?[author]:[]),body);
   if(count>1)clip.setAttribute('aria-label',`${count} messages. Open to read and use Previous and Next to navigate.`);
   else clip.removeAttribute('aria-label');
   clip.renderedMessage=message;clip.dataset.visibleCount=String(count);
