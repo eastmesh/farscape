@@ -62,3 +62,15 @@ test('empty transient message history rebaselines when it returns',()=>{
  assert.deepEqual(d.update('s',c([msg(1),msg(2)])),[]);
  assert.deepEqual(d.update('s',c([msg(1),msg(2),msg(3)])),['a']);
 });
+test('built-in sounds are distinct, valid WAVs and cached',async()=>{
+ const seen=new Set();
+ for(const mode of audio.BUILT_IN_SOUNDS){
+  const blob=audio.builtInSound(mode);assert.equal(blob.type,'audio/wav');assert.equal(audio.builtInSound(mode),blob);
+  const bytes=Buffer.from(await blob.arrayBuffer());assert.equal(bytes.toString('latin1',0,4),'RIFF');assert.equal(bytes.readUInt32LE(40),bytes.length-44);
+  assert.ok(bytes.length<64*1024);seen.add(bytes.toString('base64'));
+  assert.equal(audio.soundMode(mode,true),mode);
+ }
+ assert.equal(seen.size,audio.BUILT_IN_SOUNDS.length);
+ assert.equal(audio.defaultSound(),audio.builtInSound('default'));
+ assert.equal(audio.builtInSound('custom'),null);assert.equal(audio.builtInSound('silent'),null);
+});

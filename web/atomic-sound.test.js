@@ -12,3 +12,9 @@ test('concurrent writers atomically compare revision and replace one complete re
  if(record.mode==='custom'){assert.equal(await record.blob.text(),'first');assert.equal(record.emoji,'🔔')}else{assert.equal(record.blob,null);assert.equal(record.emoji,'🔕')}
  assert.equal(await b.getRecord('room:alice'),undefined);
 });
+test('a built-in sound choice is saved without a file',{skip:!indexedDB},async()=>{
+ const store=audio.createStore({indexedDB,name:'builtin-'+Date.now()});
+ await store.saveRecord('chan',0,{blob:null,mode:'bell',emoji:''});
+ assert.equal((await store.getRecord('chan')).mode,'bell');
+ await assert.rejects(store.saveRecord('chan',1,{blob:null,mode:'kazoo',emoji:''}),/Invalid sound settings/);
+});

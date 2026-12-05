@@ -1930,7 +1930,7 @@ $('channelSettingsTest').onclick=async()=>{
     const selected=$('channelSettingsAudio').files[0],mode=$('channelSettingsSoundMode').value;
     if(selected)window.ChannelAudio.validateSound(target.key,selected);
     if(mode==='silent')throw Error('This channel is set to silent.');
-    const sound=mode==='default'?window.ChannelAudio.defaultSound():(selected||(!channelSoundRemovePending && target.record?.blob));
+    const sound=window.ChannelAudio.builtInSound(mode)||(selected||(!channelSoundRemovePending && target.record?.blob));
     if(!sound)throw Error('Choose a sound file first.');
     if(channelSettingsTarget!==target)return;
     await window.ChannelAudio.play(sound);if(channelSettingsTarget===target)$('channelSettingsStatus').textContent='Sound playback started.';
@@ -1973,7 +1973,7 @@ function processChannelNotifications(state){
       mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!channelSoundKeys[key]),blob:null
     }).then(record=>{
       if(record.mode==='silent')return;
-      const blob=record.mode==='custom'?record.blob:window.ChannelAudio.defaultSound();
+      const blob=record.mode==='custom'?record.blob:(window.ChannelAudio.builtInSound(record.mode)||window.ChannelAudio.defaultSound());
       if(blob)return window.ChannelAudio.play(blob);
       throw Error('The saved sound is unavailable.');
     }).catch(()=>{});
