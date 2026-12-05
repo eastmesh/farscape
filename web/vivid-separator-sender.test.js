@@ -9,8 +9,8 @@ test('vivid separator uses the same translucent ink as the timeline markers', ()
   assert.match(header, /border-right:2px solid color-mix\(in srgb,var\(--track-ink,#111\) 25%,transparent\)/);
   assert.ok(lane.includes('color-mix(in srgb,var(--track-ink,#111) 25%,transparent)'));
 });
-test('vivid sender alone has a subtle darker overlay and excludes high contrast', () => {
+test('vivid sender alone has a darker overlay and excludes high contrast', () => {
   const sender = vividRules.find(line => line.includes('.clip-sender{'));
   assert.match(sender, /not\(\[data-color-scheme="contrast-dark"\]\).*not\(\[data-color-scheme="contrast-light"\]\)/);
-  assert.match(sender, /background:rgba\(0,0,0,\.08\)/);
+  assert.match(sender, /background:rgba\(0,0,0,\.18\)/);
 });
