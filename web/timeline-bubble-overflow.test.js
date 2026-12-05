@@ -12,3 +12,9 @@ test('timeline track bubbles clip overflow instead of becoming scroll containers
   assert.ok(compact, 'compact bubble rule exists');
   assert.match(compact[1], /overflow\s*:\s*clip\s*(?:;|$)/);
 });
+
+test('multi-line tracks size bubbles to their text and grow the row to fit', () => {
+  const app = fs.readFileSync(__dirname + '/app.js', 'utf8');
+  assert.match(app, /clipInset>0\?'none':`\$\{clipHeight\}px`/);
+  assert.match(app, /const needed=Math\.ceil\(2\*clipInset\+stackHeights\.reduce/);
+});

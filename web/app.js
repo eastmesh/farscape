@@ -966,7 +966,9 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
     const {items:renderItems,dense,stackCount}=layout,stackGap=messageStacking==='individual'?0:8;
     if(layout.rowHeight!==rowHeight){rowHeight=layout.rowHeight;lane.parentElement.style.height=`${rowHeight}px`;lane.parentElement.style.minHeight=`${rowHeight}px`;lane.style.setProperty('--track-row-height',`${rowHeight}px`);}
     const overlay=clipInset===0&&messageStacking==='individual';
-    const clipHeight=timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay);lane.style.setProperty('--track-clip-height',`${clipHeight}px`);
+    const clipHeight=timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay);
+    // Multi-line tracks size each bubble to its text; the row grows to fit (see positionTrackStacks). Single-line tracks stay capped.
+    lane.style.setProperty('--track-clip-height',clipInset>0?'none':`${clipHeight}px`);
     const stackClips=[];
     let renderOrder=0;
     const clipFragment=document.createDocumentFragment(), orderedClips=[];
@@ -1031,7 +1033,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
         else lane.insertBefore(clip,next);
       }
     }
-    return {stackClips,rowHeight,clipInset,stackGap};
+    return {stackClips,rowHeight,clipInset,stackGap,row:lane.parentElement,lane};
   }
   return {renderTrack,nextBoundary:()=>nextPlaybackBoundary};
 }
@@ -1207,7 +1209,12 @@ function timeline() {
   const renderTrack=renderer.renderTrack;
   const stackLayouts=trackRows.map(renderTrack);
   const measuredStacks=stackLayouts.map(({stackClips})=>stackClips.map(clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)));
-  function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap},stackHeights) {
+  function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap,row,lane},stackHeights) {
+    if(clipInset>0&&row&&stackHeights.length){
+      const needed=Math.ceil(2*clipInset+stackHeights.reduce((n,h)=>n+h,0)+(stackHeights.length-1)*stackGap);
+      if(needed>rowHeight){rowHeight=needed;}
+      if(row.style.height!==`${rowHeight}px`){row.style.height=`${rowHeight}px`;row.style.minHeight=`${rowHeight}px`;lane.style.setProperty('--track-row-height',`${rowHeight}px`);}
+    }
     let stackTop=clipInset, spacingScale=1;
     for(const height of stackHeights) {
       const offset=stackTop-clipInset;
