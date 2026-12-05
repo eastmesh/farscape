@@ -1785,6 +1785,18 @@ function syncCollapseControlPlacement() {
   const toolbarTarget=document.body.classList.contains('toolbar-collapsed')?host:$('toolbarCollapseSlot');
   headerTarget.append($('collapseHeader'));
   toolbarTarget.append($('collapseToolbar'));
+  syncRulerPlayheadClock(host);
+}
+// Optionally carry the playhead clock onto the time ruler while the toolbar is collapsed, and
+// return it to its slot between the transport buttons otherwise. The node keeps its id and handlers.
+let rulerPlayheadClock=false;
+try{rulerPlayheadClock=localStorage.getItem('rulerPlayheadClock')==='on';}catch{}
+const playheadClockButton=$('playheadClock'),playheadClockHome=$('previousMessage');
+function syncRulerPlayheadClock(host){
+  const onRuler=rulerPlayheadClock && document.body.classList.contains('toolbar-collapsed') && !!host;
+  if(onRuler){if(host.lastElementChild!==playheadClockButton)host.append(playheadClockButton);}
+  else if(playheadClockHome.nextElementSibling!==playheadClockButton)playheadClockHome.after(playheadClockButton);
+  document.body.classList.toggle('ruler-playhead-clock',onRuler);
 }
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
@@ -2419,6 +2431,8 @@ $('channelEmojiSize').value=channelEmojiSize;
 $('channelEmojiSize').onchange=()=>{const value=$('channelEmojiSize').value;channelEmojiSize=Object.hasOwn(CHANNEL_EMOJI_SIZES,value)?value:'normal';applyChannelEmojiSize();try{localStorage.setItem('channelEmojiSize',channelEmojiSize);}catch{};timeline();};
 $('compactTrackColumn').checked=compactTrackColumn;
 $('compactTrackColumn').onchange=()=>{compactTrackColumn=$('compactTrackColumn').checked;document.body.classList.toggle('compact-track-column',compactTrackColumn);try{localStorage.setItem('compactTrackColumn',compactTrackColumn?'on':'off');}catch{}timeline();};
+$('rulerPlayheadClock').checked=rulerPlayheadClock;
+$('rulerPlayheadClock').onchange=()=>{rulerPlayheadClock=$('rulerPlayheadClock').checked;try{localStorage.setItem('rulerPlayheadClock',rulerPlayheadClock?'on':'off');}catch{}syncCollapseControlPlacement();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};
 for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClickEnabled','doubleClickEnabled']]) {
