@@ -1777,20 +1777,23 @@ messageActionReply.onclick=()=>{
   const sendReply=async()=>{const original=input.value,text=original.trim();if(!text||!readerHasReplyText(original,initialReply.autoPrefix)||input.dataset.sending)return;input.dataset.sending='1';activeChannel=message[0];try{await action('send',{destination:message[0],text});if(timelineReplyDrafts.get(draftKey)===original)timelineReplyDrafts.delete(draftKey);if(actionBubbleMessage===message && $('messageActionsBubble').contains(input) && input.value===original)closeMessageActionsBubble();await refresh();}catch(err){const error=err.message||'Unable to send';if(!$('messageActionsBubble').hidden && $('messageActionsBubble').contains(input)){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}finally{delete input.dataset.sending;}};
   input.addEventListener('input',()=>{timelineReplyDrafts.set(draftKey,input.value);input.setCustomValidity('');resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));});
   input.addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendReply,closeMessageActionsBubble);});
-  wrap.append(input);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  wrap.append(input);styleAsOutgoingMessage(message[0],$('messageActionsBubble'),outgoingLook);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));input.focus();input.setSelectionRange(input.value.length,input.value.length);
 };
-function styleTimelineComposer(destination,bubble) {
+function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
+// Copy the look of a message we send to `destination` (a hidden sample clip in its lane), so what we type matches what appears after sending.
+function styleAsOutgoingMessage(destination,bubble,properties) {
   const kind=trackKind(destination),key=trackKey(kind,destination);
-  const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset.trackKey===key);
-  const lane=row?.querySelector('.lane');if(!lane)return;
+  const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
+  const lane=row?.querySelector('.lane');if(!lane)return false;
   const sample=document.createElement('button');sample.type='button';sample.className='clip';
   sample.style.visibility='hidden';sample.style.pointerEvents='none';
   setSenderBubbleColor(sample.style,kind,[destination,0,'You','',null,null,null,true],contactPreferenceIds.get(destination));
   lane.append(sample);
   const appearance=getComputedStyle(sample);
-  for(const property of ['background','color','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','font-family','font-size','font-weight','line-height','width'])bubble.style.setProperty(property,appearance.getPropertyValue(property));
-  sample.remove();
+  for(const property of properties)bubble.style.setProperty(property,appearance.getPropertyValue(property));
+  sample.remove();return true;
 }
+const outgoingLook=['background','color','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','font-family','font-size','font-weight','line-height'];
 function keepTimelineComposerVisible(bubble,viewportHeight) {
   const top=Number.parseFloat(bubble.style.top)||8;
   bubble.style.top=`${Math.max(8,Math.min(top,viewportHeight-bubble.offsetHeight-8))}px`;

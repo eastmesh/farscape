@@ -17,3 +17,17 @@ test('sample uses the intended track and copies its computed appearance',()=>{
  const ctx={document:{createElement:()=>sample},trackKind:()=> 'channel',trackKey:(kind,id)=>`${kind}:${id}`,$:id=>id==='board'?{querySelectorAll:()=>rows}:{value:'Alice'},data:[],live:true,contactPreferenceIds:new Map(),setSenderBubbleColor:(style)=>style.setProperty('--bubble-color','hsl(60 65% 50%)'),getComputedStyle:el=>({getPropertyValue:p=>`computed-${p}`})};vm.createContext(ctx);vm.runInContext(code,ctx);
  ctx.styleTimelineComposer(7,{style:{setProperty:(k,v)=>copied[k]=v}});assert.equal(sample.style['--bubble-color'],'hsl(60 65% 50%)');assert.equal(copied.background,'computed-background');assert.equal(copied['border-left'],'computed-border-left');assert.equal(copied['border-radius'],'computed-border-radius');assert.equal(copied.width,'computed-width');assert.ok(appended&&removed);
 });
+test('the reply box takes the look our message will have after sending, not the replied-to message',()=>{
+ const reply=js.slice(js.indexOf('messageActionReply.onclick='),js.indexOf('function styleTimelineComposer('));
+ assert.match(reply,/styleAsOutgoingMessage\(message\[0\],\$\('messageActionsBubble'\),outgoingLook\)/);
+ const code=js.slice(js.indexOf('function styleTimelineComposer('),js.indexOf('function openTimelineComposer('));let marked;const copied={};
+ const sample={style:{setProperty(k,v){this[k]=v}},remove(){}};const lane={append(){}};
+ const rows=[{dataset:{trackKey:'dm:3'},querySelector:()=>lane}];
+ const ctx={document:{createElement:()=>sample},trackKind:()=>'dm',trackKey:(kind,id)=>`${kind}:${id}`,$:()=>({querySelectorAll:()=>rows}),contactPreferenceIds:new Map(),
+  setSenderBubbleColor:(style,kind,message)=>{marked=message;style.setProperty('--bubble-color','green')},getComputedStyle:()=>({getPropertyValue:p=>`computed-${p}`})};
+ vm.createContext(ctx);vm.runInContext(code,ctx);
+ assert.equal(vm.runInContext('styleAsOutgoingMessage',ctx)(3,{style:{setProperty:(k,v)=>copied[k]=v}},vm.runInContext('outgoingLook',ctx)),true);
+ assert.equal(marked[7],true,'sampled as an outgoing message');assert.equal(marked[2],'You');
+ assert.equal(copied.background,'computed-background');assert.equal(copied.color,'computed-color');assert.equal(copied.width,undefined,'reply box keeps its own width');
+ assert.match(html,/message-reply-compose textarea::placeholder\{color:inherit/);
+});
