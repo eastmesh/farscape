@@ -1018,7 +1018,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
         if(e.button!==0 && e.pointerType!=='touch') return;
         cancelLongPress();b.longPressTriggered=false;
         pressPointer=e.pointerId;pressX=e.clientX;pressY=e.clientY;
-        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;showMessageActionsBubble(b.renderedMessage,b);},550);
+        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;window.getSelection?.()?.removeAllRanges();showMessageActionsBubble(b.renderedMessage,b);},550);
       });
       b.addEventListener('pointermove',e=>{if(e.pointerId===pressPointer && Math.hypot(e.clientX-pressX,e.clientY-pressY)>8) cancelLongPress();});
       b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
@@ -1754,16 +1754,30 @@ messageActionFavorite.onclick=()=>{
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
 };
 messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(String(actionBubbleMessage[3]??''));else{const a=document.createElement('textarea');a.value=String(actionBubbleMessage[3]??'');a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.append(a);try{a.select();if(!document.execCommand('copy'))throw Error('copy failed');}finally{a.remove();}}closeMessageActionsBubble();}catch{}};
-function resizeMessageBubble(input){input.style.height='auto';input.style.height=`${Math.min(input.scrollHeight,160)}px`;}
+// Grow with the text instead of scrolling; only past the viewport height does a scroll bar appear.
+// The actions bubble is placed while it holds only the buttons; the reply box is wider and grows, so pull it back on screen.
+function keepActionsBubbleOnScreen(bubble){
+  const rect=bubble.getBoundingClientRect(),left=Number.parseFloat(bubble.style.left)||0,top=Number.parseFloat(bubble.style.top)||0;
+  // clientWidth ignores the overflow an off-screen bubble itself adds to the page.
+  const width=Math.min(window.innerWidth,document.documentElement.clientWidth||window.innerWidth),height=window.innerHeight;
+  const over=(start,end,size)=>{const back=Math.min(0,size-8-end);return back+Math.max(0,8-(start+back));};
+  const dx=over(rect.left,rect.right,width),dy=over(rect.top,rect.bottom,height);
+  if(dx)bubble.style.left=`${left+dx}px`;if(dy)bubble.style.top=`${top+dy}px`;
+}
+function resizeMessageBubble(input){
+  input.style.height='auto';
+  const borders=input.offsetHeight-input.clientHeight,limit=Math.max(32,(window.innerHeight||0)-16),height=input.scrollHeight+borders;
+  input.style.height=`${Math.min(height,limit)}px`;input.style.overflowY=height>limit?'auto':'hidden';
+}
 messageActionReply.onclick=()=>{
   if(!actionBubbleMessage)return;
   const message=actionBubbleMessage,draftKey=messageKey(message),wrap=element('div','','message-reply-compose'),input=document.createElement('textarea');
   const initialReply=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   input.rows=1;input.placeholder='Reply…';input.maxLength=160;input.enterKeyHint='send';input.value=timelineReplyDrafts.has(draftKey)?timelineReplyDrafts.get(draftKey):initialReply.text;input.setAttribute('aria-label','Reply message');
   const sendReply=async()=>{const original=input.value,text=original.trim();if(!text||!readerHasReplyText(original,initialReply.autoPrefix)||input.dataset.sending)return;input.dataset.sending='1';activeChannel=message[0];try{await action('send',{destination:message[0],text});if(timelineReplyDrafts.get(draftKey)===original)timelineReplyDrafts.delete(draftKey);if(actionBubbleMessage===message && $('messageActionsBubble').contains(input) && input.value===original)closeMessageActionsBubble();await refresh();}catch(err){const error=err.message||'Unable to send';if(!$('messageActionsBubble').hidden && $('messageActionsBubble').contains(input)){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}finally{delete input.dataset.sending;}};
-  input.addEventListener('input',()=>{timelineReplyDrafts.set(draftKey,input.value);input.setCustomValidity('');resizeMessageBubble(input);});
+  input.addEventListener('input',()=>{timelineReplyDrafts.set(draftKey,input.value);input.setCustomValidity('');resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));});
   input.addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendReply,closeMessageActionsBubble);});
-  wrap.append(input);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  wrap.append(input);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);keepActionsBubbleOnScreen($('messageActionsBubble'));input.focus();input.setSelectionRange(input.value.length,input.value.length);
 };
 function styleTimelineComposer(destination,bubble) {
   const kind=trackKind(destination),key=trackKey(kind,destination);
@@ -1845,6 +1859,12 @@ function previewTrackResize(state,lines) {
   const handle=row.querySelector('.track-resize-edge');if(handle){handle.setAttribute('aria-valuenow',String(lines));handle.setAttribute('aria-valuetext',`${lines} lines`);}
   state.currentLines=lines;
 }
+// A touch hold opens the message actions or the composer: keep the browser's own long-press
+// menu and text selection out of the way. A mouse right-click keeps the normal menu.
+let boardPointerType='mouse';
+board.addEventListener('pointerdown',e=>{boardPointerType=e.pointerType;},true);
+board.addEventListener('contextmenu',e=>{if(boardPointerType!=='mouse' && e.target.closest?.('.lane,.clip,.track-reorder,.track-resize-edge') && !e.target.closest('input,textarea,select,a'))e.preventDefault();});
+board.addEventListener('selectstart',e=>{const node=e.target?.nodeType===3?e.target.parentElement:e.target;if(node?.closest?.('.lane,.clip'))e.preventDefault();});
 board.addEventListener('pointerdown', e => {
   const resize=e.target.closest('.track-resize-edge');
   if(resize && (e.button===0||e.pointerType==='touch') && !trackResize && !reorderDrag) {
@@ -1882,6 +1902,7 @@ board.addEventListener('pointerdown', e => {
       state.held=true;
       if(trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
       lastTrackTap=null;
+      window.getSelection?.()?.removeAllRanges();
       openTimelineComposer(state.channel,point);
     },550);
   }
