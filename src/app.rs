@@ -513,6 +513,19 @@ impl App {
             return;
         }
         if let Frame::Disabled = frame {
+            // Release whatever was waiting on this reply, as for an error, so it is not stuck.
+            match expect {
+                Expect::Sync => self.syncing = false,
+                Expect::Dm(key, id) | Expect::ChannelMsg(key, id) => self.set_status(key, id, Status::Failed),
+                Expect::Login(pk) => {
+                    let remote = self.remote(pk);
+                    remote.busy = None;
+                    remote.login_deadline = None;
+                    remote.login_error = Some("Room login is disabled in the radio firmware.".into());
+                }
+                Expect::Remote(pk, _) | Expect::Trace(pk) | Expect::Binary(pk, _) => self.remote(pk).busy = None,
+                _ => {}
+            }
             self.toast("That feature is disabled in the radio firmware".into());
             return;
         }
@@ -1672,6 +1685,24 @@ mod tests {
         app.queue.push_back(Cmd{frame:proto::send_channel_txt(0,100,"hello"),expect:Expect::ChannelMsg(key,id)});
         app.pump();
         assert!(rx.try_recv().is_err());assert_eq!(app.find_message(key,id).unwrap().status,Status::Failed);
+    }
+
+    #[test]
+    fn disabled_reply_releases_pending_sends_sync_and_logins() {
+        let mut app = test_app();
+        let key = ChatKey::Contact([4; 32]);
+        let id = outgoing(&mut app, key, 100, "hello");
+        app.chats.get_mut(&key).unwrap().msgs.last_mut().unwrap().status = Status::Pending;
+        app.on_reply(Expect::Dm(key, id), Frame::Disabled);
+        assert_eq!(app.find_message(key, id).unwrap().status, Status::Failed);
+        app.syncing = true;
+        app.on_reply(Expect::Sync, Frame::Disabled);
+        assert!(!app.syncing);
+        app.login([3; 32], "pw");
+        app.on_reply(Expect::Login([3; 32]), Frame::Disabled);
+        let remote = &app.remotes[&[3; 32]];
+        assert_eq!(remote.busy, None);
+        assert!(remote.login_error.is_some());
     }
 
     #[test]

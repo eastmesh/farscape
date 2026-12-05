@@ -107,7 +107,11 @@ fn startup_retry_target(paused:bool,disconnected:bool,retry_due:bool,pending:Opt
 }
 
 fn valid_host(addr: SocketAddr, host: &str) -> bool {
-    if !addr.ip().is_unspecified() { return host == addr.to_string(); }
+    if !addr.ip().is_unspecified() {
+        // Browsers leave the default port out of the Host header.
+        let bare = match addr { SocketAddr::V4(a) => a.ip().to_string(), SocketAddr::V6(a) => format!("[{}]", a.ip()) };
+        return host == addr.to_string() || (addr.port() == 80 && host == bare);
+    }
     host.parse::<SocketAddr>().is_ok_and(|h| h.is_ipv4() && !h.ip().is_unspecified() && h.port() == addr.port())
         || (addr.port() == 80 && host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| !ip.is_unspecified()))
 }
@@ -198,6 +202,15 @@ mod tests {
         assert!(!valid_host(wildcard, "example.com:8876"));
         assert!(!valid_host(wildcard, "192.168.1.25:9999"));
         assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "192.168.1.25:8876"));
+        assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "127.0.0.1"));
+    }
+
+    #[test]
+    fn specific_bind_on_port_80_accepts_host_without_port() {
+        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25"));
+        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25:80"));
+        assert!(valid_host("[::1]:80".parse().unwrap(), "[::1]"));
+        assert!(!valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.26"));
     }
 
     #[test]
