@@ -9,7 +9,7 @@ test('the close control remains available in desktop, mobile, and reply modes',(
  const reply=app.slice(app.indexOf('messageActionReply.onclick='),app.indexOf('function styleTimelineComposer('));
  assert.ok(actions.includes('messageActionFavorite,messageActionClose'));
  assert.ok(actions.includes('messageActionClose'));
- assert.ok(reply.includes('replaceChildren(wrap,messageActionClose)'));
+ assert.ok(reply.includes('replaceChildren(wrap)')&&!reply.includes('messageActionClose'),'reply box has no close button; clicking off closes it');
 });
 test('bubble reply prefills the sender mention and refuses a mention-only reply', () => {
   const app = require('node:fs').readFileSync(__dirname + '/app.js', 'utf8');

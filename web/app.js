@@ -1737,7 +1737,7 @@ messageActionReply.onclick=()=>{
   const sendReply=async()=>{const original=input.value,text=original.trim();if(!text||!readerHasReplyText(original,initialReply.autoPrefix)||input.dataset.sending)return;input.dataset.sending='1';activeChannel=message[0];try{await action('send',{destination:message[0],text});if(timelineReplyDrafts.get(draftKey)===original)timelineReplyDrafts.delete(draftKey);if(actionBubbleMessage===message && $('messageActionsBubble').contains(input) && input.value===original)closeMessageActionsBubble();await refresh();}catch(err){const error=err.message||'Unable to send';if(!$('messageActionsBubble').hidden && $('messageActionsBubble').contains(input)){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}finally{delete input.dataset.sending;}};
   input.addEventListener('input',()=>{timelineReplyDrafts.set(draftKey,input.value);input.setCustomValidity('');resizeMessageBubble(input);});
   input.addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendReply,closeMessageActionsBubble);});
-  wrap.append(input);$('messageActionsBubble').replaceChildren(wrap,messageActionClose);resizeMessageBubble(input);input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  wrap.append(input);$('messageActionsBubble').replaceChildren(wrap);resizeMessageBubble(input);input.focus();input.setSelectionRange(input.value.length,input.value.length);
 };
 function styleTimelineComposer(destination,bubble) {
   const kind=trackKind(destination),key=trackKey(kind,destination);
