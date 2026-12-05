@@ -76,6 +76,87 @@ try {
   const saved=JSON.parse(localStorage.getItem(TRACK_ORDER_STORAGE)||'[]');
   if(Array.isArray(saved)) trackOrder=[...new Set(saved.filter(key=>typeof key==='string' && /^(channel|dm|room):[0-9]+$/.test(key)))];
 } catch {}
+// Track groups gather tracks under a collapsible bar on the timeline. Assignments use the
+// same slot keys as track order and hiding, so they follow the timeline row.
+const TRACK_GROUPS_STORAGE='farscape.track-groups.v1',TRACK_GROUP_ASSIGNMENTS_STORAGE='farscape.track-group-assignments.v1',COLLAPSED_TRACK_GROUPS_STORAGE='farscape.collapsed-track-groups.v1';
+let trackGroups=[],trackGroupAssignments={},collapsedTrackGroups=new Set(),lastTimelineTrackKeys=[];
+function sanitizeTrackGroups(value){
+  if(!Array.isArray(value))return [];
+  const seen=new Set();
+  return value.filter(g=>g && typeof g.id==='string' && /^[a-z0-9]{1,32}$/.test(g.id) && typeof g.name==='string' && !seen.has(g.id) && seen.add(g.id))
+    .map(g=>({id:g.id,name:g.name.trim().slice(0,40)||'Group',emoji:typeof g.emoji==='string'?g.emoji.trim().slice(0,24):''}));
+}
+function loadTrackGroups(){
+  const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||fallback);}catch{return JSON.parse(fallback);}};
+  trackGroups=sanitizeTrackGroups(read(TRACK_GROUPS_STORAGE,'[]'));
+  const ids=new Set(trackGroups.map(g=>g.id)),assignments=read(TRACK_GROUP_ASSIGNMENTS_STORAGE,'{}');
+  trackGroupAssignments={};
+  if(assignments && typeof assignments==='object' && !Array.isArray(assignments))for(const [key,id] of Object.entries(assignments))if(/^(channel|dm|room):[0-9]+$/.test(key) && ids.has(id))trackGroupAssignments[key]=id;
+  const collapsed=read(COLLAPSED_TRACK_GROUPS_STORAGE,'[]');
+  collapsedTrackGroups=new Set(Array.isArray(collapsed)?collapsed.filter(id=>ids.has(id)):[]);
+}
+loadTrackGroups();
+function persistTrackGroups(){
+  try{
+    localStorage.setItem(TRACK_GROUPS_STORAGE,JSON.stringify(trackGroups));
+    localStorage.setItem(TRACK_GROUP_ASSIGNMENTS_STORAGE,JSON.stringify(trackGroupAssignments));
+    localStorage.setItem(COLLAPSED_TRACK_GROUPS_STORAGE,JSON.stringify([...collapsedTrackGroups]));
+  }catch{}
+}
+function trackGroupById(id){return trackGroups.find(g=>g.id===id)||null;}
+function trackGroupOf(key){const id=trackGroupAssignments[key];return id && trackGroupById(id)?id:null;}
+function createTrackGroup(name,emoji=''){
+  let id;do id=`g${Date.now().toString(36)}${Math.random().toString(36).slice(2,6)}`;while(trackGroupById(id));
+  const group={id,name:String(name).trim().slice(0,40)||'Group',emoji:String(emoji||'').trim().slice(0,24)};
+  trackGroups.push(group);persistTrackGroups();return group;
+}
+function updateTrackGroup(id,changes){
+  const group=trackGroupById(id);if(!group)return;
+  if(typeof changes.name==='string')group.name=changes.name.trim().slice(0,40)||group.name;
+  if(typeof changes.emoji==='string')group.emoji=changes.emoji.trim().slice(0,24);
+  persistTrackGroups();
+}
+function deleteTrackGroup(id){
+  trackGroups=trackGroups.filter(g=>g.id!==id);collapsedTrackGroups.delete(id);
+  for(const key of Object.keys(trackGroupAssignments))if(trackGroupAssignments[key]===id)delete trackGroupAssignments[key];
+  persistTrackGroups();
+}
+function setTrackGroup(key,id){
+  if(id && trackGroupById(id))trackGroupAssignments[key]=id;else delete trackGroupAssignments[key];
+  persistTrackGroups();
+}
+function toggleTrackGroupCollapsed(id){
+  if(collapsedTrackGroups.has(id))collapsedTrackGroups.delete(id);else collapsedTrackGroups.add(id);
+  persistTrackGroups();invalidatePlaybackQueue();timeline();
+  $('board').querySelector(`.row[data-track-group-row="${id}"] .track-group-toggle`)?.focus({preventScroll:true});
+}
+// Groups sit where their first member would be in track order; ungrouped tracks keep their place.
+function timelineTrackUnits(items,groupOf){
+  const units=[],byGroup=new Map();
+  for(const item of items){
+    const group=groupOf(item);
+    if(!group){units.push({group:null,items:[item]});continue;}
+    let unit=byGroup.get(group);
+    if(!unit){unit={group,items:[]};byGroup.set(group,unit);units.push(unit);}
+    unit.items.push(item);
+  }
+  return units;
+}
+// Moves a track within its group, or an ungrouped track or whole group (key `group:<id>`)
+// past its neighbouring unit. Returns the new flat key order, or null when it cannot move.
+function moveTimelineUnit(keys,groupOf,key,direction){
+  const units=timelineTrackUnits(keys,groupOf),groupKey=key.startsWith('group:')?key.slice(6):null,memberGroup=groupKey?null:groupOf(key);
+  if(memberGroup){
+    const unit=units.find(u=>u.group===memberGroup),from=unit?unit.items.indexOf(key):-1,to=from+direction;
+    if(from<0 || to<0 || to>=unit.items.length)return null;
+    [unit.items[from],unit.items[to]]=[unit.items[to],unit.items[from]];
+  } else {
+    const from=units.findIndex(u=>groupKey?u.group===groupKey:!u.group && u.items[0]===key),to=from+direction;
+    if(from<0 || to<0 || to>=units.length)return null;
+    [units[from],units[to]]=[units[to],units[from]];
+  }
+  return units.flatMap(u=>u.items);
+}
 try {
   const saved=localStorage.getItem(TRACK_HEIGHT_LINES_STORAGE);
   if(saved!==null && /^\d+$/.test(saved)) trackHeightLines=Math.max(1,Number(saved));
@@ -389,14 +470,11 @@ function persistTrackOrder() {
   try { localStorage.setItem(TRACK_ORDER_STORAGE,JSON.stringify(trackOrder)); } catch {}
 }
 function moveVisibleTrack(key,direction) {
-  const visible=[...$('board').querySelectorAll('.row[data-track-key]')].map(row=>row.dataset.trackKey);
-  const from=visible.indexOf(key),to=from+direction;
-  if(from<0 || to<0 || to>=visible.length) return false;
-  const shown=new Set(visible);
-  [visible[from],visible[to]]=[visible[to],visible[from]];
-  trackOrder=mergeVisibleTrackOrder(trackOrder,trackOrder.filter(k=>shown.has(k)),visible);
+  const shown=lastTimelineTrackKeys,next=moveTimelineUnit(shown,trackGroupOf,key,direction);
+  if(!next) return false;
+  trackOrder=mergeVisibleTrackOrder(trackOrder,shown,next);
   persistTrackOrder();timeline();
-  $('board').querySelector(`.row[data-track-key="${key}"] .track-reorder`)?.focus({preventScroll:true});
+  $('board').querySelector(`[data-reorder-key="${key}"]`)?.focus({preventScroll:true});
   return true;
 }
 function trackHeightKey(kind,id){const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);return stable?`${kind}-stable:${stable}`:trackKey(kind,id);}
@@ -1151,7 +1229,7 @@ function timeline() {
       lane.dataset.channel=i;
       r.classList.toggle('active',i===channel());
       const reorder=element('button','⠿','track-reorder');
-      reorder.type='button';reorder.title=`Drag to reorder ${label}; focus and use Alt+Up/Down to move`;
+      reorder.type='button';reorder.dataset.reorderKey=key;reorder.title=`Drag to reorder ${label}; focus and use Alt+Up/Down to move`;
       reorder.setAttribute('aria-label',`Reorder track: ${label}`);reorder.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
       reorder.addEventListener('keydown',e=>{if(window.handleTrackShortcut)window.handleTrackShortcut(e,key);});
       const picker=document.createElement('input');
@@ -1166,7 +1244,7 @@ function timeline() {
       palettePath.setAttribute('d','M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h3.5A5.5 5.5 0 0 0 21 7.5 9 9 0 0 0 12 3Z M7.5 9h.01 M10 6.5h.01 M15 7h.01 M17 10.5h.01');
       paletteIcon.append(palettePath);colorButton.append(paletteIcon);
       colorButton.type='button';colorButton.title=`Change track color: ${label}`;colorButton.setAttribute('aria-label',`Change track color: ${label}`);
-      colorButton.onclick=e=>{e.stopPropagation();if(kind==='channel')openChannelSettings(i,label);else openChannelSettings(i,label,kind);};
+      colorButton.onclick=e=>{e.stopPropagation();prepareChannelSettingsGroup(kind,i);if(kind==='channel')openChannelSettings(i,label);else openChannelSettings(i,label,kind);};
       picker.addEventListener('input',()=>applyTrackColor(kind,i,picker.value,true));
       picker.addEventListener('change',()=>applyTrackColor(kind,i,picker.value,true));
       const hide=element('button','','track-hide');
@@ -1198,6 +1276,32 @@ function timeline() {
       header.append(resize);
     }
     board.append(r);return lane;
+  }
+  function groupRow(id,items) {
+    const group=trackGroupById(id),collapsed=collapsedTrackGroups.has(id),key=`group:${id}`;
+    const r=element('div','','row track-group-row'),header=element('div','','track-header'),bar=element('div','','track-group-bar');
+    r.dataset.trackGroupRow=id;r.dataset.groupKeys=items.map(t=>trackKey(t.kind,t.id)).join(' ');r.classList.toggle('collapsed',collapsed);
+    const color=trackColor(items[0].kind,items[0].id);
+    r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
+    const toggle=element('button','','name track-group-toggle');
+    toggle.type='button';toggle.setAttribute('aria-expanded',String(!collapsed));
+    const count=`${items.length} track${items.length===1?'':'s'}`;
+    toggle.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
+    toggle.setAttribute('aria-label',`Group: ${group.name}, ${count}; ${collapsed?'collapsed':'expanded'}`);
+    toggle.append(element('span',collapsed?'▸':'▾','track-group-chevron'));
+    if(group.emoji)toggle.append(element('span',group.emoji,'track-emoji'));
+    toggle.append(element('span',group.name,'track-group-name'));
+    toggle.onclick=()=>toggleTrackGroupCollapsed(id);
+    const reorder=element('button','⠿','track-reorder');
+    reorder.type='button';reorder.dataset.reorderKey=key;reorder.title=`Drag to reorder group ${group.name}; focus and use Alt+Up/Down to move`;
+    reorder.setAttribute('aria-label',`Reorder group: ${group.name}`);reorder.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
+    reorder.addEventListener('keydown',e=>{if(window.handleTrackShortcut)window.handleTrackShortcut(e,key);});
+    header.append(reorder,toggle);
+    const names=items.map(t=>channelTrackLabel(t.kind,t.id,t.name));
+    bar.append(element('span',`${group.emoji?`${group.emoji} `:''}${group.name} · ${collapsed?`${count} hidden: ${names.join(', ')}`:count}`,'track-group-summary'));
+    bar.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
+    bar.onclick=()=>toggleTrackGroupCollapsed(id);
+    r.append(header,bar);board.append(r);
   }
   const ruler = existingRuler?.querySelector('#zoomSlider') ? existingRuler.querySelector('.lane') : row('');
   if(!existingRuler?.querySelector('#zoomSlider')) {
@@ -1232,8 +1336,19 @@ function timeline() {
   }
   // Layout is batched across tracks: build every row, read lane widths once, add all clips,
   // then measure clip heights once. Interleaving reads and writes forced a reflow per track.
-  const trackRows=tracks.map(({name,id:i,kind}) => {
+  lastTimelineTrackKeys=tracks.map(t=>trackKey(t.kind,t.id));
+  // Rows are appended in on-screen order: each group bar directly precedes its tracks.
+  const displayRows=[];
+  for(const unit of timelineTrackUnits(tracks,t=>focusedTrackKey?null:trackGroupOf(trackKey(t.kind,t.id)))) {
+    if(unit.group) displayRows.push({groupBar:unit.group,items:unit.items});
+    if(!unit.group || !collapsedTrackGroups.has(unit.group)) for(const t of unit.items) displayRows.push({...t,group:unit.group});
+  }
+  const trackRows=[];
+  for(const entry of displayRows) {
+    if(entry.groupBar) {groupRow(entry.groupBar,entry.items);continue;}
+    const {name,id:i,kind,group}=entry;
     const lane=row(name,i,kind);
+    if(group) {lane.parentElement.dataset.trackGroup=group;lane.parentElement.classList.add('grouped-track-row');}
     const trackLines=getTrackHeightLines(kind,i);
     const trackRow=lane.parentElement,compactTrackRow=!focusedTrackKey&&trackLines===1;
     trackRow.classList.toggle('compact-track-row',compactTrackRow);
@@ -1243,8 +1358,8 @@ function timeline() {
     lane.parentElement.style.height=`${rowHeight}px`;
     lane.parentElement.style.minHeight=`${rowHeight}px`;
     lane.style.setProperty('--track-row-height',`${rowHeight}px`);
-    return {lane,i,kind,rowHeight,clipInset};
-  });
+    trackRows.push({lane,i,kind,rowHeight,clipInset});
+  }
   if(compactTrackColumn && trackRows.length) {
     const canvas=document.createElement('canvas'),context=canvas.getContext('2d'),labelWidths=[];
     let controlsWidth=96;
@@ -1693,7 +1808,7 @@ async function openChannelSettings(id,name,kind='channel'){
   $('channelSettingsSave').disabled=true;
   $('channelSettingsEmoji').disabled=$('channelSettingsSoundMode').disabled=$('channelSettingsTest').disabled=true;
   $('channelSettingsAudio').disabled=$('channelSettingsRemove').disabled=true;
-  $('channelSettingsStatus').textContent=key?'Loading sound settings…':(kind==='channel'?'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.':'Customization is unavailable until the contact identity is verified.');
+  $('channelSettingsStatus').textContent=key?'Loading sound settings…':(kind==='channel'?'Emoji and sound are unavailable until the channel identity is verified. Colour remains available.':'Customization is unavailable until the contact identity is verified. The group can still be changed.');
   $('channelSettingsDialog').showModal();
   if(!key){$('channelSettingsColor').disabled=kind!=='channel';$('channelSettingsSave').disabled=kind!=='channel';return;}
   try{const record=await readConversationRecord(key);if(channelSettingsTarget!==target || !$('channelSettingsDialog').open)return;
@@ -2040,10 +2155,10 @@ board.addEventListener('pointerdown', e => {
   }
   const handle=e.target.closest('.track-reorder');
   if(handle && e.button===0 && !reorderDrag) {
-    const row=handle.closest('.row[data-track-key]');
+    const row=handle.closest('.row[data-track-key],.row[data-track-group-row]');
     if(!row) return;
     e.preventDefault();
-    reorderDrag={id:e.pointerId,row,handle,startY:e.clientY,initial:[...board.querySelectorAll('.row[data-track-key]')].map(r=>r.dataset.trackKey),moved:false};
+    reorderDrag={id:e.pointerId,row,handle,startY:e.clientY,initial:timelineDomTrackOrder(board),elements:row.dataset.trackGroupRow?reorderBlockElements(board,row):[row],moved:false};
     board.setPointerCapture(e.pointerId);return;
   }
   const lane = e.target.closest('.lane');
@@ -2081,15 +2196,28 @@ board.addEventListener('pointermove', e => {
   if(reorderDrag?.id===e.pointerId) {
     if(!reorderDrag.moved && Math.abs(e.clientY-reorderDrag.startY)<5) return;
     reorderDrag.moved=true;
-    const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.row[data-track-key]');
-    if(!target || target===reorderDrag.row) return;
-    const rect=target.getBoundingClientRect();
-    if(e.clientY<rect.top+rect.height/2) {
-      if(reorderDrag.row.nextElementSibling!==target) board.insertBefore(reorderDrag.row,target);
-    } else {
-      const after=target.nextElementSibling;
-      if(after!==reorderDrag.row) board.insertBefore(reorderDrag.row,after);
+    const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.row[data-track-key],.row[data-track-group-row]');
+    if(!target || reorderDrag.elements.includes(target)) return;
+    const memberGroup=reorderDrag.row.dataset.trackGroup;
+    if(memberGroup) {
+      // Grouped tracks reorder only among their own group's tracks.
+      if(target.dataset.trackGroup!==memberGroup) return;
+      const rect=target.getBoundingClientRect();
+      if(e.clientY<rect.top+rect.height/2) {
+        if(reorderDrag.row.nextElementSibling!==target) board.insertBefore(reorderDrag.row,target);
+      } else {
+        const after=target.nextElementSibling;
+        if(after!==reorderDrag.row) board.insertBefore(reorderDrag.row,after);
+      }
+      return;
     }
+    // Ungrouped tracks and whole groups move past an ungrouped track or a whole group block.
+    const block=reorderBlockElements(board,target),first=block[0],last=block[block.length-1];
+    if(block.some(el=>reorderDrag.elements.includes(el))) return;
+    const top=first.getBoundingClientRect().top,bottom=last.getBoundingClientRect().bottom;
+    const before=e.clientY<(top+bottom)/2?first:last.nextElementSibling;
+    if(before===reorderDrag.elements[0]) return;
+    for(const el of reorderDrag.elements) board.insertBefore(el,before);
     return;
   }
   if (drag?.id !== e.pointerId) return;
@@ -2111,6 +2239,25 @@ board.addEventListener('pointermove', e => {
     state.renderFrame=requestAnimationFrame(()=>{state.renderFrame=0;timeline('pan');});
   }
 });
+// The rows of the unit a row belongs to: an ungrouped track alone, or a group bar and its tracks.
+function reorderBlockElements(board,row) {
+  const group=row.dataset.trackGroupRow||row.dataset.trackGroup;
+  if(!group) return [row];
+  const header=board.querySelector(`.row[data-track-group-row="${group}"]`);
+  if(!header) return [row];
+  const rows=[header];
+  for(let next=header.nextElementSibling;next?.dataset?.trackGroup===group;next=next.nextElementSibling) rows.push(next);
+  return rows;
+}
+// Track keys in on-screen order, with a collapsed group's tracks at its bar.
+function timelineDomTrackOrder(board) {
+  const keys=[];
+  for(const row of board.children) {
+    if(row.dataset?.trackKey) keys.push(row.dataset.trackKey);
+    else if(row.dataset?.trackGroupRow && row.classList.contains('collapsed') && row.dataset.groupKeys) keys.push(...row.dataset.groupKeys.split(' '));
+  }
+  return keys;
+}
 function endDrag(e) {
   if(trackResize?.id===e.pointerId) {
     const state=trackResize;trackResize=undefined;
@@ -2122,10 +2269,10 @@ function endDrag(e) {
   }
   if(reorderDrag?.id===e.pointerId) {
     const state=reorderDrag;reorderDrag=undefined;board.classList.remove('reordering');
-    const current=[...board.querySelectorAll('.row[data-track-key]')].map(row=>row.dataset.trackKey);
+    const current=timelineDomTrackOrder(board);
     if(e.type==='pointerup' && JSON.stringify(current)!==JSON.stringify(state.initial)) {
       trackOrder=mergeVisibleTrackOrder(trackOrder,state.initial,current);persistTrackOrder();timeline();
-      board.querySelector(`.row[data-track-key="${state.row.dataset.trackKey}"] .track-reorder`)?.focus({preventScroll:true});
+      board.querySelector(`[data-reorder-key="${state.handle.dataset.reorderKey}"]`)?.focus({preventScroll:true});
     } else if(e.type!=='pointerup' && JSON.stringify(current)!==JSON.stringify(state.initial)) timeline();
     return;
   }
@@ -2391,10 +2538,85 @@ function selectSettingsPage(page) {
   if(hardwareSettingsPage(page) && !radioReady) page='connection';
   $('radio').dataset.page=page;
   if(page==='updates')updatePoll();
+  if(page==='groups')renderTrackGroupSettings();
   for(const section of $('radio').querySelectorAll('[data-settings-page]')) section.hidden=section.dataset.settingsPage!==page;
   for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.setAttribute('aria-pressed',String(tab.dataset.settingsTab===page));
 }
 for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.onclick=()=>selectSettingsPage(tab.dataset.settingsTab);
+function trackDisplayName(key) {
+  const [kind,raw]=key.split(':'),id=Number(raw);
+  const name=kind==='channel'?channels[id]:contacts.get(id)?.kind===kind?contacts.get(id).name:'';
+  return name||key;
+}
+// The palette dialog's group control applies immediately, like its colour control,
+// and works before a conversation's identity is verified.
+let channelSettingsGroupKey=null;
+function fillTrackGroupSelect(select,value) {
+  const options=[new Option('None',''),...trackGroups.map(g=>new Option(g.emoji?`${g.emoji} ${g.name}`:g.name,g.id)),new Option('New group…','__new')];
+  select.replaceChildren(...options);select.value=value;
+}
+function syncChannelSettingsGroup() {
+  const key=channelSettingsGroupKey;
+  fillTrackGroupSelect($('channelSettingsGroup'),key?trackGroupOf(key)||'':'');
+  $('channelSettingsNewGroup').hidden=true;
+}
+function prepareChannelSettingsGroup(kind,id) {
+  channelSettingsGroupKey=trackKey(kind,id);
+  $('channelSettingsNewGroupName').value=$('channelSettingsNewGroupEmoji').value='';
+  syncChannelSettingsGroup();
+}
+$('channelSettingsGroup').onchange=()=>{
+  const key=channelSettingsGroupKey,value=$('channelSettingsGroup').value;if(!key)return;
+  if(value==='__new'){$('channelSettingsNewGroup').hidden=false;$('channelSettingsNewGroupName').focus();return;}
+  $('channelSettingsNewGroup').hidden=true;
+  setTrackGroup(key,value||null);renderTrackGroupSettings();invalidatePlaybackQueue();timeline();
+  const group=trackGroupById(value);$('channelSettingsStatus').textContent=group?`Added to ${group.name}.`:'Removed from its group.';
+};
+function createChannelSettingsGroup() {
+  const key=channelSettingsGroupKey,name=$('channelSettingsNewGroupName').value.trim();if(!key)return;
+  if(!name){$('channelSettingsStatus').textContent='Enter a name for the new group.';$('channelSettingsNewGroupName').focus();return;}
+  const group=createTrackGroup(name,$('channelSettingsNewGroupEmoji').value);
+  setTrackGroup(key,group.id);
+  $('channelSettingsNewGroupName').value=$('channelSettingsNewGroupEmoji').value='';
+  syncChannelSettingsGroup();renderTrackGroupSettings();invalidatePlaybackQueue();timeline();
+  $('channelSettingsStatus').textContent=`Created ${group.name} and added this track.`;$('channelSettingsGroup').focus();
+}
+$('channelSettingsNewGroupCreate').onclick=createChannelSettingsGroup;
+for(const id of ['channelSettingsNewGroupName','channelSettingsNewGroupEmoji'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();createChannelSettingsGroup();}});
+$('channelSettingsDialog').addEventListener('close',()=>{channelSettingsGroupKey=null;});
+function renderTrackGroupSettings() {
+  const list=$('trackGroupList');if(!list)return;
+  if(!trackGroups.length){list.replaceChildren(element('p','No groups yet. Create one above, or choose “New group…” from a track’s palette button.','muted'));return;}
+  list.replaceChildren(...trackGroups.map(group=>{
+    const item=element('div','','track-group-setting');item.dataset.groupId=group.id;
+    const emojiLabel=element('label','Emoji '),emoji=document.createElement('input');
+    emoji.type='text';emoji.maxLength=24;emoji.autocomplete='off';emoji.placeholder='None';emoji.value=group.emoji;emoji.setAttribute('aria-label',`Emoji for group ${group.name}`);
+    emoji.onchange=()=>{updateTrackGroup(group.id,{emoji:emoji.value});timeline();$('trackGroupStatus').textContent=`Updated ${group.name}.`;};
+    emojiLabel.append(emoji);
+    const nameLabel=element('label','Name '),name=document.createElement('input');
+    name.type='text';name.maxLength=40;name.autocomplete='off';name.value=group.name;name.setAttribute('aria-label',`Name for group ${group.name}`);
+    name.onchange=()=>{if(!name.value.trim()){name.value=group.name;return;}updateTrackGroup(group.id,{name:name.value});timeline();$('trackGroupStatus').textContent=`Renamed group to ${group.name}.`;};
+    nameLabel.append(name);
+    const remove=element('button','Delete');remove.type='button';remove.setAttribute('aria-label',`Delete group ${group.name}`);
+    remove.onclick=()=>{deleteTrackGroup(group.id);renderTrackGroupSettings();timeline();$('trackGroupStatus').textContent=`Deleted ${group.name}; its tracks are ungrouped.`;};
+    const members=Object.keys(trackGroupAssignments).filter(key=>trackGroupAssignments[key]===group.id).map(trackDisplayName);
+    item.append(emojiLabel,nameLabel,remove,element('p',members.length?`Tracks: ${members.join(', ')}`:'No tracks yet. Use a track’s palette button to add one.','muted track-group-members'));
+    return item;
+  }));
+}
+$('trackGroupCreate').onsubmit=e=>{
+  e.preventDefault();
+  const name=$('trackGroupName').value.trim();
+  if(!name){$('trackGroupStatus').textContent='Enter a group name.';$('trackGroupName').focus();return;}
+  const group=createTrackGroup(name,$('trackGroupEmoji').value);
+  $('trackGroupName').value=$('trackGroupEmoji').value='';
+  renderTrackGroupSettings();$('trackGroupStatus').textContent=`Created ${group.name}.`;
+};
+renderTrackGroupSettings();
+window.addEventListener('storage',event=>{
+  if(![TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE].includes(event.key) && event.key!==null)return;
+  loadTrackGroups();renderTrackGroupSettings();if(mode==='timeline')timeline();
+});
 $('themeStyle').value=themeStyle;
 $('colorScheme').value=colorScheme;
 $('themeStyle').onchange=()=>{themeStyle=$('themeStyle').value;applyAppearance();try{localStorage.setItem('themeStyle',themeStyle);}catch{}};

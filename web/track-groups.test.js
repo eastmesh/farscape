@@ -1,0 +1,51 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const app=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
+const storeCode=app.slice(app.indexOf("const TRACK_GROUPS_STORAGE="),app.indexOf("try {\n  const saved=localStorage.getItem(TRACK_HEIGHT_LINES_STORAGE)"));
+function load(values=new Map()){
+ const localStorage={getItem:k=>values.has(k)?values.get(k):null,setItem:(k,v)=>values.set(k,v)};
+ const ctx={localStorage,values,timeline(){},invalidatePlaybackQueue(){},$:()=>({querySelector:()=>null})};
+ vm.createContext(ctx);vm.runInContext(storeCode+';this.state=()=>({trackGroups,trackGroupAssignments,collapsedTrackGroups});',ctx);return ctx;
+}
+const order=units=>[...units].map(u=>u.group?`${u.group}[${u.items.join(',')}]`:u.items[0]);
+
+test('groups sit at their first member and keep member order',()=>{
+ const {timelineTrackUnits}=load(),groups={b:'g',d:'g'};
+ assert.deepEqual(order(timelineTrackUnits(['a','b','c','d','e'],k=>groups[k]||null)),['a','g[b,d]','c','e']);
+});
+
+test('tracks move within their group, ungrouped tracks and groups move past whole units',()=>{
+ const {moveTimelineUnit}=load(),groups={b:'g',d:'g'},of=k=>groups[k]||null,keys=['a','b','c','d','e'];
+ assert.deepEqual([...moveTimelineUnit(keys,of,'d',-1)],['a','d','b','c','e']);
+ assert.equal(moveTimelineUnit(keys,of,'b',-1),null,'a grouped track cannot leave its group');
+ assert.deepEqual([...moveTimelineUnit(keys,of,'a',1)],['b','d','a','c','e']);
+ assert.deepEqual([...moveTimelineUnit(keys,of,'c',-1)],['a','c','b','d','e']);
+ assert.deepEqual([...moveTimelineUnit(keys,of,'group:g',1)],['a','c','b','d','e']);
+ assert.equal(moveTimelineUnit(keys,of,'e',1),null);
+});
+
+test('groups, assignments and collapsed state persist and drop invalid data',()=>{
+ const values=new Map();let ctx=load(values);
+ const g=ctx.createTrackGroup('  Local nets  ','📡');ctx.setTrackGroup('channel:2',g.id);ctx.setTrackGroup('dm:4',g.id);ctx.toggleTrackGroupCollapsed(g.id);
+ ctx=load(values);let s=ctx.state();
+ assert.equal(s.trackGroups[0].name,'Local nets');assert.equal(s.trackGroups[0].emoji,'📡');
+ assert.equal(ctx.trackGroupOf('channel:2'),g.id);assert.ok(s.collapsedTrackGroups.has(g.id));
+ ctx.updateTrackGroup(g.id,{emoji:'🛰️',name:''});assert.equal(ctx.trackGroupById(g.id).name,'Local nets');assert.equal(ctx.trackGroupById(g.id).emoji,'🛰️');
+ ctx.deleteTrackGroup(g.id);ctx=load(values);s=ctx.state();
+ assert.equal(s.trackGroups.length,0);assert.equal(ctx.trackGroupOf('channel:2'),null);assert.equal(s.collapsedTrackGroups.size,0);
+ values.set('farscape.track-groups.v1','[{"id":"ok1","name":"A"},{"id":"bad id","name":"B"},{"id":"ok1","name":"dup"}]');
+ values.set('farscape.track-group-assignments.v1','{"channel:1":"ok1","channel:2":"missing","nonsense":"ok1"}');
+ s=load(values).state();assert.deepEqual([...s.trackGroups.map(g=>g.id)],['ok1']);assert.deepEqual({...s.trackGroupAssignments},{'channel:1':'ok1'});
+});
+
+test('palette dialog offers none, existing and new groups; settings has a Groups page',()=>{
+ assert.match(html,/<select id="channelSettingsGroup"><option value="">None<\/option><option value="__new">New group…<\/option><\/select>/);
+ for(const id of ['channelSettingsNewGroupName','channelSettingsNewGroupEmoji','channelSettingsNewGroupCreate','trackGroupName','trackGroupEmoji','trackGroupAdd','trackGroupList'])assert.ok(html.includes(`id="${id}"`),id);
+ assert.match(html,/data-settings-tab="groups"/);assert.match(html,/data-settings-page="groups"/);
+ assert.match(app,/new Option\('None',''\),\.\.\.trackGroups\.map/);assert.match(app,/prepareChannelSettingsGroup\(kind,i\)/);
+});
+
+test('timeline renders each group bar before its tracks and skips collapsed tracks',()=>{
+ assert.match(app,/if\(unit\.group\) displayRows\.push\(\{groupBar:unit\.group,items:unit\.items\}\);/);
+ assert.match(app,/if\(!unit\.group \|\| !collapsedTrackGroups\.has\(unit\.group\)\)/);
+ assert.match(app,/for\(const entry of displayRows\) \{\n    if\(entry\.groupBar\) \{groupRow\(entry\.groupBar,entry\.items\);continue;\}/);
+});
