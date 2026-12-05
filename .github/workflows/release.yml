@@ -34,8 +34,59 @@ jobs:
           tar czf "$d.tar.gz" "$d"
       - uses: actions/upload-artifact@v4
         with: { name: linux-web-service, path: "meshcore-rust-client-*-linux-x86_64.tar.gz" }
+  windows-macos:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
+          - name: macOS Apple Silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-aarch64
+          - name: macOS Intel
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            platform: macos-x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build service
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package Windows service
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          d="$BIN-$tag-${{ matrix.platform }}"
+          mkdir -p "$d"
+          cp "target/${{ matrix.target }}/release/$BIN.exe" "$d/"
+          cp README.md INSTALL.md EASTMESH.md LICENSE THIRD-PARTY-NOTICES.txt "$d/"
+          7z a "$d.zip" "$d"
+      - name: Package macOS service
+        if: runner.os == 'macOS'
+        run: |
+          tag="$GITHUB_REF_NAME"
+          d="$BIN-$tag-${{ matrix.platform }}"
+          mkdir -p "$d"
+          cp "target/${{ matrix.target }}/release/$BIN" "$d/"
+          cp README.md INSTALL.md EASTMESH.md LICENSE THIRD-PARTY-NOTICES.txt "$d/"
+          tar czf "$d.tar.gz" "$d"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: ${{ runner.os == 'Windows' && 'meshcore-rust-client-*-windows-x86_64.zip' || 'meshcore-rust-client-*-macos-*.tar.gz' }}
+          if-no-files-found: error
   release:
-    needs: [linux]
+    needs: [linux, windows-macos]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
@@ -56,6 +107,9 @@ jobs:
 
           ## Linux x86_64
           Download and extract \`$BIN-$tag-linux-x86_64.tar.gz\`, or follow [INSTALL.md](https://github.com/${GITHUB_REPOSITORY}/blob/$tag/INSTALL.md) to install the boot-enabled service on Debian/Ubuntu-family distributions.
+
+          ## macOS and Windows
+          Download the standalone Windows x86_64 archive or macOS Apple Silicon / Intel archive below. Extract the archive and run `meshcore-rust-client` (`meshcore-rust-client.exe` on Windows). The service serves its UI in a browser at `http://127.0.0.1:8876/` by default. USB and Bluetooth permissions are controlled by the host OS.
 
           ## Custom themes
           Download the standalone [Farscape Theme Tool for Windows and Linux Mint](https://github.com/eastmesh/farscape-theme-tool/releases/latest). Saved themes appear in Farscape under Settings → Display after a refresh.
