@@ -155,114 +155,6 @@ fn start_update(op:&str) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn updater_error_never_advertises_available() {
-        let dir = std::env::temp_dir().join(format!("updater-error-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("checkout"), "/tmp/checkout").unwrap();
-        std::fs::write(dir.join("installed-commit"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
-        std::fs::write(dir.join("update-status.json"), r#"{"state":"error","latest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#).unwrap();
-        assert_eq!(update_status_at(&dir)["available"], false);
-        std::fs::write(dir.join("update-status.json"), r#"{"state":"checking","latest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#).unwrap();
-        assert_eq!(update_status_at(&dir)["available"], false);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn updater_without_installer_is_explicitly_unsupported() {
-        let status=update_status_at(std::path::Path::new("/nonexistent-farscape-updater"));
-        assert_eq!(status["state"], "unsupported");
-        assert_eq!(status["available"], false);
-    }
-
-    #[test]
-    fn saved_ble_target_is_selected_for_startup_retry() {
-        let target=Target::Ble{id:"device-address".into(),name:"Companion".into(),pin:123456};
-        let saved=decode_target(&encode_target(&target));
-        assert_eq!(startup_retry_target(false,true,true,None,saved.as_ref()),Some(target));
-    }
-
-    #[test]
-    fn startup_retry_respects_pause_connection_and_retry_deadline() {
-        let target=Target::Tcp("127.0.0.1:4500".parse().unwrap());
-        assert_eq!(startup_retry_target(true,true,true,None,Some(&target)),None);
-        assert_eq!(startup_retry_target(false,false,true,None,Some(&target)),None);
-        assert_eq!(startup_retry_target(false,true,false,None,Some(&target)),None);
-    }
-
-    #[test]
-    fn wildcard_bind_accepts_numeric_hosts_on_its_port() {
-        let wildcard = "0.0.0.0:8876".parse().unwrap();
-        assert!(valid_host(wildcard, "127.0.0.1:8876"));
-        assert!(valid_host(wildcard, "192.168.1.25:8876"));
-        assert!(!valid_host(wildcard, "example.com:8876"));
-        assert!(!valid_host(wildcard, "192.168.1.25:9999"));
-        assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "192.168.1.25:8876"));
-        assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "127.0.0.1"));
-    }
-
-    #[test]
-    fn specific_bind_on_port_80_accepts_host_without_port() {
-        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25"));
-        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25:80"));
-        assert!(valid_host("[::1]:80".parse().unwrap(), "[::1]"));
-        assert!(!valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.26"));
-    }
-
-    #[test]
-    fn companion_profiles_reopen_and_can_be_forgotten() {
-        let dir=std::env::var_os("TMPDIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("mesh-profile-test-{}",std::process::id()));
-        std::fs::create_dir(&dir).unwrap(); let path=dir.join("profile.json");
-        for target in [Target::Tcp("127.0.0.1:4500".parse().unwrap()),Target::Serial("/dev/ttyACM0".into()),Target::Ble{id:"id".into(),name:"Companion".into(),pin:123456}] {
-            save_target(&path,Some(&target)).unwrap(); assert_eq!(load_target(&path),Some(target));
-        }
-        #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);}
-        save_target(&path,None).unwrap();assert_eq!(load_target(&path),None);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn reset_requires_explicit_confirmation() {
-        assert!(!confirmed(&json!({"op":"reset"}), "RESET"));
-        assert!(!confirmed(&json!({"confirm":"reset"}), "RESET"));
-        assert!(confirmed(&json!({"confirm":"RESET"}), "RESET"));
-    }
-
-    #[test]
-    fn preference_seed_is_persistent_and_private() {
-        let dir=std::env::temp_dir().join(format!("farscape-preference-key-{}-{}",std::process::id(),crate::util::now()));
-        std::fs::create_dir_all(&dir).unwrap(); let path=dir.join("key");
-        let first=preference_seed(&path).unwrap(); assert_eq!(first,preference_seed(&path).unwrap());
-        #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,0o600);}
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn channel_preference_ids_are_stable_opaque_and_keyed() {
-        let seed=[7u8;32]; let secret=[9u8;16];
-        let id=channel_preference_id(&seed,&secret);
-        assert_eq!(id,channel_preference_id(&seed,&secret));
-        assert_ne!(id,channel_preference_id(&[8;32],&secret));
-        assert_ne!(id,channel_preference_id(&seed,&[10;16]));
-        assert!(!id.contains(&crate::util::hex(&secret)));
-        assert_ne!(id,contact_preference_id(&seed,&[9;32]));
-    }
-
-    #[test]
-    fn web_message_uses_sender_timestamp_unless_missing() {
-        let mut m = crate::app::Message { id: 4, out: false, ts: 1_700_000_000, recv: 1_700_003_600,
-            author: "Sam".into(), text: "Delayed message".into(), status: crate::app::Status::Received,
-            txt_type: 0, snr: None, path_len: 0, ack: 0, attempt: 0, deadline: None, repeats: vec![] };
-        assert_eq!(web_message(0, &m)[1], json!(1_700_000_000u64));
-        m.ts = 0;
-        assert_eq!(web_message(0, &m)[1], json!(1_700_003_600u64));
-    }
-}
-
 pub fn run(addr: SocketAddr) -> Result<(), String> {
     let server = Server::http(addr).map_err(|e| e.to_string())?;
     let mut app = App::new(Arc::new(|| {}));
@@ -433,9 +325,8 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                         if !app.channel_confirmed(&secret) {return Err("Channel is cached but not confirmed by the radio; verification will retry automatically");}
                         limit=limit.saturating_sub(app.me.as_ref().unwrap().name.len()+2);
                     }
-                    ChatKey::Contact(pk) if contact.is_some_and(|c|c.kind==crate::proto::ADV_ROOM) => {
-                        if app.remotes.get(&pk).and_then(|r|r.logged_in).is_none() {return Err("Log into the room first");}
-                    }
+                    ChatKey::Contact(pk) if contact.is_some_and(|c|c.kind==crate::proto::ADV_ROOM)
+                        && app.remotes.get(&pk).and_then(|r|r.logged_in).is_none() => {return Err("Log into the room first");}
                     _=>{}
                 }
                 let msg=text("text").trim();
@@ -517,5 +408,113 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             _ => Err("Unsupported or invalid action"),
         };
         if let Err(e)=result {reply(req,400,json!({"error":e}));} else {reply(req,202,json!({"accepted":true}));}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updater_error_never_advertises_available() {
+        let dir = std::env::temp_dir().join(format!("updater-error-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("checkout"), "/tmp/checkout").unwrap();
+        std::fs::write(dir.join("installed-commit"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
+        std::fs::write(dir.join("update-status.json"), r#"{"state":"error","latest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#).unwrap();
+        assert_eq!(update_status_at(&dir)["available"], false);
+        std::fs::write(dir.join("update-status.json"), r#"{"state":"checking","latest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#).unwrap();
+        assert_eq!(update_status_at(&dir)["available"], false);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn updater_without_installer_is_explicitly_unsupported() {
+        let status=update_status_at(std::path::Path::new("/nonexistent-farscape-updater"));
+        assert_eq!(status["state"], "unsupported");
+        assert_eq!(status["available"], false);
+    }
+
+    #[test]
+    fn saved_ble_target_is_selected_for_startup_retry() {
+        let target=Target::Ble{id:"device-address".into(),name:"Companion".into(),pin:123456};
+        let saved=decode_target(&encode_target(&target));
+        assert_eq!(startup_retry_target(false,true,true,None,saved.as_ref()),Some(target));
+    }
+
+    #[test]
+    fn startup_retry_respects_pause_connection_and_retry_deadline() {
+        let target=Target::Tcp("127.0.0.1:4500".parse().unwrap());
+        assert_eq!(startup_retry_target(true,true,true,None,Some(&target)),None);
+        assert_eq!(startup_retry_target(false,false,true,None,Some(&target)),None);
+        assert_eq!(startup_retry_target(false,true,false,None,Some(&target)),None);
+    }
+
+    #[test]
+    fn wildcard_bind_accepts_numeric_hosts_on_its_port() {
+        let wildcard = "0.0.0.0:8876".parse().unwrap();
+        assert!(valid_host(wildcard, "127.0.0.1:8876"));
+        assert!(valid_host(wildcard, "192.168.1.25:8876"));
+        assert!(!valid_host(wildcard, "example.com:8876"));
+        assert!(!valid_host(wildcard, "192.168.1.25:9999"));
+        assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "192.168.1.25:8876"));
+        assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "127.0.0.1"));
+    }
+
+    #[test]
+    fn specific_bind_on_port_80_accepts_host_without_port() {
+        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25"));
+        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25:80"));
+        assert!(valid_host("[::1]:80".parse().unwrap(), "[::1]"));
+        assert!(!valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.26"));
+    }
+
+    #[test]
+    fn companion_profiles_reopen_and_can_be_forgotten() {
+        let dir=std::env::var_os("TMPDIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join(format!("mesh-profile-test-{}",std::process::id()));
+        std::fs::create_dir(&dir).unwrap(); let path=dir.join("profile.json");
+        for target in [Target::Tcp("127.0.0.1:4500".parse().unwrap()),Target::Serial("/dev/ttyACM0".into()),Target::Ble{id:"id".into(),name:"Companion".into(),pin:123456}] {
+            save_target(&path,Some(&target)).unwrap(); assert_eq!(load_target(&path),Some(target));
+        }
+        #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);}
+        save_target(&path,None).unwrap();assert_eq!(load_target(&path),None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reset_requires_explicit_confirmation() {
+        assert!(!confirmed(&json!({"op":"reset"}), "RESET"));
+        assert!(!confirmed(&json!({"confirm":"reset"}), "RESET"));
+        assert!(confirmed(&json!({"confirm":"RESET"}), "RESET"));
+    }
+
+    #[test]
+    fn preference_seed_is_persistent_and_private() {
+        let dir=std::env::temp_dir().join(format!("farscape-preference-key-{}-{}",std::process::id(),crate::util::now()));
+        std::fs::create_dir_all(&dir).unwrap(); let path=dir.join("key");
+        let first=preference_seed(&path).unwrap(); assert_eq!(first,preference_seed(&path).unwrap());
+        #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,0o600);}
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn channel_preference_ids_are_stable_opaque_and_keyed() {
+        let seed=[7u8;32]; let secret=[9u8;16];
+        let id=channel_preference_id(&seed,&secret);
+        assert_eq!(id,channel_preference_id(&seed,&secret));
+        assert_ne!(id,channel_preference_id(&[8;32],&secret));
+        assert_ne!(id,channel_preference_id(&seed,&[10;16]));
+        assert!(!id.contains(&crate::util::hex(&secret)));
+        assert_ne!(id,contact_preference_id(&seed,&[9;32]));
+    }
+
+    #[test]
+    fn web_message_uses_sender_timestamp_unless_missing() {
+        let mut m = crate::app::Message { id: 4, out: false, ts: 1_700_000_000, recv: 1_700_003_600,
+            author: "Sam".into(), text: "Delayed message".into(), status: crate::app::Status::Received,
+            txt_type: 0, snr: None, path_len: 0, ack: 0, attempt: 0, deadline: None, repeats: vec![] };
+        assert_eq!(web_message(0, &m)[1], json!(1_700_000_000u64));
+        m.ts = 0;
+        assert_eq!(web_message(0, &m)[1], json!(1_700_003_600u64));
     }
 }

@@ -77,7 +77,8 @@ fn parse_key(s: &str) -> Option<ChatKey> {
 fn status_code(s: Status) -> String {
     match s {
         Status::Received => "r".into(),
-        Status::Pending | Status::Sent => "s".into(),
+        Status::Pending => "p".into(),
+        Status::Sent => "s".into(),
         Status::Delivered(rtt) => format!("d{rtt}"),
         Status::Failed => "f".into(),
     }
@@ -88,6 +89,8 @@ fn parse_status(s: &str) -> Status {
         Some(b'r') => Status::Received,
         Some(b'd') => Status::Delivered(s[1..].parse().unwrap_or(0)),
         Some(b'f') => Status::Failed,
+        Some(b'p') => Status::Pending,
+        // "s", and older history files that wrote pending messages as sent.
         _ => Status::Sent,
     }
 }
@@ -161,10 +164,12 @@ impl Store {
                 }
             }
         }
-        // Anything still awaiting an ACK when the app last closed is unknown/failed.
+        // Anything never handed to the radio, or still awaiting an ACK, when the app last
+        // closed is unknown/failed.
         for (k, v) in hist.iter_mut() {
             for m in v.iter_mut() {
-                if m.out && m.status == Status::Sent && m.txt_type == 0 && matches!(k, ChatKey::Contact(_)) {
+                let unacked_dm = m.status == Status::Sent && m.txt_type == 0 && matches!(k, ChatKey::Contact(_));
+                if m.out && (m.status == Status::Pending || unacked_dm) {
                     m.status = Status::Failed;
                 }
             }
@@ -202,16 +207,6 @@ impl Store {
         self.write(format!("R\t{id}\t{}\t{snr}\n", hex(relay)));
     }
 
-    /// Record that one message was deleted.
-    pub fn delete(&mut self, id: u64) {
-        self.write(format!("D\t{id}\n"));
-    }
-
-    /// Record that a conversation's history was cleared.
-    pub fn clear(&mut self, key: &ChatKey) {
-        self.write(format!("C\t{}\n", key_str(key)));
-    }
-
     pub fn set_status(&mut self, id: u64, s: Status) {
         self.write(format!("S\t{id}\t{}\n", status_code(s)));
     }
@@ -237,14 +232,6 @@ impl Settings {
     }
     pub fn get(&self, k: &str) -> Option<&str> {
         self.map.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
-    }
-    pub fn set(&mut self, k: &str, v: &str) {
-        match self.map.iter_mut().find(|(a, _)| a == k) {
-            Some(e) => e.1 = v.to_string(),
-            None => self.map.push((k.into(), v.into())),
-        }
-        let s: String = self.map.iter().map(|(k, v)| format!("{k}={}\n", esc(v))).collect();
-        let _ = std::fs::write(Self::path(), s);
     }
 }
 
@@ -278,18 +265,22 @@ mod tests {
             st.add(&a, &msg(2, "delete me"));
             st.add(&a, &msg(3, "delivered"));
             st.set_status(3, Status::Delivered(900));
-            st.delete(2);
+            st.write("D\t2\n".into()); // delete record, as older versions wrote it
             st.add(&b, &msg(4, "cleared"));
-            st.clear(&b);
+            st.write(format!("C\t{}\n", key_str(&b))); // clear record, as older versions wrote it
             st.add(&b, &msg(5, "after clear"));
+            let mut queued = msg(6, "never reached the radio");
+            queued.status = Status::Pending;
+            st.add(&b, &queued);
         }
         let (_, h, next) = Store::open_path(path.clone());
         let _ = std::fs::remove_file(&path);
         let ta: Vec<_> = h[&a].iter().map(|m| (m.id, m.text.as_str(), m.status)).collect();
         // unacknowledged DM from a previous session is shown as failed
         assert_eq!(ta, vec![(1, "keep\twith tab", Status::Failed), (3, "delivered", Status::Delivered(900))]);
-        assert_eq!(h[&b].iter().map(|m| m.id).collect::<Vec<_>>(), vec![5]);
-        assert_eq!(next, 6);
+        // A channel post confirmed by the radio stays sent; one still queued at shutdown failed.
+        assert_eq!(h[&b].iter().map(|m| (m.id, m.status)).collect::<Vec<_>>(), vec![(5, Status::Sent), (6, Status::Failed)]);
+        assert_eq!(next, 7);
     }
 
     #[test]

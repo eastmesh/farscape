@@ -26,46 +26,6 @@ pub fn unhex(s: &str) -> Option<Vec<u8>> {
     s.as_bytes().chunks(2).map(|p| Some(v(p[0])? << 4 | v(p[1])?)).collect()
 }
 
-const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in s.trim().bytes() {
-        if c == b'=' {
-            break;
-        }
-        let v = match c {
-            b'-' => 62,
-            b'_' => 63,
-            _ => B64.iter().position(|&x| x == c)? as u32,
-        };
-        acc = (acc << 6) | v;
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-        }
-    }
-    Some(out)
-}
-
-#[cfg(test)]
-pub fn b64_encode(b: &[u8]) -> String {
-    let mut s = String::new();
-    for c in b.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                s.push(B64[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                s.push('=');
-            }
-        }
-    }
-    s
-}
-
 /// SHA-256 (FIPS 180-4). Used to derive hashtag-channel secrets.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
@@ -152,6 +112,8 @@ fn gmul(mut a: u8, mut b: u8) -> u8 {
 }
 
 /// (S-box, inverse S-box), derived from GF(2^8) inversion plus the affine transform.
+// AES is written as table/state index arithmetic, mirroring the specification.
+#[allow(clippy::needless_range_loop)]
 fn sboxes() -> &'static ([u8; 256], [u8; 256]) {
     static T: std::sync::OnceLock<([u8; 256], [u8; 256])> = std::sync::OnceLock::new();
     T.get_or_init(|| {
@@ -194,6 +156,7 @@ fn aes128_round_keys(key: &[u8; 16]) -> [[u8; 16]; 11] {
 }
 
 #[cfg(test)]
+#[allow(clippy::needless_range_loop)]
 pub fn aes128_encrypt_block(key: &[u8; 16], block: &[u8; 16]) -> [u8; 16] {
     let (sb, _) = sboxes();
     let rk = aes128_round_keys(key);
@@ -265,21 +228,6 @@ pub fn hashtag_secret(name: &str) -> [u8; 16] {
     sha256(name.as_bytes())[..16].try_into().unwrap()
 }
 
-/// Simple xorshift PRNG seeded from the clock (used for trace tags only).
-pub fn rand_u32() -> u32 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static S: AtomicU64 = AtomicU64::new(0);
-    let mut x = S.load(Ordering::Relaxed);
-    if x == 0 {
-        x = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64 | 1;
-    }
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    S.store(x, Ordering::Relaxed);
-    (x >> 16) as u32
-}
-
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -334,14 +282,13 @@ pub struct Local {
     pub d: u32,
     pub h: u32,
     pub mi: u32,
-    pub s: u32,
 }
 
 pub fn local(t: u64) -> Local {
     let lt = t as i64 + utc_offset(t);
     let (y, mo, d) = civil(lt.div_euclid(86_400));
     let sod = lt.rem_euclid(86_400) as u32;
-    Local { y, mo, d, h: sod / 3600, mi: sod / 60 % 60, s: sod % 60 }
+    Local { y, mo, d, h: sod / 3600, mi: sod / 60 % 60 }
 }
 
 /// "14:05" for today, otherwise "2026-11-17 14:05".
@@ -355,34 +302,6 @@ pub fn fmt_time(t: u64) -> String {
         format!("{:02}:{:02}", l.h, l.mi)
     } else {
         format!("{}-{:02}-{:02} {:02}:{:02}", l.y, l.mo, l.d, l.h, l.mi)
-    }
-}
-
-/// Full local date and time, e.g. "2026-11-19 09:41:07".
-pub fn fmt_full(t: u64) -> String {
-    let l = local(t);
-    format!("{}-{:02}-{:02} {:02}:{:02}:{:02}", l.y, l.mo, l.d, l.h, l.mi, l.s)
-}
-
-pub fn fmt_clock(t: u64) -> String {
-    let l = local(t);
-    format!("{:02}:{:02}:{:02}", l.h, l.mi, l.s)
-}
-
-pub fn ago(t: u64) -> String {
-    if t == 0 {
-        return "never".into();
-    }
-    let n = now();
-    if t > n + 60 {
-        return fmt_time(t);
-    }
-    let d = n.saturating_sub(t);
-    match d {
-        0..=59 => "just now".into(),
-        60..=3599 => format!("{}m ago", d / 60),
-        3600..=86_399 => format!("{}h ago", d / 3600),
-        _ => format!("{}d ago", d / 86_400),
     }
 }
 
@@ -438,14 +357,6 @@ mod tests {
         assert_eq!(aes128_ecb_decrypt(&key, &ct), pt.to_vec());
         // RFC 4231 test case 2
         assert_eq!(hex(&hmac_sha256(b"Jefe", b"what do ya want for nothing?")), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
-    }
-
-    #[test]
-    fn b64() {
-        let k = b64_decode("izOH6cXN6mrJ5e26oRXNcg==").unwrap();
-        assert_eq!(hex(&k), "8b3387e9c5cdea6ac9e5edbaa115cd72");
-        assert_eq!(b64_encode(&k), "izOH6cXN6mrJ5e26oRXNcg==");
-        assert_eq!(b64_encode(b"ab"), "YWI=");
     }
 
     #[test]

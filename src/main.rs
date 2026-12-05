@@ -1,5 +1,8 @@
 //! EastMesh MeshCore web client and companion-radio service.
 
+// `n.is_multiple_of(m)` needs Rust 1.87; `n % m != 0` keeps older toolchains building.
+#![allow(clippy::manual_is_multiple_of)]
+
 mod app;
 mod kindle;
 mod link;
@@ -164,18 +167,6 @@ fn web_bind(args: &[String], env: Option<&str>) -> Result<std::net::SocketAddr, 
     explicit.or(env).unwrap_or("0.0.0.0:8876").parse().map_err(|_|"Web bind must be an IPv4 IP:port, e.g. 0.0.0.0:8876".into())
 }
 
-#[cfg(test)]
-mod web_startup_tests {
-    use super::*;
-    #[test]
-    fn web_is_the_default_startup_and_bind_is_configurable() {
-        assert_eq!(web_bind(&[], None).unwrap().to_string(),"0.0.0.0:8876");
-        assert_eq!(web_bind(&[],Some("127.0.0.1:9000")).unwrap().to_string(),"127.0.0.1:9000");
-        assert_eq!(web_bind(&["--web".into(),"127.0.0.1:8000".into()],None).unwrap().to_string(),"127.0.0.1:8000");
-        assert!(web_bind(&["--bind".into(),"not-an-address".into()],None).is_err());
-    }
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a|a=="--help" || a=="-h") {
@@ -190,5 +181,17 @@ fn main() {
     match web_bind(&args,std::env::var("MESHCORE_BIND").ok().as_deref()).and_then(web::run) {
         Ok(())=>{},
         Err(e)=>{eprintln!("MeshCore web client failed: {e}");std::process::exit(1);}
+    }
+}
+
+#[cfg(test)]
+mod web_startup_tests {
+    use super::*;
+    #[test]
+    fn web_is_the_default_startup_and_bind_is_configurable() {
+        assert_eq!(web_bind(&[], None).unwrap().to_string(),"0.0.0.0:8876");
+        assert_eq!(web_bind(&[],Some("127.0.0.1:9000")).unwrap().to_string(),"127.0.0.1:9000");
+        assert_eq!(web_bind(&["--web".into(),"127.0.0.1:8000".into()],None).unwrap().to_string(),"127.0.0.1:8000");
+        assert!(web_bind(&["--bind".into(),"not-an-address".into()],None).is_err());
     }
 }
