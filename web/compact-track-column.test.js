@@ -24,3 +24,7 @@ test('Display exposes a persisted compact track column option',()=>{
  assert.match(app,/localStorage\.setItem\('compactTrackColumn'/);
  assert.match(html,/body\.compact-track-column #board \.row\{grid-template-columns:var\(--compact-track-width(?:,[^)]+)?\)/);
 });
+test('minimised column reserves room for about eight letters regardless of name length',()=>{
+ assert.match(app,/context\.measureText\('abcdefgh'\)\.width/);
+ assert.match(app,/labelWidths\.push\(eightLetters\+chrome\)/);
+});

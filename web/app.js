@@ -1192,7 +1192,10 @@ function timeline() {
         context.font=style.font;
         const spacing=parseFloat(style.letterSpacing)||0;
         const iconWidth=label.querySelector('svg')?.getBoundingClientRect().width||0;
-        labelWidths.push(context.measureText(label.textContent).width+spacing*Math.max(0,label.textContent.length-1)+parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth)+iconWidth);
+        const chrome=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth)+iconWidth;
+        // Room for about eight letters regardless of name length; longer names ellipsise.
+        const eightLetters=context.measureText('abcdefgh').width+spacing*7;
+        labelWidths.push(eightLetters+chrome);
       }
       for(const group of header.querySelectorAll('.track-actions:not([hidden]),.track-height-controls:not([hidden])')) {
         if(getComputedStyle(group).display==='none')continue;
