@@ -765,24 +765,38 @@ function zoom(next, fraction = .5, anchorOverride = null) {
 function messagesForActiveTrack() {
   return trackMessages(channel());
 }
+// Previous/next message stay in the selected track and skip messages in every other track.
+function playbackQueueTrackIndex(direction) {
+  const id=channel();
+  for(let i=playbackIndex+direction;i>=0 && i<playbackQueue.length;i+=direction) if(playbackQueue[i][0]===id) return i;
+  return -1;
+}
+function activeTrackJumpTarget(messages,direction,{selected,reference}) {
+  if(!messages.length) return null;
+  const index=selected ? messages.findIndex(m=>m===selected || (m[4]!=null && m[4]===selected[4])) : -1;
+  if(index>=0) return messages[index+direction]||null;
+  // Nothing in this track is selected: step from the current position instead.
+  if(!Number.isFinite(reference)) return direction<0?messages.at(-1):messages[0];
+  if(direction>0) return messages.find(m=>m[1]>reference)||null;
+  return messages.findLast(m=>m[1]<reference)||null;
+}
+function activeTrackJumpMessage(direction) {
+  const ownSelection=selected && selected[0]===channel() ? selected : null;
+  const reference=selected ? selected[1] : Number.isFinite(playheadTime) ? playheadTime : visibleTimeMidpoint();
+  return activeTrackJumpTarget(messagesForActiveTrack(),direction,{selected:ownSelection,reference});
+}
 function updateMessageNav() {
   if(playbackQueue.length && playbackIndex>=0) {
-    $('previousMessage').disabled=playbackIndex<=0;
-    $('nextMessage').disabled=playbackIndex>=playbackQueue.length-1;
+    $('previousMessage').disabled=playbackQueueTrackIndex(-1)<0;
+    $('nextMessage').disabled=playbackQueueTrackIndex(1)<0;
     return;
   }
-  const messages=messagesForActiveTrack();
-  const index=selected && selected[0]===channel() ? messages.findIndex(m=>m===selected || (m[4]!=null && m[4]===selected[4])) : -1;
-  $('previousMessage').disabled=!messages.length || index===0;
-  $('nextMessage').disabled=!messages.length || index===messages.length-1;
+  $('previousMessage').disabled=!activeTrackJumpMessage(-1);
+  $('nextMessage').disabled=!activeTrackJumpMessage(1);
 }
 function jumpMessage(direction) {
-  const messages=messagesForActiveTrack();
-  if(!messages.length) return;
-  const index=selected && selected[0]===channel() ? messages.findIndex(m=>m===selected || (m[4]!=null && m[4]===selected[4])) : -1;
-  const targetIndex=index<0 ? (direction<0?messages.length-1:0) : index+direction;
-  if(targetIndex<0 || targetIndex>=messages.length) return;
-  inspect([messages[targetIndex]],messages[targetIndex]);
+  const target=activeTrackJumpMessage(direction);
+  if(target) inspect([target],target);
 }
 function setRulerPosition(time) {
   if(playbackRunning) pausePlayback();
@@ -890,8 +904,8 @@ function stopPlayback() {
 }
 function seekPlayback(direction) {
   if(playbackQueue.length && playbackIndex>=0) {
-    const target=playbackIndex+direction;
-    if(target<0 || target>=playbackQueue.length) return;
+    const target=playbackQueueTrackIndex(direction);
+    if(target<0) return;
     playbackIndex=target;showPlaybackMessage(playbackQueue[target]);
     if(playbackRunning && playbackSpeed!=='jump') {playbackClockTime=playheadTime;playbackClockAt=performance.now();}
     return;
