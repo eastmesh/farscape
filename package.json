@@ -1,0 +1,12 @@
+{
+  "name": "farscape-web-tests",
+  "private": true,
+  "description": "Development dependencies for the browser-side test suite (the app itself has no npm dependencies).",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "test": "node --test web/*.test.js tests/*.test.js"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.9"
+  }
+}

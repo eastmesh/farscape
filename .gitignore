@@ -3,3 +3,5 @@ build-dir/
 .flatpak-builder/
 flatpak-repo/
 dist/
+node_modules/
+__pycache__/
