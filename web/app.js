@@ -457,15 +457,12 @@ function sidebar() {
     target.value=destinationEntries().some(e=>String(e.id)===current)?current:'';
   }
 }
+// Outgoing messages (direct, channel or room) are only marked when they fail.
 function dmDelivery(status) {
-  if (status === 'Pending') return 'Sending…';
-  if (status === 'Sent') return 'Sent · awaiting acknowledgment';
-  if (status === 'Failed') return 'Failed';
-  if (/^Delivered\(\d+\)$/.test(status)) return 'Delivered';
-  return '';
+  return status === 'Failed' ? 'Failed' : '';
 }
 function renderTimelineClipContent(clip,message) {
-  const status=trackKind(message[0])==='dm' && message[7]===true ? dmDelivery(message[5]) : '';
+  const status=message[7]===true ? dmDelivery(message[5]) : '';
   const author=element('span',String(message[2] ?? ''),'clip-sender');
   const body=document.createTextNode(` · ${message[3] ?? ''}`);
   const count=(clip.visibleMessages||clip.messages||[]).length;
@@ -489,6 +486,25 @@ function parseMeshcoreInvite(invite) {
     if(match[1]==='channel' ? !/^[a-f\d]{32}$/i.test(params.get('secret')) : !/^[a-f\d]{64}$/i.test(params.get('public_key')) || !/^[1-4]$/.test(params.get('type'))) return null;
     return {name,type:match[1]==='channel'?'Channel':`Contact (type ${params.get('type')})`};
   } catch { return null; }
+}
+// Accepts a bare 64-hex public key (spaces and colons ignored) or a meshcore://contact/add link.
+function parseContactKeyInput(text) {
+  text=String(text??'').trim();
+  if(/^meshcore:\/\//i.test(text)) {
+    if(!text.startsWith('meshcore://contact/add?') || !parseMeshcoreInvite(text)) return {link:true,error:'That is not a valid MeshCore contact link.'};
+    const params=new URLSearchParams(text.slice(text.indexOf('?')+1)), type=params.get('type');
+    if(type!=='1' && type!=='3') return {link:true,error:'Only companion and room server contacts can be added here.'};
+    return {link:true,key:params.get('public_key').toLowerCase(),name:params.get('name').trim(),type:type==='3'?'room':'dm'};
+  }
+  const key=text.replace(/[\s:]+/g,'');
+  if(!/^[0-9a-f]{64}$/i.test(key)) return {error:'Enter a public key of 64 hexadecimal characters.'};
+  if(/^0+$/.test(key)) return {error:'That public key is not valid.'};
+  return {key:key.toLowerCase()};
+}
+function contactNameError(name) {
+  if(new TextEncoder().encode(name).length>31) return 'Contact names are limited to 31 bytes.';
+  if(/[\u0000-\u001f\u007f-\u009f]/.test(name)) return 'Contact names cannot contain control characters.';
+  return '';
 }
 function renderInviteText(target,text) {
   text=String(text??'');target.replaceChildren();
@@ -516,9 +532,9 @@ function chat() {
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
     const body=element('p','');renderInviteText(body,m[3]);
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
-    if (outgoing && contacts.get(channel())?.kind === 'dm') {
+    if (outgoing) {
       const label = dmDelivery(m[5]);
-      if (label) item.append(element('small',label,`dm-delivery${m[5] === 'Failed' ? ' failed' : ''}`));
+      if (label) item.append(element('small',label,'dm-delivery failed'));
     }
     return item;
   }));
@@ -980,7 +996,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       const contentChanged=!b.messages || b.messages.length!==group.length || b.messages.some((message,index)=>message!==group[index]);
       b.messages=group;b.visibleMessages=group;
       if(contentChanged) renderTimelineClipContent(b,m);
-      b.classList.toggle('dm-failed',kind==='dm' && m[7]===true && m[5]==='Failed');
+      b.classList.toggle('dm-failed',m[7]===true && m[5]==='Failed');
       setSenderBubbleColor(b.style,kind,m,contactPreferenceIds.get(i));
       b.style.height='';
       b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
@@ -1326,7 +1342,7 @@ function updateLiveFrame() {
         renderTimelineClipContent(clip,message);
         const kind=trackKind(message[0]);
         setSenderBubbleColor(clip.style,kind,message,contactPreferenceIds.get(message[0]));
-        clip.classList.toggle('dm-failed',kind==='dm' && message[7]===true && message[5]==='Failed');
+        clip.classList.toggle('dm-failed',message[7]===true && message[5]==='Failed');
       }
       const title=visible.length>1?`${visible.length} messages — open and use Previous/Next`:message[3];
       if(clip.title!==title) clip.title=title;
@@ -1389,7 +1405,7 @@ $('collapseToolbar').onclick=()=>{
 };
 $('chatPickerOpen').onclick = () => { sidebar(); $('chatPickerDialog').showModal(); $('search').focus(); };
 $('chatPickerClose').onclick = () => $('chatPickerDialog').close();
-$('timelineNewChat').onclick = () => { sidebar(); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
+$('timelineNewChat').onclick = () => { sidebar(); if(!addingContact) setAddContactStatus(''); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
 $('timelineChatCancel').onclick = () => $('timelineChatDialog').close();
 $('timelineChatForm').onsubmit = e => {
   e.preventDefault(); const value=$('timelineChatTarget').value; if(value==='') return;
@@ -1400,6 +1416,34 @@ $('timelineChatForm').onsubmit = e => {
   $('timelineChatDialog').close(); syncComposer(); timeline();
   const board=$('board'), row=[...board.querySelectorAll('.row[data-track-key]')].find(r=>r.dataset.trackKey===key);
   if(row) { const bounds=board.getBoundingClientRect(), target=row.getBoundingClientRect(); if(target.bottom>bounds.bottom) board.scrollTop+=target.bottom-bounds.bottom; else if(target.top<bounds.top) board.scrollTop-=bounds.top-target.top; }
+};
+let addingContact=false;
+function setAddContactStatus(text,error=false){ const status=$('addContactStatus'); status.textContent=text; status.classList.toggle('error',error); }
+$('addContactKey').oninput = () => {
+  const parsed=parseContactKeyInput($('addContactKey').value);
+  if(!parsed.link || parsed.error) return;
+  $('addContactKey').value=parsed.key; $('addContactName').value=parsed.name; $('addContactType').value=parsed.type;
+  setAddContactStatus(`Filled in from the ${parsed.type==='room'?'room server':'companion'} link for ${parsed.name}.`);
+};
+$('addContactForm').onsubmit = async e => {
+  e.preventDefault(); if(addingContact) return;
+  const parsed=parseContactKeyInput($('addContactKey').value), name=$('addContactName').value.trim();
+  if(parsed.error) { setAddContactStatus(parsed.error,true); $('addContactKey').focus(); return; }
+  const nameError=contactNameError(name);
+  if(nameError) { setAddContactStatus(nameError,true); $('addContactName').focus(); return; }
+  if(!radioReady) { setAddContactStatus('Connect a companion before adding contacts.',true); return; }
+  addingContact=true; $('addContactSubmit').disabled=true; setAddContactStatus('Adding contact…');
+  try {
+    const result=await action('add-contact',{key:parsed.key,name,type:parsed.link?parsed.type:$('addContactType').value});
+    const id=Number(result.id), deadline=Date.now()+20000;
+    while(!contacts.has(id) && Date.now()<deadline) { await new Promise(resolve=>setTimeout(resolve,1000)); await refresh(); }
+    if(!contacts.has(id)) { setAddContactStatus("The companion didn't confirm the contact. Check the connection and try again.",true); return; }
+    sidebar(); $('timelineChatTarget').value=String(id);
+    $('addContactKey').value=''; $('addContactName').value='';
+    setAddContactStatus(`${result.existing?'Already in your contacts':'Added'}: ${contacts.get(id).name}. It is selected above; choose Start chat to open it.`);
+    if($('timelineChatDialog').open) $('timelineChatSubmit').focus();
+  } catch(err) { setAddContactStatus(err.message || 'Could not add the contact.',true); }
+  finally { addingContact=false; $('addContactSubmit').disabled=false; }
 };
 $('search').oninput = sidebar;
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; };
@@ -1672,7 +1716,7 @@ function styleMessageActionsForTrack(message,bubble){
     const lane=row?.querySelector('.lane');if(!lane)return;
     const sample=document.createElement('button');sample.type='button';sample.className='clip';
     sample.style.setProperty('visibility','hidden');sample.style.setProperty('pointer-events','none');
-    sample.classList.toggle('dm-failed',kind==='dm' && message[7]===true && message[5]==='Failed');
+    sample.classList.toggle('dm-failed',message[7]===true && message[5]==='Failed');
     const original=[...(lane.querySelectorAll?.('.clip')||[])].find(clip=>clip.messages?.includes(message));
     if(original?.getAttribute('aria-current')==='true')sample.setAttribute('aria-current','true');
     setSenderBubbleColor(sample.style,kind,message,contactPreferenceIds.get(message[0]));

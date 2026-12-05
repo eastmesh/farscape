@@ -35,7 +35,7 @@ pub struct Entry<'a> {
     pub author: &'a str,
     pub text: &'a str,
     pub out: bool,
-    /// Delivery note for outgoing direct messages.
+    /// Delivery note for outgoing messages ("Failed" only).
     pub status: Option<&'static str>,
 }
 

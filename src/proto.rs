@@ -15,6 +15,7 @@ pub const CMD_GET_CONTACTS: u8 = 4;
 pub const CMD_SET_DEVICE_TIME: u8 = 6;
 pub const CMD_SEND_SELF_ADVERT: u8 = 7;
 pub const CMD_SET_ADVERT_NAME: u8 = 8;
+pub const CMD_ADD_UPDATE_CONTACT: u8 = 9;
 pub const CMD_SYNC_NEXT_MESSAGE: u8 = 10;
 pub const CMD_SET_RADIO_PARAMS: u8 = 11;
 pub const CMD_SET_RADIO_TX_POWER: u8 = 12;
@@ -174,16 +175,12 @@ pub struct SelfInfo {
 pub struct Contact {
     pub pubkey: [u8; 32],
     pub kind: u8,
-    #[allow(dead_code)]
     pub flags: u8,
     pub out_path_len: u8,
     pub out_path: [u8; 64],
     pub name: String,
-    #[allow(dead_code)]
     pub last_advert: u32,
-    #[allow(dead_code)]
     pub lat: f64,
-    #[allow(dead_code)]
     pub lon: f64,
     #[allow(dead_code)]
     pub lastmod: u32,
@@ -531,6 +528,22 @@ pub fn with_key(code: u8, pubkey: &[u8; 32]) -> Vec<u8> {
     v.extend_from_slice(pubkey);
     v
 }
+/// Add a contact to the radio, or update one it already has.
+pub fn update_contact(c: &Contact) -> Vec<u8> {
+    let mut v = with_key(CMD_ADD_UPDATE_CONTACT, &c.pubkey);
+    v.push(c.kind);
+    v.push(c.flags);
+    v.push(c.out_path_len);
+    v.extend_from_slice(&c.out_path);
+    let mut n = [0u8; 32];
+    let nb = truncate_utf8(&c.name, 31).as_bytes();
+    n[..nb.len()].copy_from_slice(nb);
+    v.extend_from_slice(&n);
+    v.extend_from_slice(&c.last_advert.to_le_bytes());
+    v.extend_from_slice(&((c.lat * 1e6).round() as i32).to_le_bytes());
+    v.extend_from_slice(&((c.lon * 1e6).round() as i32).to_le_bytes());
+    v
+}
 pub fn login(pubkey: &[u8; 32], password: &str) -> Vec<u8> {
     let mut v = with_key(CMD_SEND_LOGIN, pubkey);
     v.extend_from_slice(password.as_bytes());
@@ -856,6 +869,9 @@ pub mod tests {
         assert_eq!(c.path_bytes(), &[0xAB, 0xCD]);
         assert!((c.lat - 51.5).abs() < 1e-9 && (c.lon + 0.12).abs() < 1e-9);
         assert_eq!(c.route_text(), "2 hops: ab,cd");
+        // round-trip through the add/update builder
+        let u = update_contact(&c);
+        assert_eq!(&u[1..], &f[1..f.len() - 4]);
     }
 
     #[test]

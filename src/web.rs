@@ -52,17 +52,23 @@ fn kindle_page(app: &App, ids: &mut HashMap<ChatKey, usize>, query: &str) -> Str
         let next = ids.len(); let id = *ids.entry(key).or_insert(next);
         snap.tracks.push(Track { id, name: app.chat_title(&key), kind });
         for m in app.chats.get(&key).into_iter().flat_map(|c| &c.msgs) {
-            let status = (kind == Kind::Dm && m.out).then_some(match m.status {
-                Status::Pending => "Sending…",
-                Status::Sent => "Sent · awaiting acknowledgment",
-                Status::Delivered(_) => "Delivered",
-                Status::Failed => "Failed",
-                Status::Received => "",
-            }).filter(|s| !s.is_empty());
+            // Outgoing messages are only marked when they fail.
+            let status = (m.out && m.status == Status::Failed).then_some("Failed");
             snap.entries.push(Entry { track: id, time: message_time(m), id: m.id, author: &m.author, text: &m.text, out: m.out, status });
         }
     }
     crate::kindle::render(&snap, query, crate::util::now())
+}
+
+/// Validate an "add contact" request: 64 hex digit public key, optional name, companion or room.
+fn parse_new_contact(v: &Value) -> Result<([u8;32], String, u8), &'static str> {
+    let pk: [u8;32] = v["key"].as_str().map(str::trim).filter(|k|k.len()==64).and_then(crate::util::unhex)
+        .and_then(|b|b.try_into().ok()).filter(|k|*k!=[0u8;32]).ok_or("Enter the contact's public key: 64 hexadecimal digits")?;
+    let kind = match v["type"].as_str().unwrap_or("dm") { "dm" => crate::proto::ADV_CHAT, "room" => crate::proto::ADV_ROOM, _ => return Err("Choose companion or room server") };
+    let name = v["name"].as_str().unwrap_or("").trim();
+    if name.len() > 31 || name.chars().any(char::is_control) { return Err("Name must be at most 31 bytes, without control characters"); }
+    let name = if name.is_empty() { crate::util::hex(&pk[..4]) } else { name.to_string() };
+    Ok((pk, name, kind))
 }
 
 fn confirmed(v: &Value, expected: &str) -> bool { v["confirm"].as_str() == Some(expected) }
@@ -402,6 +408,19 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             "read-clock" => {app.read_device_clock();Ok(())}
             "refresh-contacts" => {app.refresh_contacts();Ok(())}
+            "add-contact" => match parse_new_contact(&value) {
+                Ok((pk,name,kind)) => {
+                    if app.me.as_ref().is_some_and(|m|m.pubkey==pk) {Err("That is this companion's own key")}
+                    else {
+                        let existing=app.contact(&pk).is_some();
+                        if !existing {app.add_contact(pk,&name,kind);}
+                        // The conversation id is fixed now, so the page can open it once the radio confirms.
+                        let key=ChatKey::Contact(pk); let next=ids.len(); let id=*ids.entry(key).or_insert(next);
+                        reply(req,202,json!({"accepted":true,"id":id,"existing":existing}));continue;
+                    }
+                }
+                Err(e) => Err(e),
+            },
             "advert" => {app.advert(value["flood"].as_bool().unwrap_or(false));Ok(())}
             "clock" => {app.sync_clock();Ok(())}
             "name" if !text("name").trim().is_empty() && text("name").len()<=31 && !text("name").contains('\0') => {app.save_name(text("name"));Ok(())}
@@ -479,6 +498,19 @@ mod tests {
         #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);}
         save_target(&path,None).unwrap();assert_eq!(load_target(&path),None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn new_contact_requests_are_validated() {
+        let key = "ab".repeat(32);
+        assert_eq!(parse_new_contact(&json!({"key":key,"name":" Sam ","type":"room"})), Ok(([0xab;32],"Sam".into(),crate::proto::ADV_ROOM)));
+        assert_eq!(parse_new_contact(&json!({"key":key.to_uppercase()})), Ok(([0xab;32],"abababab".into(),crate::proto::ADV_CHAT)));
+        assert!(parse_new_contact(&json!({"key":&key[2..]})).is_err());
+        assert!(parse_new_contact(&json!({"key":"0".repeat(64)})).is_err());
+        assert!(parse_new_contact(&json!({"key":"zz".repeat(32)})).is_err());
+        assert!(parse_new_contact(&json!({"key":key,"type":"repeater"})).is_err());
+        assert!(parse_new_contact(&json!({"key":key,"name":"x".repeat(32)})).is_err());
+        assert!(parse_new_contact(&json!({"key":key,"name":"a\nb"})).is_err());
     }
 
     #[test]

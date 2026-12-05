@@ -21,7 +21,8 @@ These screenshots show sample traffic, not messages from a live radio.
 - Chat lists recent conversations and all channels, rooms, and companions, including unused destinations. Chat and Timeline share the composer and per-conversation drafts.
 - Timeline opens by default and shows tracks with messages. Search by name, drag to pan, reorder tracks, choose track colors, and hide or temporarily show hidden tracks. Channel messages are colored by sender name.
 - Visual playback offers Jump and 1×, 2×, 4×, 8×, and 16× speeds. Click the local-time ruler to set the playhead; the time readout follows playback. Live edge shows the current local time in red.
-- Outgoing DM status appears in Chat and Timeline. A failed or unconfirmed acknowledgment does not prove the recipient did not receive the message.
+- Outgoing messages are marked in Chat and Timeline only when sending fails. A failed or unconfirmed acknowledgment does not prove the recipient did not receive the message.
+- Add a companion or room server by public key from the **+** (new chat) dialog: paste the 64-character key or a `meshcore://contact/add` link. The contact is saved on the companion and preselected as the destination.
 - Companion settings for RF, node preferences, channels, diagnostics, and firmware-supported advanced controls.
 - Saved companion profiles with reconnect after service restart; saved room login after the room confirms authentication.
 

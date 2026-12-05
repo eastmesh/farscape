@@ -1092,6 +1092,24 @@ impl App {
         self.push(proto::get_contacts(0), Expect::Contacts);
     }
 
+    /// Add a contact to the radio from its public key, then read it back so it appears once stored.
+    pub fn add_contact(&mut self, pubkey: [u8; 32], name: &str, kind: u8) {
+        let c = Contact {
+            pubkey,
+            kind,
+            flags: 0,
+            out_path_len: proto::OUT_PATH_UNKNOWN,
+            out_path: [0; 64],
+            name: name.to_string(),
+            last_advert: 0,
+            lat: 0.0,
+            lon: 0.0,
+            lastmod: 0,
+        };
+        self.push(proto::update_contact(&c), Expect::Label(format!("Contact {name} added")));
+        self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pubkey), Expect::OneContact);
+    }
+
     // ------------------------------------------------------------ blocking
 
     // ------------------------------------------------------------ helpers
