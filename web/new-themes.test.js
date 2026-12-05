@@ -117,7 +117,7 @@ test('Logic · Vivid inherits every Logic rule and adds saturated message colour
   assert.match(html,/html\[data-theme="logic-vivid"\]\{--style-icon-weight:1\.55;/);
   assert.match(html,/html\[data-theme="logic-vivid"\] #controls \.control-group/);
   const vivid=html.slice(html.indexOf('/* ---- Logic · Vivid'),html.indexOf('/* Compact controls scale')).replace(/@media\(max-width:580px\)\{ \/\* Compact single-row header \*\/[\s\S]*?\n\}/,'');
-  assert.match(vivid,/:not\(\.dm-failed\)\{background:color-mix\(in srgb,var\(--bubble-color,var\(--track\)\) 62%,#000\)/,'muted bubbles preserve the selected color');
+  assert.match(vivid,/:not\(\.dm-failed\)\{background:color-mix\(in srgb,var\(--bubble-color,var\(--track\)\) 55%,#000\)/,'muted bubbles preserve the selected color');
   assert.match(vivid,/border-left-color:var\(--bubble-color,var\(--track\)\)/,'selected color remains the message edge highlight');
   assert.match(vivid,/logic-vivid-color-preserving-override/,'vibrant skin overrides fixed-lightness color conversion');
   assert.match(vivid,/body \.chatlog article\.outgoing\{background:var\(--vivid-out\)/);

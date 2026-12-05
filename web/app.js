@@ -87,6 +87,8 @@ function readableInk(r,g,b) {
   return Math.max(dark,light)<4.5 ? '#000' : dark>=light ? '#111' : '#fff';
 }
 function trackInk(color) { return readableInk(...[1,3,5].map(i=>parseInt(color.slice(i,i+2),16))); }
+// The direction to shade a track colour so its ink keeps (or gains) contrast: away from the ink.
+function trackShade(color) { return trackInk(color)==='#fff' ? '#000' : '#fff'; }
 function hueInk(hue) {
   const a=0.65*Math.min(0.5,1-0.5),component=n=>{const k=(n+hue/30)%12;return (0.5-a*Math.max(-1,Math.min(k-3,9-k,1)))*255};
   return readableInk(component(0),component(8),component(4));
@@ -124,7 +126,7 @@ function applyTrackColor(kind,id,color,persist=false) {
   if(kind!=='channel' && !stable) return;
   trackColorOverrides[stable?`${kind}-stable:${stable}`:key]=color;
   if(persist) try { localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides)); } catch {}
-  for(const row of $('board').querySelectorAll('.row[data-track-key]')) if(row.dataset.trackKey===key) {row.style.setProperty('--track',color);row.style.setProperty('--track-ink',trackInk(color));}
+  for(const row of $('board').querySelectorAll('.row[data-track-key]')) if(row.dataset.trackKey===key) {row.style.setProperty('--track',color);row.style.setProperty('--track-ink',trackInk(color));row.style.setProperty('--track-shade',trackShade(color));}
   const current=contacts.get(channel());
   if(trackKey(current?.kind||'channel',channel())===key) syncComposer();
 }
@@ -1091,7 +1093,7 @@ function timeline() {
     const title=element(i===undefined?'div':'button',i===undefined?label:channelTrackLabel(kind,i,label),'name');
     if(i!==undefined) {
       const key=trackKey(kind,i),color=trackColor(kind,i);
-      r.dataset.trackKey=key;r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));
+      r.dataset.trackKey=key;r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
       title.dataset.channel=i;
       title.setAttribute('aria-pressed',String(i===channel()));
       title.title=`Select track: ${label}`;
