@@ -356,7 +356,7 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
 
     let _ = write!(
         h,
-        "<footer>Read-only view. Auto-update: <a href=\"{}\">{}</a>. Send messages from the main page.</footer></body></html>",
+        "<footer>Read-only view. Auto-update: <a href=\"{}\">{}</a>. Send messages from the <a href=\"/\">main page</a>.</footer></body></html>",
         link(track, q.before.map(|c| ("before", c)).or_else(|| q.after.map(|c| ("after", c))), !q.auto),
         if q.auto { "on (latest page shows new messages as they arrive) · turn off" } else { "off · turn on" }
     );

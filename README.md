@@ -51,7 +51,7 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 
 ## Timeline controls
 
-- The header icons switch between **Chat**, **Timeline**, **Search**, and **Settings**. Click a track to choose the shared composer's destination; use **+** to start a new conversation.
+- The header icons switch between **Chat** and **Timeline**, open the **E-reader** view (/kindle), and open **Search** and **Settings**. Click a track to choose the shared composer's destination; use **+** to start a new conversation.
 - Click the local-time ruler to set a cue and playhead, or drag the cue handle along the ruler to move it. Previous/next message moves the cue to the message it skips to, so play and stop start from there. Playback is visual, not audio: **Jump** advances between messages, while the numbered speeds advance timeline time at the selected multiple of real time. The timeline follows the playhead during playback. Previous/next message buttons stay within the selected track.
 - The slider at the left of the ruler sets the visible time range (1 minute to 24 hours); Ctrl/Command+wheel zooms too, anchoring on the playhead when one is set. The toolbar's track-height slider and single-line button set how many lines each track shows. Ordinary wheel scrolls tracks vertically; horizontal scrolling or Shift+wheel pans time.
 - Drag a track's handle to reorder it, or use Alt+Up/Down while the handle is focused. Use its eye to hide or unhide it; **Show all** temporarily reveals hidden tracks without clearing their saved choices. Track display preferences are local to the browser.
