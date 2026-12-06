@@ -58,3 +58,15 @@ test('channel reply mentions the sender without losing draft; DM reply stays pri
  assert.deepEqual({...reply('hello','','Maya','dm',false)},{text:'hello',autoPrefix:''});
  assert.deepEqual({...reply('hello','','You','channel',true)},{text:'hello',autoPrefix:''});
 });
+test('actions bubble enlarges a message into a large swipeable bubble scoped to its channel',()=>{
+ for(const id of ['messageActionEnlarge','messageZoomDialog','messageZoomBubble','messageZoomBody','messageZoomPrevious','messageZoomNext','messageZoomClose']) assert.match(html,new RegExp(`id="${id}"`));
+ assert.match(app,/replaceChildren\(messageActionCopy,messageActionReply,messageActionFavorite,messageActionEnlarge\)/);
+ assert.match(app,/messageActionEnlarge\.onclick=\(\)=>\{if\(actionBubbleMessage\)openMessageZoom\(actionBubbleMessage\);\}/);
+ const nav=app.slice(app.indexOf('function navigateMessageZoom('),app.indexOf('function closeMessageZoom('));
+ assert.match(nav,/readerAdjacentMessage\(data,zoomMessage,direction\)/);
+ assert.match(app,/readerSwipeDirection\(e\.clientX-zoomSwipe\.x,e\.clientY-zoomSwipe\.y\)/);
+ assert.match(html,/\.message-zoom-bubble p\{[^}]*font-size:clamp\(/);
+ const position=load('messageZoomPosition');
+ const a=[1,20,'A','a',10],b=[1,20,'B','b',11],c=[1,30,'C','c',12],other=[2,21,'X','x',13];
+ assert.equal(position([c,other,b,a],b),'2 of 3');assert.equal(position([c,other,b,a],other),'1 of 1');
+});
