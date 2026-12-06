@@ -18,7 +18,8 @@ test('unnamed incoming DM uses stable contact identity rather than track colour'
 });
 test('timeline renderer applies sender colour to the actual representative message',()=>{
  const renderer=app.slice(app.indexOf('function createTimelineTrackRenderer('),app.indexOf('function timeline('));
- assert.match(renderer,/setSenderBubbleColor\(b\.style,kind,m,contactPreferenceIds\.get\(i\)\)/);
+ assert.match(renderer,/setSenderBubbleColor\(b\.style,messageKind,m,contactPreferenceIds\.get\(m\[0\]\)\)/);
+ assert.match(renderer,/const messageKind=mergedGroup\?trackKind\(m\[0\]\):kind;/);
 });
 
 test('DM identity ignores mutable labels and separates incoming You from outgoing',()=>{

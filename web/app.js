@@ -81,6 +81,14 @@ try {
 // same slot keys as track order and hiding, so they follow the timeline row.
 const TRACK_GROUPS_STORAGE='farscape.track-groups.v1',TRACK_GROUP_ASSIGNMENTS_STORAGE='farscape.track-group-assignments.v1',COLLAPSED_TRACK_GROUPS_STORAGE='farscape.collapsed-track-groups.v1';
 let trackGroups=[],trackGroupAssignments={},collapsedTrackGroups=new Set(),lastTimelineTrackKeys=[];
+// Optionally, a collapsed group's bar shows its tracks' messages, each in its own track's colour.
+const COLLAPSED_GROUP_MESSAGES_STORAGE='farscape.collapsed-group-messages.v1';
+let showCollapsedGroupMessages=false;
+try{showCollapsedGroupMessages=localStorage.getItem(COLLAPSED_GROUP_MESSAGES_STORAGE)==='on';}catch{}
+function setShowCollapsedGroupMessages(on){
+  showCollapsedGroupMessages=!!on;
+  try{localStorage.setItem(COLLAPSED_GROUP_MESSAGES_STORAGE,showCollapsedGroupMessages?'on':'off');}catch{}
+}
 function sanitizeTrackGroups(value){
   if(!Array.isArray(value))return [];
   const seen=new Set();
@@ -403,7 +411,12 @@ let readerMessage=null, readerAutoMention='', readerSwipe=null;
 const contacts = new Map();
 const trackKind = id => contacts.get(id)?.kind || 'channel';
 const messageKey = m => `${trackKey(trackKind(m[0]),m[0])}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
-function visibleTrackKeys() { return new Set([...$('board').querySelectorAll('.row[data-track-key]')].map(row=>row.dataset.trackKey)); }
+// Tracks whose messages are on screen, including those shown in a collapsed group's bar.
+function visibleTrackKeys() {
+  const board=$('board'),keys=new Set([...board.querySelectorAll('.row[data-track-key]')].map(row=>row.dataset.trackKey));
+  for(const row of board.querySelectorAll('.row.group-message-row[data-group-keys]')) for(const key of row.dataset.groupKeys.split(' ')) keys.add(key);
+  return keys;
+}
 function visibleTimeMidpoint() {
   const board=$('board'),lane=board.querySelector('.row:first-child .lane');
   if(!lane || !lane.clientWidth || !board.clientWidth) return start+span/2;
@@ -721,6 +734,11 @@ function trackMessages(id) {
     trackMessageIndex={source:data,length:data.length,byTrack};
   }
   return trackMessageIndex.byTrack.get(id) || [];
+}
+function timelineRowMessages(row) {
+  if(!row.trackIds) return trackMessages(row.i);
+  if(row.trackIds.length===1) return trackMessages(row.trackIds[0]);
+  return row.trackIds.flatMap(id=>trackMessages(id)).sort(compareMessages);
 }
 function newestTime(id) {
   let time=-Infinity;
@@ -1165,15 +1183,16 @@ function selectTimelineMessage(message) {
 }
 function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets}) {
   let nextPlaybackBoundary=Infinity;
-  function renderTrack({lane,i,kind,rowHeight,clipInset},rowIndex) {
-    const laneWidth=laneWidths[rowIndex];
+  function renderTrack(trackRow,rowIndex) {
+    let {lane,kind,rowHeight,clipInset}=trackRow;
+    const laneWidth=laneWidths[rowIndex],mergedGroup=!!trackRow.trackIds,allMessages=timelineRowMessages(trackRow);
     const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
-    if(timedPlayback && laneWidth>0) for(const message of trackMessages(i)) {
+    if(timedPlayback && laneWidth>0) for(const message of allMessages) {
       const entry=message[1]-span,exit=message[1]+bubbleWidth/laneWidth*span;
       if(entry>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,entry);
       if(exit>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,exit);
     }
-    const messages=trackMessages(i).filter(m=>m[1]>=start-(bubbleWidth/laneWidth)*span && m[1]<start+span);
+    const messages=allMessages.filter(m=>m[1]>=start-(bubbleWidth/laneWidth)*span && m[1]<start+span);
     const placed=messages.map(message=>{
       const x=(message[1]-start)/span*laneWidth;
       const left=x;
@@ -1193,17 +1212,19 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
     for(const clip of oldClips) {const key=clip.dataset.timelineKey;if(!reusable.has(key)) reusable.set(key,[]);reusable.get(key).push(clip);}
     for(const {message:m,x,stack:originalStack,messages:group} of renderItems) {
       const stack=dense?0:originalStack;
-      const key=`${i}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
+      const key=`${m[0]}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
       const b=reusable.get(key)?.shift()||element('button','','clip');
       const contentChanged=!b.messages || b.messages.length!==group.length || b.messages.some((message,index)=>message!==group[index]);
       b.messages=group;b.visibleMessages=group;
       if(contentChanged) renderTimelineClipContent(b,m);
       b.classList.toggle('dm-failed',m[7]===true && m[5]==='Failed');
-      setSenderBubbleColor(b.style,kind,m,contactPreferenceIds.get(i));
+      const messageKind=mergedGroup?trackKind(m[0]):kind;
+      if(mergedGroup) {const color=trackColor(messageKind,m[0]);b.style.setProperty('--track',color);b.style.setProperty('--track-ink',trackInk(color));b.style.setProperty('--track-shade',trackShade(color));}
+      setSenderBubbleColor(b.style,messageKind,m,contactPreferenceIds.get(m[0]));
       b.style.height='';
       b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
       b.style.top=`${clipInset}px`;b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
-      b.dataset.timelineKey=`${i}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
+      b.dataset.timelineKey=key;
       b.dataset.stack=String(stack);
       const previous=oldPositions?.get(b.dataset.timelineKey);
       if(liveTrack && hadTimeline && previous===undefined) b.classList.add('live-enter');
@@ -1379,8 +1400,12 @@ function timeline() {
     const names=items.map(t=>channelTrackLabel(t.kind,t.id,t.name));
     bar.append(element('span',`${group.emoji?`${group.emoji} `:''}${group.name} · ${collapsed?`${count} hidden: ${names.join(', ')}`:count}`,'track-group-summary'));
     bar.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
-    bar.onclick=()=>toggleTrackGroupCollapsed(id);
+    bar.onclick=e=>{if(!e.target.closest('.clip'))toggleTrackGroupCollapsed(id);};
     r.append(header,bar);board.append(r);
+    if(!collapsed || !showCollapsedGroupMessages) return null;
+    r.classList.add('group-message-row');bar.classList.add('track-group-messages');
+    bar.title=`${group.name}: ${names.join(', ')}. Click an empty part of the bar to expand.`;
+    return bar;
   }
   const ruler = existingRuler?.querySelector('#zoomSlider') ? existingRuler.querySelector('.lane') : row('');
   if(!existingRuler?.querySelector('#zoomSlider')) {
@@ -1423,7 +1448,19 @@ function timeline() {
   }
   const trackRows=[];
   for(const entry of displayRows) {
-    if(entry.groupBar) {groupRow(entry.groupBar,entry.items);continue;}
+    if(entry.groupBar) {
+      const bar=groupRow(entry.groupBar,entry.items);
+      if(bar) {
+        // A collapsed group bar showing messages renders like a one-line track of all its members.
+        const rowHeight=trackHeightForLines(1,mobileTracks);
+        bar.style.height=bar.style.minHeight=`${rowHeight+2}px`;
+        bar.parentElement.classList.add('compact-track-row');
+        bar.parentElement.classList.toggle('compact-message-row',messageStacking==='grouped');
+        bar.style.setProperty('--track-row-height',`${rowHeight}px`);
+        trackRows.push({lane:bar,i:null,kind:null,trackIds:entry.items.map(t=>t.id),rowHeight,clipInset:0});
+      }
+      continue;
+    }
     const {name,id:i,kind,group}=entry;
     const lane=row(name,i,kind);
     if(group) {lane.parentElement.dataset.trackGroup=group;lane.parentElement.classList.add('grouped-track-row');}
@@ -1438,10 +1475,11 @@ function timeline() {
     lane.style.setProperty('--track-row-height',`${rowHeight}px`);
     trackRows.push({lane,i,kind,rowHeight,clipInset});
   }
-  if(compactTrackColumn && trackRows.length) {
+  const namedTrackRows=trackRows.filter(row=>!row.trackIds);
+  if(compactTrackColumn && namedTrackRows.length) {
     const canvas=document.createElement('canvas'),context=canvas.getContext('2d'),labelWidths=[];
     let controlsWidth=96;
-    for(const {lane} of trackRows) {
+    for(const {lane} of namedTrackRows) {
       const header=lane.previousElementSibling,label=header.querySelector('.name'),style=getComputedStyle(label);
       if(context) {
         context.font=style.font;
@@ -1461,7 +1499,7 @@ function timeline() {
     const normalWidth=10*(parseFloat(getComputedStyle(document.documentElement).fontSize)||16);
     board.style.setProperty('--compact-track-width',`${compactTrackColumnWidth(labelWidths,controlsWidth,normalWidth)}px`);
   }
-  fitAutoTrackEmojis(trackRows);
+  fitAutoTrackEmojis(namedTrackRows);
   syncRulerTicks(ruler);
   const laneWidths=trackRows.map(({lane})=>lane.clientWidth);
   const renderer=createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets});
@@ -1484,9 +1522,9 @@ function timeline() {
   stackLayouts.forEach((layout,index)=>positionTrackStacks(layout,measuredStacks[index]));
   if(!liveTrack && !followLive && trackRows.every((_,i)=>laneWidths[i]>0)) {
     const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
-    const lanes=trackRows.map(({lane,i},index)=>{
-      const width=laneWidths[index]; let lower=-Infinity,upper=Infinity;
-      for(const message of trackMessages(i)) for(const boundary of [message[1]-span,message[1]+bubbleWidth/width*span]) {
+    const lanes=trackRows.map((trackRow,index)=>{
+      const {lane}=trackRow,width=laneWidths[index]; let lower=-Infinity,upper=Infinity;
+      for(const message of timelineRowMessages(trackRow)) for(const boundary of [message[1]-span,message[1]+bubbleWidth/width*span]) {
         if(boundary<=start) lower=Math.max(lower,boundary);
         if(boundary>=start) upper=Math.min(upper,boundary);
       }
@@ -1496,7 +1534,7 @@ function timeline() {
         const layout=renderTrack(trackRows[index],index);
         cached.baseStart=start;
         cached.lower=-Infinity;cached.upper=Infinity;
-        for(const message of trackMessages(i)) for(const boundary of [message[1]-span,message[1]+bubbleWidth/width*span]) {
+        for(const message of timelineRowMessages(trackRow)) for(const boundary of [message[1]-span,message[1]+bubbleWidth/width*span]) {
           if(boundary<=start) cached.lower=Math.max(cached.lower,boundary);
           if(boundary>=start) cached.upper=Math.min(cached.upper,boundary);
         }
@@ -2812,6 +2850,8 @@ $('timelineGridLines').onchange=()=>{timelineGridLines=$('timelineGridLines').ch
 $('rulerPlayheadClock').checked=rulerPlayheadClock;
 $('rulerPlayheadClock').onchange=()=>{rulerPlayheadClock=$('rulerPlayheadClock').checked;try{localStorage.setItem('rulerPlayheadClock',rulerPlayheadClock?'on':'off');}catch{}syncCollapseControlPlacement();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
+$('showCollapsedGroupMessages').checked=showCollapsedGroupMessages;
+$('showCollapsedGroupMessages').onchange=()=>{setShowCollapsedGroupMessages($('showCollapsedGroupMessages').checked);timeline();refreshPlaybackQueue();};
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};
 for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClickEnabled','doubleClickEnabled']]) {
   $(id).checked=key==='singleClickEnabled'?singleClickEnabled:doubleClickEnabled;

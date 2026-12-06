@@ -47,7 +47,7 @@ test('palette dialog offers none, existing and new groups; settings has a Groups
 test('timeline renders each group bar before its tracks and skips collapsed tracks',()=>{
  assert.match(app,/if\(unit\.group\) displayRows\.push\(\{groupBar:unit\.group,items:unit\.items\}\);/);
  assert.match(app,/if\(!unit\.group \|\| !collapsedTrackGroups\.has\(unit\.group\)\)/);
- assert.match(app,/for\(const entry of displayRows\) \{\n    if\(entry\.groupBar\) \{groupRow\(entry\.groupBar,entry\.items\);continue;\}/);
+ assert.match(app,/for\(const entry of displayRows\) \{\n    if\(entry\.groupBar\) \{\n      const bar=groupRow\(entry\.groupBar,entry\.items\);/);
 });
 
 test('groups keep a colour that can be set on creation and edited later',()=>{
@@ -61,4 +61,19 @@ test('groups keep a colour that can be set on creation and edited later',()=>{
  for(const id of ['trackGroupColor','channelSettingsNewGroupColor'])assert.match(html,new RegExp(`id="${id}" type="color"`),id);
  assert.match(app,/const color=group\.color\|\|trackColor\(items\[0\]\.kind,items\[0\]\.id\);/);
  assert.match(app,/updateTrackGroup\(group\.id,\{color:color\.value\}\)/);
+});
+
+test('collapsed group bars can show their tracks\' messages',()=>{
+ const values=new Map();let ctx=load(values);
+ assert.equal(vm.runInContext('showCollapsedGroupMessages',ctx),false,'off by default');
+ ctx.setShowCollapsedGroupMessages(true);assert.equal(values.get('farscape.collapsed-group-messages.v1'),'on');
+ ctx=load(values);assert.equal(vm.runInContext('showCollapsedGroupMessages',ctx),true);
+ assert.match(html,/<input id="showCollapsedGroupMessages" type="checkbox"> Show messages in collapsed group bars/);
+ assert.match(app,/if\(!collapsed \|\| !showCollapsedGroupMessages\) return null;/);
+ assert.match(app,/trackRows\.push\(\{lane:bar,i:null,kind:null,trackIds:entry\.items\.map\(t=>t\.id\),rowHeight,clipInset:0\}\);/);
+ assert.match(html,/:is\(\.row\[data-track-key\],\.row\.group-message-row\) \.clip\{/);
+ const merged=app.slice(app.indexOf('function timelineRowMessages'),app.indexOf('function newestTime'));
+ const c={trackMessages:id=>({1:[[1,10],[1,30]],2:[[2,20]]})[id]||[],compareMessages:(a,b)=>a[1]-b[1]};vm.createContext(c);vm.runInContext(merged,c);
+ assert.deepEqual(c.timelineRowMessages({trackIds:[1,2]}).map(m=>m[1]),[10,20,30]);
+ assert.deepEqual(c.timelineRowMessages({i:2}).map(m=>m[1]),[20]);
 });
