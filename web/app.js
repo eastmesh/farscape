@@ -681,7 +681,9 @@ function renderInviteText(target,text) {
   text=String(text??'');target.replaceChildren();
   const pattern=/meshcore:\/\/(?:channel|contact)\/add\?[^\s<>"']+/g;let last=0,match;
   while((match=pattern.exec(text))) {
-    const invite=match[0],parsed=parseMeshcoreInvite(invite);if(!parsed || (match.index>0 && !/[\s(\[{]/.test(text[match.index-1])))continue;
+    // A link ends in a hex digit or its type, so closing brackets and sentence punctuation are not part of it.
+    const invite=match[0].replace(/[.,;:!?)\]}]+$/,''),parsed=parseMeshcoreInvite(invite);if(!parsed || (match.index>0 && !/[\s(\[{]/.test(text[match.index-1])))continue;
+    pattern.lastIndex=match.index+invite.length;
     target.append(document.createTextNode(text.slice(last,match.index)));
     const button=document.createElement('button');button.type='button';button.className='meshcore-invite-link';button.textContent=invite;
     button.addEventListener('dblclick',e=>e.stopPropagation());
