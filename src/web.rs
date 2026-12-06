@@ -122,8 +122,16 @@ fn valid_host(addr: SocketAddr, host: &str) -> bool {
         || (addr.port() == 80 && host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| !ip.is_unspecified()))
 }
 
+/// Send a response without holding up the service loop. Writing blocks while the client is not
+/// reading (a phone asleep mid-download, a half-open connection), and that loop also serves every
+/// other browser and the radio, so one stalled client froze them all. tiny_http still sends the
+/// responses on one connection in request order. Should a thread be unavailable, the dropped
+/// request is answered with a 500 by tiny_http.
+fn send<R: Read + Send + 'static>(req: Request, response: Response<R>) {
+    let _ = std::thread::Builder::new().name("http-response".into()).spawn(move || { let _ = req.respond(response); });
+}
 fn respond(req: Request, status: u16, mime: &str, data: Vec<u8>) {
-    let _ = req.respond(Response::from_data(data).with_status_code(StatusCode(status))
+    send(req, Response::from_data(data).with_status_code(StatusCode(status))
         .with_header(Header::from_bytes("Content-Type", mime).unwrap())
         .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
         .with_header(Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap()));
@@ -143,14 +151,14 @@ fn not_modified(req: &Request, tag: &str) -> bool {
 }
 /// Answer with a body the browser may keep, but must revalidate before every use ("no-cache"):
 /// unchanged bodies cost a 304 with no payload instead of a full download.
-fn respond_validated<R: Read>(req: Request, mime: &str, tag: &str, body: R, len: usize) {
+fn respond_validated<R: Read + Send + 'static>(req: Request, mime: &str, tag: &str, body: R, len: usize) {
     let headers = [("Cache-Control", "no-cache"), ("ETag", tag), ("X-Content-Type-Options", "nosniff")];
     let headers = headers.iter().map(|(k, v)| Header::from_bytes(*k, *v).unwrap());
-    let _ = if not_modified(&req, tag) {
-        req.respond(Response::new(StatusCode(304), headers.collect(), std::io::empty(), Some(0), None))
+    if not_modified(&req, tag) {
+        send(req, Response::new(StatusCode(304), headers.collect(), std::io::Cursor::new(Vec::new()), Some(0), None));
     } else {
-        req.respond(Response::new(StatusCode(200), headers.chain([Header::from_bytes("Content-Type", mime).unwrap()]).collect(), body, Some(len), None))
-    };
+        send(req, Response::new(StatusCode(200), headers.chain([Header::from_bytes("Content-Type", mime).unwrap()]).collect(), body, Some(len), None));
+    }
 }
 
 const ASSETS: &[(&str, &str, &[u8])] = &[
