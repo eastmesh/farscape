@@ -93,11 +93,16 @@ function sanitizeTrackGroups(value){
   if(!Array.isArray(value))return [];
   const seen=new Set();
   return value.filter(g=>g && typeof g.id==='string' && /^[a-z0-9]{1,32}$/.test(g.id) && typeof g.name==='string' && !seen.has(g.id) && seen.add(g.id))
-    .map(g=>({id:g.id,name:g.name.trim().slice(0,40)||'Group',emoji:typeof g.emoji==='string'?g.emoji.trim().slice(0,24):'',color:trackGroupColor(g.color),lines:trackGroupLines(g.lines)}));
+    .map(g=>({id:g.id,name:g.name.trim().slice(0,40)||'Group',emoji:typeof g.emoji==='string'?g.emoji.trim().slice(0,24):'',color:trackGroupColor(g.color),style:trackGroupStyle(g.style),heightLines:trackGroupLines(g.heightLines)}));
 }
 // A group colour is a #rrggbb hex; '' means the bar follows its first track's colour.
-// A group bar's height in track lines, used while it shows its tracks' messages. Default one line.
-function trackGroupLines(value){return Number.isInteger(value) && value>=1 ? Math.min(value,99) : 1;}
+// A group bar's own height in track lines; null follows the global track height, like a track
+// without an override. (The older `lines` field only sized collapsed message bars and is ignored.)
+function trackGroupLines(value){return Number.isInteger(value) && value>=1 ? Math.min(value,99) : null;}
+function trackGroupHeightLines(group){return group?.heightLines ?? trackHeightLines;}
+// How a group bar is filled. Stripes is the original look.
+const TRACK_GROUP_STYLES=[['stripes','Diagonal stripes'],['checker','Checkerboard'],['fade','Gradient fade'],['band','Gradient band'],['split','Two-tone gradient'],['solid','Solid']];
+function trackGroupStyle(value){return TRACK_GROUP_STYLES.some(([id])=>id===value)?value:'stripes';}
 function trackGroupColor(value){return typeof value==='string' && /^#[0-9a-f]{6}$/i.test(value.trim())?value.trim().toLowerCase():'';}
 function loadTrackGroups(){
   const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||fallback);}catch{return JSON.parse(fallback);}};
@@ -118,9 +123,9 @@ function persistTrackGroups(){
 }
 function trackGroupById(id){return trackGroups.find(g=>g.id===id)||null;}
 function trackGroupOf(key){const id=trackGroupAssignments[key];return id && trackGroupById(id)?id:null;}
-function createTrackGroup(name,emoji='',color=''){
+function createTrackGroup(name,emoji='',color='',style='stripes'){
   let id;do id=`g${Date.now().toString(36)}${Math.random().toString(36).slice(2,6)}`;while(trackGroupById(id));
-  const group={id,name:String(name).trim().slice(0,40)||'Group',emoji:String(emoji||'').trim().slice(0,24),color:trackGroupColor(color),lines:1};
+  const group={id,name:String(name).trim().slice(0,40)||'Group',emoji:String(emoji||'').trim().slice(0,24),color:trackGroupColor(color),style:trackGroupStyle(style),heightLines:null};
   trackGroups.push(group);persistTrackGroups();return group;
 }
 function updateTrackGroup(id,changes){
@@ -128,7 +133,8 @@ function updateTrackGroup(id,changes){
   if(typeof changes.name==='string')group.name=changes.name.trim().slice(0,40)||group.name;
   if(typeof changes.emoji==='string')group.emoji=changes.emoji.trim().slice(0,24);
   if(typeof changes.color==='string')group.color=trackGroupColor(changes.color);
-  if(changes.lines!==undefined)group.lines=trackGroupLines(Math.round(Number(changes.lines)));
+  if(typeof changes.style==='string')group.style=trackGroupStyle(changes.style);
+  if(changes.heightLines!==undefined)group.heightLines=changes.heightLines===null?null:trackGroupLines(Math.round(Number(changes.heightLines)));
   persistTrackGroups();
 }
 function deleteTrackGroup(id){
@@ -537,9 +543,14 @@ function trackHeightKey(kind,id){const stable=kind==='channel'?channelPreference
 function getTrackHeightLines(kind,id){return resolveTrackHeight(trackHeightOverrides,trackHeightKey(kind,id),trackHeightLines);}
 function persistTrackHeights(){try{localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,JSON.stringify(trackHeightOverrides));}catch{}}
 function updateSingleLineButton(){$('singleLineTracks').title='Set every timeline track to a single line';$('singleLineTracks').setAttribute('aria-label','Set every timeline track to a single line');}
+// Like setTrackHeight: a height equal to the global one clears the group's override.
 function setTrackGroupHeight(id,lines){
   if(!trackGroupById(id))return;
-  updateTrackGroup(id,{lines:Math.max(1,lines)});timeline();
+  const height=normalizeTrackHeight(lines);
+  updateTrackGroup(id,{heightLines:height===trackHeightLines?null:height});timeline();
+}
+function resetTrackGroupHeights(){
+  if(trackGroups.some(g=>g.heightLines!==null)){for(const g of trackGroups)g.heightLines=null;persistTrackGroups();}
 }
 function setTrackHeight(kind,id,lines,persist=true){
   if(kind!=='channel'&&kind!=='dm'&&kind!=='room')return;
@@ -550,14 +561,14 @@ function setTrackHeight(kind,id,lines,persist=true){
 }
 function syncTrackHeightSlider(){const slider=$('trackHeightSlider');if(!slider)return;slider.value=String(trackHeightLines);slider.setAttribute('aria-valuetext',`${trackHeightLines} lines`);}
 function setGlobalTrackHeight(lines){
-  trackHeightLines=normalizeTrackHeight(lines);trackHeightOverrides=resetTrackHeightOverrides();
+  trackHeightLines=normalizeTrackHeight(lines);trackHeightOverrides=resetTrackHeightOverrides();resetTrackGroupHeights();
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
   syncTrackHeightSlider();timeline();
 }
 function resetAllTrackHeights(){
   trackHeightLines=1;trackHeightOverrides=resetTrackHeightOverrides();
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,'1');localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
-  if(trackGroups.some(g=>g.lines!==1)){for(const g of trackGroups)g.lines=1;persistTrackGroups();}
+  resetTrackGroupHeights();
   updateSingleLineButton();timeline();
 }
 function compactTrackColumnWidth(labelWidths,controlWidth,normalWidth=160) {
@@ -569,8 +580,11 @@ let timelineGridLines=true;
 try{timelineGridLines=localStorage.getItem('timelineGridLines')!=='off';}catch{}
 document.documentElement.dataset.gridLines=timelineGridLines?'on':'off';
 document.body.classList.toggle('compact-track-column',compactTrackColumn);
+// Hide toggles like a track's: it hides the group's shown tracks, or unhides them when all are hidden.
+function trackGroupHidden(items){return items.length>0 && items.every(t=>hiddenTracks.has(trackKey(t.kind,t.id)));}
 function hideTrackGroup(items) {
-  for(const t of items) hiddenTracks.add(trackKey(t.kind,t.id));
+  const unhide=trackGroupHidden(items);
+  for(const t of items) {const key=trackKey(t.kind,t.id);if(unhide)hiddenTracks.delete(key);else hiddenTracks.add(key);}
   persistHiddenTracks();timeline();refreshPlaybackQueue();
 }
 function hideTrack(kind,id) {
@@ -1462,9 +1476,13 @@ function timeline() {
   function groupRow(id,items) {
     const group=trackGroupById(id),collapsed=collapsedTrackGroups.has(id),key=`group:${id}`;
     const r=element('div','','row track-group-row'),header=element('div','','track-header'),bar=element('div','','track-group-bar');
-    r.dataset.trackGroupRow=id;r.dataset.groupKeys=items.map(t=>trackKey(t.kind,t.id)).join(' ');r.classList.toggle('collapsed',collapsed);
+    r.dataset.trackGroupRow=id;r.dataset.groupKeys=items.map(t=>trackKey(t.kind,t.id)).join(' ');r.dataset.groupStyle=group.style;r.classList.toggle('collapsed',collapsed);
     const color=group.color||trackColor(items[0].kind,items[0].id);
     r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
+    // The bar follows the global track height unless the group has its own, exactly like a track.
+    const lines=trackGroupHeightLines(group),rowHeight=trackHeightForLines(lines,mobileTracks);
+    r.classList.toggle('compact-track-row',lines===1);
+    bar.style.height=bar.style.minHeight=`${rowHeight+2}px`;bar.style.setProperty('--track-row-height',`${rowHeight}px`);
     const toggle=element('button','','name track-group-toggle');
     toggle.type='button';toggle.setAttribute('aria-expanded',String(!collapsed));
     const count=`${items.length} track${items.length===1?'':'s'}`;
@@ -1474,25 +1492,37 @@ function timeline() {
     if(group.emoji)toggle.append(element('span',group.emoji,'track-emoji'));
     toggle.append(element('span',group.name,'track-group-name'));
     toggle.onclick=()=>toggleTrackGroupCollapsed(id);
+    // Reorder, hide and palette sit in the same action strip, in the same order, as a track's.
     const reorder=element('button','⠿','track-reorder');
     reorder.type='button';reorder.dataset.reorderKey=key;reorder.title=`Drag to reorder group ${group.name}; focus and use Alt+Up/Down to move`;
     reorder.setAttribute('aria-label',`Reorder group: ${group.name}`);reorder.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
     reorder.addEventListener('keydown',e=>{if(window.handleTrackShortcut)window.handleTrackShortcut(e,key);});
-    // Hide hides every track in the group (Show all brings them back); the palette sets the group colour.
-    const hide=element('button','','track-hide');
-    hide.type='button';hide.title=`Hide group: ${group.name}`;hide.setAttribute('aria-label',`Hide group: ${group.name}`);
+    const hide=element('button','','track-hide'),isHidden=trackGroupHidden(items);
+    hide.type='button';hide.title=`${isHidden?'Unhide':'Hide'} group: ${group.name}`;hide.setAttribute('aria-label',`${isHidden?'Unhide':'Hide'} group: ${group.name}`);
+    hide.setAttribute('aria-pressed',String(isHidden));
     hide.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><path d="m4 4 16 16"/></svg>';
     hide.onclick=e=>{e.stopPropagation();hideTrackGroup(items);};
-    const picker=document.createElement('input');
-    picker.type='color';picker.className='track-color';picker.value=color;picker.tabIndex=-1;
-    picker.title=`Group colour: ${group.name}`;picker.setAttribute('aria-label',`Group colour: ${group.name}`);
-    picker.addEventListener('input',()=>{for(const prop of [['--track',picker.value],['--track-ink',trackInk(picker.value)],['--track-shade',trackShade(picker.value)]])r.style.setProperty(...prop);});
-    picker.addEventListener('change',()=>{updateTrackGroup(id,{color:picker.value});renderTrackGroupSettings();timeline();});
     const colorButton=element('button','','track-color-button');
-    colorButton.type='button';colorButton.title=`Change group colour: ${group.name}`;colorButton.setAttribute('aria-label',`Change group colour: ${group.name}`);
+    colorButton.type='button';colorButton.title=`Group settings: ${group.name}`;colorButton.setAttribute('aria-label',`Group appearance: ${group.name}`);
     colorButton.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" class="palette-icon"><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h3.5A5.5 5.5 0 0 0 21 7.5 9 9 0 0 0 12 3Z M7.5 9h.01 M10 6.5h.01 M15 7h.01 M17 10.5h.01"/></svg>';
-    colorButton.onclick=e=>{e.stopPropagation();try{picker.showPicker();}catch{picker.click();}};
-    header.append(reorder,toggle,hide,colorButton,picker);
+    colorButton.onclick=e=>{e.stopPropagation();openTrackGroupSettings(id);};
+    const actions=element('div','','track-actions');
+    actions.append(reorder,hide,colorButton);
+    const heightControls=element('div','','track-height-controls');
+    heightControls.hidden=!showTrackHeightButtons;
+    const decrease=element('button','−','track-height-decrease'),increase=element('button','+','track-height-increase');
+    decrease.type=increase.type='button';decrease.disabled=lines<=1;
+    decrease.title=`Make group ${group.name} shorter`;increase.title=`Make group ${group.name} taller`;
+    decrease.setAttribute('aria-label',`Decrease group ${group.name} height; currently ${lines} lines`);increase.setAttribute('aria-label',`Increase group ${group.name} height; currently ${lines} lines`);
+    decrease.onclick=e=>{e.stopPropagation();setTrackGroupHeight(id,lines-1);};increase.onclick=e=>{e.stopPropagation();setTrackGroupHeight(id,lines+1);};
+    heightControls.append(decrease,element('span',`${lines}L`,'track-height-value'),increase);
+    const resize=element('div','','track-resize-edge');
+    resize.setAttribute('role','separator');resize.setAttribute('aria-orientation','horizontal');resize.setAttribute('tabindex','0');
+    resize.setAttribute('aria-label',`Resize group: ${group.name}`);resize.setAttribute('aria-valuemin','1');resize.setAttribute('aria-valuenow',String(lines));resize.setAttribute('aria-valuetext',`${lines} lines`);
+    resize.title=`Drag to resize ${group.name}; use Up and Down arrow keys`;
+    resize.onkeydown=e=>{if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();setTrackGroupHeight(id,lines+(e.key==='ArrowDown'?1:-1));};
+    header.addEventListener('click',e=>{if(!e.target.closest('button,input,.track-resize-edge'))toggleTrackGroupCollapsed(id);});
+    header.append(toggle,actions,heightControls,resize);
     const names=items.map(t=>channelTrackLabel(t.kind,t.id,t.name));
     bar.append(element('span',`${group.emoji?`${group.emoji} `:''}${group.name} · ${collapsed?`${count} hidden: ${names.join(', ')}`:count}`,'track-group-summary'));
     bar.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
@@ -1500,12 +1530,6 @@ function timeline() {
     r.append(header,bar);board.append(r);
     if(!collapsed || !showCollapsedGroupMessages) return null;
     r.classList.add('group-message-row');bar.classList.add('track-group-messages');
-    const lines=group.lines||1,resize=element('div','','track-resize-edge');
-    resize.setAttribute('role','separator');resize.setAttribute('aria-orientation','horizontal');resize.setAttribute('tabindex','0');
-    resize.setAttribute('aria-label',`Resize group: ${group.name}`);resize.setAttribute('aria-valuemin','1');resize.setAttribute('aria-valuenow',String(lines));resize.setAttribute('aria-valuetext',`${lines} lines`);
-    resize.title=`Drag to resize ${group.name}; use Up and Down arrow keys`;
-    resize.onkeydown=e=>{if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();setTrackGroupHeight(id,lines+(e.key==='ArrowDown'?1:-1));};
-    header.append(resize);
     bar.title=`${group.name}: ${names.join(', ')}. Click an empty part of the bar to expand.`;
     return bar;
   }
@@ -1554,11 +1578,8 @@ function timeline() {
       const bar=groupRow(entry.groupBar,entry.items);
       if(bar) {
         // A collapsed group bar showing messages renders like a track of all its members, at the group's own height.
-        const lines=trackGroupById(entry.groupBar).lines||1,rowHeight=trackHeightForLines(lines,mobileTracks);
-        bar.style.height=bar.style.minHeight=`${rowHeight+2}px`;
-        bar.parentElement.classList.toggle('compact-track-row',lines===1);
+        const lines=trackGroupHeightLines(trackGroupById(entry.groupBar)),rowHeight=trackHeightForLines(lines,mobileTracks);
         bar.parentElement.classList.toggle('compact-message-row',lines===1&&messageStacking==='grouped');
-        bar.style.setProperty('--track-row-height',`${rowHeight}px`);
         trackRows.push({lane:bar,i:null,kind:null,trackIds:entry.items.map(t=>t.id),rowHeight,clipInset:lines===1?0:3});
       }
       continue;
@@ -2587,9 +2608,9 @@ board.addEventListener('gesturechange',e=>{
 board.addEventListener('pointerdown', e => {
   const resize=e.target.closest('.track-resize-edge');
   if(resize && (e.button===0||e.pointerType==='touch') && !trackResize && !reorderDrag) {
-    const groupRowEl=resize.closest('.row.group-message-row[data-track-group-row]');
+    const groupRowEl=resize.closest('.row[data-track-group-row]');
     if(groupRowEl) {
-      const groupId=groupRowEl.dataset.trackGroupRow,startLines=trackGroupById(groupId)?.lines||1;
+      const groupId=groupRowEl.dataset.trackGroupRow,startLines=trackGroupHeightLines(trackGroupById(groupId));
       e.preventDefault();e.stopPropagation();
       trackResize={id:e.pointerId,row:groupRowEl,handle:resize,kind:'group',groupId,startY:e.clientY,startLines,currentLines:startLines};
       board.setPointerCapture(e.pointerId);return;
@@ -3117,10 +3138,14 @@ function renderTrackGroupSettings() {
     name.type='text';name.maxLength=40;name.autocomplete='off';name.value=group.name;name.setAttribute('aria-label',`Name for group ${group.name}`);
     name.onchange=()=>{if(!name.value.trim()){name.value=group.name;return;}updateTrackGroup(group.id,{name:name.value});timeline();$('trackGroupStatus').textContent=`Renamed group to ${group.name}.`;};
     nameLabel.append(name);
+    const styleLabel=element('label','Bar style '),style=document.createElement('select');
+    fillTrackGroupStyleSelect(style,group.style);style.setAttribute('aria-label',`Bar style for group ${group.name}`);
+    style.onchange=()=>{updateTrackGroup(group.id,{style:style.value});timeline();$('trackGroupStatus').textContent=`Updated the bar style of ${group.name}.`;};
+    styleLabel.append(style);
     const remove=element('button','Delete');remove.type='button';remove.setAttribute('aria-label',`Delete group ${group.name}`);
     remove.onclick=()=>{deleteTrackGroup(group.id);renderTrackGroupSettings();timeline();refreshPlaybackQueue();$('trackGroupStatus').textContent=`Deleted ${group.name}; its tracks are ungrouped.`;};
     const members=Object.keys(trackGroupAssignments).filter(key=>trackGroupAssignments[key]===group.id).map(trackDisplayName);
-    item.append(emojiLabel,colorLabel,nameLabel,remove,element('p',members.length?`Tracks: ${members.join(', ')}`:'No tracks yet. Use a track’s palette button to add one.','muted track-group-members'));
+    item.append(emojiLabel,colorLabel,nameLabel,styleLabel,remove,element('p',members.length?`Tracks: ${members.join(', ')}`:'No tracks yet. Use a track’s palette button to add one.','muted track-group-members'));
     return item;
   }));
 }
@@ -3128,15 +3153,84 @@ $('trackGroupCreate').onsubmit=e=>{
   e.preventDefault();
   const name=$('trackGroupName').value.trim();
   if(!name){$('trackGroupStatus').textContent='Enter a group name.';$('trackGroupName').focus();return;}
-  const group=createTrackGroup(name,$('trackGroupEmoji').value,$('trackGroupColor').value);
-  $('trackGroupName').value=$('trackGroupEmoji').value='';$('trackGroupColor').value=defaultTrackGroupColor();
+  const group=createTrackGroup(name,$('trackGroupEmoji').value,$('trackGroupColor').value,$('trackGroupStyle').value);
+  $('trackGroupName').value=$('trackGroupEmoji').value='';$('trackGroupColor').value=defaultTrackGroupColor();$('trackGroupStyle').value='stripes';
   renderTrackGroupSettings();$('trackGroupStatus').textContent=`Created ${group.name}.`;
 };
 $('trackGroupColor').value=defaultTrackGroupColor();
+fillTrackGroupStyleSelect($('trackGroupStyle'),'stripes');
 renderTrackGroupSettings();
+// A group's palette button opens this dialog, as a track's opens its own: name, emoji, colour and
+// bar style apply immediately, and the bar behind the dialog follows along.
+let trackGroupSettingsId=null;
+function fillTrackGroupStyleSelect(select,value){
+  select.replaceChildren(...TRACK_GROUP_STYLES.map(([id,label])=>new Option(label,id)));select.value=trackGroupStyle(value);
+}
+function trackGroupDisplayColor(group){return group.color||trackGroupMemberColor(group.id);}
+function syncTrackGroupSettingsPreview(){
+  const group=trackGroupById(trackGroupSettingsId);if(!group)return;
+  const preview=$('trackGroupSettingsPreview'),color=$('trackGroupSettingsColor').value;
+  preview.dataset.groupStyle=$('trackGroupSettingsStyle').value;
+  for(const [prop,value] of [['--track',color],['--track-ink',trackInk(color)],['--track-shade',trackShade(color)]])preview.style.setProperty(prop,value);
+  preview.querySelector('.track-group-summary').textContent=`${group.emoji?`${group.emoji} `:''}${group.name}`;
+}
+function openTrackGroupSettings(id){
+  const group=trackGroupById(id);if(!group)return;
+  trackGroupSettingsId=id;
+  $('trackGroupSettingsTitle').textContent=`Group appearance: ${group.name}`;
+  $('trackGroupSettingsName').value=group.name;$('trackGroupSettingsEmoji').value=group.emoji;
+  $('trackGroupSettingsColor').value=trackGroupDisplayColor(group);$('trackGroupSettingsFollow').checked=!group.color;
+  fillTrackGroupStyleSelect($('trackGroupSettingsStyle'),group.style);
+  const members=Object.keys(trackGroupAssignments).filter(key=>trackGroupAssignments[key]===id).map(trackDisplayName);
+  $('trackGroupSettingsMembers').textContent=members.length?`Tracks: ${members.join(', ')}`:'No tracks yet.';
+  $('trackGroupSettingsStatus').textContent='';
+  syncTrackGroupSettingsPreview();
+  $('trackGroupSettingsDialog').showModal();
+}
+function changeTrackGroupSettings(changes,status){
+  const id=trackGroupSettingsId;if(!trackGroupById(id))return;
+  updateTrackGroup(id,changes);renderTrackGroupSettings();timeline();syncTrackGroupSettingsPreview();
+  if(status)$('trackGroupSettingsStatus').textContent=status;
+}
+$('trackGroupSettingsName').onchange=()=>{
+  const group=trackGroupById(trackGroupSettingsId),name=$('trackGroupSettingsName');if(!group)return;
+  if(!name.value.trim()){name.value=group.name;return;}
+  changeTrackGroupSettings({name:name.value},`Renamed group to ${name.value.trim().slice(0,40)}.`);
+  $('trackGroupSettingsTitle').textContent=`Group appearance: ${group.name}`;
+};
+$('trackGroupSettingsEmoji').onchange=()=>changeTrackGroupSettings({emoji:$('trackGroupSettingsEmoji').value},'Emoji updated.');
+// Dragging in the colour picker recolours the bar in place; the colour is saved when the picker commits.
+$('trackGroupSettingsColor').addEventListener('input',()=>{
+  const color=$('trackGroupSettingsColor').value;$('trackGroupSettingsFollow').checked=false;
+  const row=$('board').querySelector(`.row[data-track-group-row="${trackGroupSettingsId}"]`);
+  if(row)for(const [prop,value] of [['--track',color],['--track-ink',trackInk(color)],['--track-shade',trackShade(color)]])row.style.setProperty(prop,value);
+  syncTrackGroupSettingsPreview();
+});
+$('trackGroupSettingsColor').addEventListener('change',()=>changeTrackGroupSettings({color:$('trackGroupSettingsColor').value},'Colour updated.'));
+$('trackGroupSettingsFollow').onchange=()=>{
+  const follow=$('trackGroupSettingsFollow').checked;
+  changeTrackGroupSettings({color:follow?'':$('trackGroupSettingsColor').value},follow?'Following the first track’s colour.':'Colour updated.');
+  const group=trackGroupById(trackGroupSettingsId);if(group)$('trackGroupSettingsColor').value=trackGroupDisplayColor(group);
+  syncTrackGroupSettingsPreview();
+};
+$('trackGroupSettingsStyle').onchange=()=>{
+  const style=$('trackGroupSettingsStyle');
+  changeTrackGroupSettings({style:style.value},`Bar style: ${style.selectedOptions[0]?.textContent||style.value}.`);
+};
+$('trackGroupSettingsDelete').onclick=()=>{
+  const group=trackGroupById(trackGroupSettingsId);if(!group)return;
+  if(!confirm(`Delete the group “${group.name}”? Its tracks stay on the timeline, ungrouped.`))return;
+  deleteTrackGroup(group.id);$('trackGroupSettingsDialog').close();renderTrackGroupSettings();timeline();refreshPlaybackQueue();
+};
+$('trackGroupSettingsClose').onclick=$('trackGroupSettingsDone').onclick=()=>$('trackGroupSettingsDialog').close();
+$('trackGroupSettingsDialog').addEventListener('close',()=>{
+  const id=trackGroupSettingsId;trackGroupSettingsId=null;
+  $('board').querySelector(`.row[data-track-group-row="${id}"] .track-color-button`)?.focus({preventScroll:true});
+});
 window.addEventListener('storage',event=>{
   if(![TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE].includes(event.key) && event.key!==null)return;
   loadTrackGroups();renderTrackGroupSettings();if(mode==='timeline')timeline();
+  if(trackGroupSettingsId && !trackGroupById(trackGroupSettingsId))$('trackGroupSettingsDialog').close();
 });
 $('themeStyle').value=themeStyle;
 $('colorScheme').value=colorScheme;

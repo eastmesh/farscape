@@ -78,23 +78,54 @@ test('collapsed group bars can show their tracks\' messages',()=>{
  assert.deepEqual(c.timelineRowMessages({i:2}).map(m=>m[1]),[20]);
 });
 
-test('group bars showing messages keep their own resizable height',()=>{
- const values=new Map();let ctx=load(values);
- const g=ctx.createTrackGroup('Nets');assert.equal(g.lines,1,'new groups start at one line');
- ctx.updateTrackGroup(g.id,{lines:3});ctx=load(values);assert.equal(ctx.trackGroupById(g.id).lines,3);
- ctx.updateTrackGroup(g.id,{lines:0});assert.equal(ctx.trackGroupById(g.id).lines,1,'invalid heights fall back to one line');
- values.set('farscape.track-groups.v1','[{"id":"a","name":"A","lines":4},{"id":"b","name":"B","lines":"x"},{"id":"c","name":"C"}]');
- assert.deepEqual([...load(values).state().trackGroups.map(g=>g.lines)],[4,1,1]);
+const fnSource=name=>{const start=app.indexOf(`function ${name}(`);let depth=0,i=app.indexOf('{',start);for(;i<app.length;i++){if(app[i]==='{')depth++;else if(app[i]==='}'&&--depth===0)break;}return app.slice(start,i+1);};
+
+test('group bars follow the global track height unless they have their own',()=>{
+ const values=new Map();let ctx=load(values);ctx.trackHeightLines=3;
+ const g=ctx.createTrackGroup('Nets');assert.equal(g.heightLines,null,'new groups follow the global height');
+ assert.equal(ctx.trackGroupHeightLines(g),3);
+ ctx.updateTrackGroup(g.id,{heightLines:5});ctx=load(values);ctx.trackHeightLines=3;assert.equal(ctx.trackGroupHeightLines(ctx.trackGroupById(g.id)),5);
+ ctx.updateTrackGroup(g.id,{heightLines:0});assert.equal(ctx.trackGroupById(g.id).heightLines,null,'invalid heights fall back to the global height');
+ values.set('farscape.track-groups.v1','[{"id":"a","name":"A","heightLines":4},{"id":"b","name":"B","heightLines":"x"},{"id":"c","name":"C","lines":1}]');
+ assert.deepEqual([...load(values).state().trackGroups.map(g=>g.heightLines)],[4,null,null],'the old collapsed-bar `lines` field no longer pins a height');
+ // Setting a group to the global height clears its override; the slider and reset clear them all.
+ ctx=load(values);ctx.trackHeightLines=4;
+ vm.runInContext(fnSource('normalizeTrackHeight')+fnSource('setTrackGroupHeight')+fnSource('resetTrackGroupHeights'),ctx);
+ ctx.setTrackGroupHeight('c',6);assert.equal(ctx.trackGroupById('c').heightLines,6);
+ ctx.setTrackGroupHeight('a',4);assert.equal(ctx.trackGroupById('a').heightLines,null);
+ ctx.resetTrackGroupHeights();assert.deepEqual([...ctx.state().trackGroups.map(g=>g.heightLines)],[null,null,null]);
+ assert.match(fnSource('setGlobalTrackHeight'),/resetTrackGroupHeights\(\)/,'the height slider resizes groups too');
+ assert.match(fnSource('resetAllTrackHeights'),/resetTrackGroupHeights\(\)/);
+ assert.match(app,/const lines=trackGroupHeightLines\(group\),rowHeight=trackHeightForLines\(lines,mobileTracks\);\n    r\.classList\.toggle\('compact-track-row',lines===1\);\n    bar\.style\.height=bar\.style\.minHeight=`\$\{rowHeight\+2\}px`;/,'every group bar, expanded or collapsed, takes its height');
  assert.match(app,/resize\.setAttribute\('aria-label',`Resize group: \$\{group\.name\}`\)/);
+ assert.match(app,/const groupRowEl=resize\.closest\('\.row\[data-track-group-row\]'\);/,'any group bar can be drag-resized');
  assert.match(app,/trackResize=\{id:e\.pointerId,row:groupRowEl,handle:resize,kind:'group',groupId/);
  assert.match(app,/setTrackGroupHeight\(state\.groupId,state\.currentLines\)/);
- assert.match(app,/const lines=trackGroupById\(entry\.groupBar\)\.lines\|\|1,rowHeight=trackHeightForLines\(lines,mobileTracks\);/);
 });
 
-test('group headers can hide their tracks and set the group colour',()=>{
- assert.match(app,/hide\.onclick=e=>\{e\.stopPropagation\(\);hideTrackGroup\(items\);\};/);
- assert.match(app,/function hideTrackGroup\(items\) \{\n  for\(const t of items\) hiddenTracks\.add\(trackKey\(t\.kind,t\.id\)\);/);
- assert.match(app,/picker\.addEventListener\('change',\(\)=>\{updateTrackGroup\(id,\{color:picker\.value\}\);/);
- assert.match(app,/header\.append\(reorder,toggle,hide,colorButton,picker\);/);
- assert.match(html,/body\.compact-track-column #board \.row\.track-group-row :is\(\.track-hide,\.track-color-button\)\{display:none\}/);
+test('groups have a bar style that persists and falls back to stripes',()=>{
+ const values=new Map();let ctx=load(values);
+ assert.equal(ctx.createTrackGroup('A').style,'stripes');
+ const g=ctx.createTrackGroup('B','','','checker');assert.equal(g.style,'checker');
+ ctx.updateTrackGroup(g.id,{style:'fade'});ctx=load(values);assert.equal(ctx.trackGroupById(g.id).style,'fade');
+ ctx.updateTrackGroup(g.id,{style:'nonsense'});assert.equal(ctx.trackGroupById(g.id).style,'stripes');
+ const styles=vm.runInContext('TRACK_GROUP_STYLES.map(([id])=>id)',ctx);
+ assert.deepEqual([...styles],['stripes','checker','fade','band','split','solid']);
+ for(const style of styles.filter(s=>s!=='stripes'))assert.match(html,new RegExp(`\\[data-group-style="${style}"\\] \\.track-group-bar\\{background:`),style);
+ assert.match(app,/r\.dataset\.groupStyle=group\.style;/);
+ assert.match(html,/<select id="trackGroupStyle"><\/select>/);assert.match(html,/<select id="trackGroupSettingsStyle"><\/select>/);
+});
+
+test('group headers have the same reorder, hide and palette controls as tracks',()=>{
+ assert.match(app,/actions\.append\(reorder,hide,colorButton\);\n    const heightControls=element\('div','','track-height-controls'\);\n    heightControls\.hidden=!showTrackHeightButtons;\n    const decrease=element\('button','−','track-height-decrease'\)[^\n]*\n[^\n]*decrease\.disabled=lines<=1;/,'groups use the track action strip and height buttons');
+ assert.match(app,/header\.append\(toggle,actions,heightControls,resize\);/);
+ assert.match(app,/colorButton\.onclick=e=>\{e\.stopPropagation\(\);openTrackGroupSettings\(id\);\};/,'the palette opens the group settings dialog');
+ for(const id of ['trackGroupSettingsDialog','trackGroupSettingsName','trackGroupSettingsEmoji','trackGroupSettingsColor','trackGroupSettingsFollow','trackGroupSettingsStyle','trackGroupSettingsDelete'])assert.ok(html.includes(`id="${id}"`),id);
+ assert.match(app,/hide\.setAttribute\('aria-pressed',String\(isHidden\)\);/);
+ // Hide toggles like a track's: hide the group's tracks, then unhide them.
+ const c={hiddenTracks:new Set(['dm:9']),trackKey:(k,i)=>`${k}:${i}`,persistHiddenTracks(){},timeline(){},refreshPlaybackQueue(){}};
+ vm.createContext(c);vm.runInContext(fnSource('trackGroupHidden')+fnSource('hideTrackGroup'),c);
+ const items=[{kind:'channel',id:1},{kind:'dm',id:2}];
+ c.hideTrackGroup(items);assert.deepEqual([...c.hiddenTracks].sort(),['channel:1','dm:2','dm:9']);assert.equal(c.trackGroupHidden(items),true);
+ c.hideTrackGroup(items);assert.deepEqual([...c.hiddenTracks],['dm:9']);assert.equal(c.trackGroupHidden(items),false);
 });
