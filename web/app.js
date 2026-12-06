@@ -291,13 +291,14 @@ function storedAppearance(savedTheme,savedScheme,legacyChoice) {
   return {theme:appearanceThemes.includes(savedTheme)||customAppearance(savedTheme)?savedTheme:legacy.theme,scheme:colorSchemes.includes(savedScheme)||customAppearance(savedScheme)?savedScheme:legacy.scheme};
 }
 let themeStyle='leaf', colorScheme='field-dark';
-let showBottomComposer=true, singleClickEnabled=true, doubleClickEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
+let showBottomComposer=true, singleClickEnabled=true, doubleClickEnabled=true, zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
 try {
   showBottomComposer=localStorage.getItem('showBottomComposer')!=='off';
   showTrackHeightButtons=localStorage.getItem('showTrackHeightButtons')==='on';
   messageStacking=localStorage.getItem('messageStacking')==='grouped'?'grouped':'individual';
   singleClickEnabled=localStorage.getItem('singleClickEnabled')!=='off';
   doubleClickEnabled=localStorage.getItem('doubleClickEnabled')!=='off';
+  zoomArrowsEnabled=localStorage.getItem('zoomArrowsEnabled')!=='off';
   hideChannelNamesMobile=localStorage.getItem('hideChannelNamesMobile')==='on';
 } catch {}
 try {
@@ -2200,7 +2201,7 @@ if(typeof ResizeObserver==='function')new ResizeObserver(()=>positionRulerClock(
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
 const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionEnlarge=$('messageActionEnlarge');
-const timelineReplyDrafts=new Map();
+const timelineReplyDrafts=new Map(),messageActionsHome=$('messageActionsBubble').parentElement;
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
 // Icon and text ink for the actions bubble follows the colour actually painted behind it, not the track colour.
 let colorProbe=null;
@@ -2248,31 +2249,40 @@ function showMessageActionsBubble(message,clip){
   actionBubbleMessage=message;
   actionBubbleAnchor=clip;
   const bubble=$('messageActionsBubble'),rect=clip.getBoundingClientRect();
+  // Over the enlarged message the bubble must sit in the modal dialog's top layer, so it moves in there (and back out after).
+  const zoom=$('messageZoomDialog'),inZoom=zoom.open,host=inZoom?zoom:messageActionsHome;
+  if(bubble.parentElement!==host)host.append(bubble);
   bubble.style.cssText='';
   const invite=/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''));
+  const buttons=inZoom?[messageActionCopy,messageActionReply,messageActionFavorite]:[messageActionCopy,messageActionReply,messageActionFavorite,messageActionEnlarge];
   bubble.classList.toggle('has-invite',invite); // a class rather than :has(), which Safari before 15.4 drops
   if(invite){
     const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
-    renderInviteText(body,message[3]);actions.append(messageActionCopy,messageActionReply,messageActionFavorite,messageActionEnlarge);bubble.replaceChildren(body,actions);
-  }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite,messageActionEnlarge);
+    renderInviteText(body,message[3]);actions.append(...buttons);bubble.replaceChildren(body,actions);
+  }else bubble.replaceChildren(...buttons);
   const favourite=isFavoriteMessage(message);messageActionFavorite.setAttribute('aria-label',favourite?'Unfavourite':'Favourite');messageActionFavorite.title=favourite?'Unfavourite':'Favourite';
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
   styleMessageActionsForTrack(message,bubble);
   bubble.hidden=false;
   inkMessageActionsByBackground(bubble);
-  bubble.style.left=`${window.scrollX+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
-  bubble.style.top=`${window.scrollY+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
+  if(inZoom)bubble.style.setProperty('position','fixed');
+  const scrollX=inZoom?0:window.scrollX,scrollY=inZoom?0:window.scrollY;
+  bubble.style.left=`${scrollX+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
+  bubble.style.top=`${scrollY+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
 }
 messageActionFavorite.onclick=()=>{
   if(!actionBubbleMessage)return;
   const message=actionBubbleMessage;toggleFavoriteMessage(message);
   if(mode==='chat')chat();else timeline();
+  if($('messageZoomDialog').open){renderMessageZoom();showMessageActionsBubble(message,actionBubbleAnchor||$('messageZoomBubble'));return;}
   const freshAnchor=[...$('board').querySelectorAll('.clip')].find(clip=>clip.messages?.includes(message));
   // Re-showing the bubble also relabels the button from the message's new favourite state.
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
 };
 // Enlarge shows the message as one big bubble in large type; swiping (or the arrows) steps through the same channel.
-let zoomMessage=null,zoomSwipe=null;
+let zoomMessage=null,zoomSwipe=null,zoomHoldTimer=0;
+// Pressing and holding the enlarged message opens Copy/Reply/Favourite for it (without the Enlarge button).
+function showMessageZoomActions(){if(zoomMessage)showMessageActionsBubble(zoomMessage,$('messageZoomBubble'));}
 function messageZoomPosition(messages,current){
   if(!current)return '';
   const list=messages.filter(m=>m[0]===current[0]);
@@ -2305,6 +2315,7 @@ function renderMessageZoom(direction=0){
   renderInviteText($('messageZoomBody'),text);
   styleMessageZoomBubble(message,bubble);
   if($('messageZoomDialog').open)bubble.style.setProperty('color',readableInk(...paintedBackground(bubble)));
+  $('messageZoomDialog').classList.toggle('no-arrows',!zoomArrowsEnabled);
   $('messageZoomPrevious').disabled=!readerAdjacentMessage(data,message,-1);
   $('messageZoomNext').disabled=!readerAdjacentMessage(data,message,1);
   bubble.scrollTop=0;
@@ -2330,6 +2341,8 @@ function navigateMessageZoom(direction){
 }
 function closeMessageZoom(){
   const dialog=$('messageZoomDialog');
+  clearTimeout(zoomHoldTimer);zoomHoldTimer=0;
+  if(dialog.contains($('messageActionsBubble')))closeMessageActionsBubble();
   if(dialog.open)dialog.close();
   zoomMessage=null;zoomSwipe=null;
 }
@@ -2337,19 +2350,29 @@ messageActionEnlarge.onclick=()=>{if(actionBubbleMessage)openMessageZoom(actionB
 $('messageZoomClose').onclick=()=>closeMessageZoom();
 $('messageZoomPrevious').onclick=()=>navigateMessageZoom(-1);
 $('messageZoomNext').onclick=()=>navigateMessageZoom(1);
-$('messageZoomDialog').addEventListener('cancel',e=>{e.preventDefault();closeMessageZoom();});
+$('messageZoomDialog').addEventListener('cancel',e=>{e.preventDefault();if(!$('messageActionsBubble').hidden&&$('messageZoomDialog').contains($('messageActionsBubble')))closeMessageActionsBubble();else closeMessageZoom();});
 $('messageZoomDialog').addEventListener('click',e=>{if(e.target===$('messageZoomDialog'))closeMessageZoom();});
 $('messageZoomDialog').addEventListener('keydown',e=>{
   if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();navigateMessageZoom(e.key==='ArrowRight'?1:-1);}
 });
-$('messageZoomBubble').addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse')zoomSwipe={id:e.pointerId,x:e.clientX,y:e.clientY};});
+$('messageZoomBubble').addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  zoomSwipe={id:e.pointerId,x:e.clientX,y:e.clientY,touch:e.pointerType!=='mouse'};
+  clearTimeout(zoomHoldTimer);
+  zoomHoldTimer=window.setTimeout(()=>{zoomHoldTimer=0;zoomSwipe=null;window.getSelection?.()?.removeAllRanges();showMessageZoomActions();},500);
+});
+$('messageZoomBubble').addEventListener('pointermove',e=>{
+  if(zoomSwipe?.id===e.pointerId&&zoomHoldTimer&&Math.hypot(e.clientX-zoomSwipe.x,e.clientY-zoomSwipe.y)>10){clearTimeout(zoomHoldTimer);zoomHoldTimer=0;}
+});
+$('messageZoomBubble').addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;showMessageZoomActions();});
 $('messageZoomBubble').addEventListener('pointerup',e=>{
-  if(zoomSwipe?.id!==e.pointerId)return;
+  clearTimeout(zoomHoldTimer);zoomHoldTimer=0;
+  if(zoomSwipe?.id!==e.pointerId||!zoomSwipe.touch){zoomSwipe=null;return;}
   const direction=readerSwipeDirection(e.clientX-zoomSwipe.x,e.clientY-zoomSwipe.y);
   zoomSwipe=null;
   if(direction)navigateMessageZoom(direction);
 });
-$('messageZoomBubble').addEventListener('pointercancel',()=>{zoomSwipe=null;});
+$('messageZoomBubble').addEventListener('pointercancel',()=>{zoomSwipe=null;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;});
 messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(String(actionBubbleMessage[3]??''));else{const a=document.createElement('textarea');a.value=String(actionBubbleMessage[3]??'');a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.append(a);try{a.select();if(!document.execCommand('copy'))throw Error('copy failed');}finally{a.remove();}}closeMessageActionsBubble();}catch{}};
 // Grow with the text instead of scrolling; only past the viewport height does a scroll bar appear.
 // The actions bubble is placed while it holds only the buttons; the reply box is wider and grows, so pull it back on screen.
@@ -2372,6 +2395,7 @@ messageActionReply.onclick=()=>{
   const message=actionBubbleMessage,rect=$('messageActionsBubble').getBoundingClientRect();
   const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   closeMessageActionsBubble();
+  if($('messageZoomDialog').open)closeMessageZoom();
   openTimelineComposer(message[0],{clientX:rect.left-8,clientY:rect.top-8},{text:initial.text,autoPrefix:initial.autoPrefix,draftKey:messageKey(message)});
 };
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
@@ -3313,6 +3337,8 @@ $('trackLayoutFile').onchange=async()=>{
 $('showCollapsedGroupMessages').checked=showCollapsedGroupMessages;
 $('showCollapsedGroupMessages').onchange=()=>{setShowCollapsedGroupMessages($('showCollapsedGroupMessages').checked);timeline();refreshPlaybackQueue();};
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};
+$('zoomArrowsEnabled').checked=zoomArrowsEnabled;
+$('zoomArrowsEnabled').onchange=()=>{zoomArrowsEnabled=$('zoomArrowsEnabled').checked;$('messageZoomDialog').classList.toggle('no-arrows',!zoomArrowsEnabled);try{localStorage.setItem('zoomArrowsEnabled',zoomArrowsEnabled?'on':'off');}catch{}};
 for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClickEnabled','doubleClickEnabled']]) {
   $(id).checked=key==='singleClickEnabled'?singleClickEnabled:doubleClickEnabled;
   $(id).onchange=()=>{if(key==='singleClickEnabled')singleClickEnabled=$(id).checked;else doubleClickEnabled=$(id).checked;try{localStorage.setItem(key,$(id).checked?'on':'off');}catch{};};

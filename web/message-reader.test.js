@@ -60,13 +60,27 @@ test('channel reply mentions the sender without losing draft; DM reply stays pri
 });
 test('actions bubble enlarges a message into a large swipeable bubble scoped to its channel',()=>{
  for(const id of ['messageActionEnlarge','messageZoomDialog','messageZoomBubble','messageZoomBody','messageZoomPrevious','messageZoomNext','messageZoomClose']) assert.match(html,new RegExp(`id="${id}"`));
- assert.match(app,/replaceChildren\(messageActionCopy,messageActionReply,messageActionFavorite,messageActionEnlarge\)/);
+ assert.match(app,/inZoom\?\[messageActionCopy,messageActionReply,messageActionFavorite\]:\[messageActionCopy,messageActionReply,messageActionFavorite,messageActionEnlarge\]/);
  assert.match(app,/messageActionEnlarge\.onclick=\(\)=>\{if\(actionBubbleMessage\)openMessageZoom\(actionBubbleMessage\);\}/);
  const nav=app.slice(app.indexOf('function navigateMessageZoom('),app.indexOf('function closeMessageZoom('));
  assert.match(nav,/readerAdjacentMessage\(data,zoomMessage,direction\)/);
  assert.match(app,/readerSwipeDirection\(e\.clientX-zoomSwipe\.x,e\.clientY-zoomSwipe\.y\)/);
  assert.match(html,/\.message-zoom-bubble p\{[^}]*font-size:clamp\(/);
  const position=load('messageZoomPosition');
- const a=[1,20,'A','a',10],b=[1,20,'B','b',11],c=[1,30,'C','c',12],other=[2,21,'X','x',13];
- assert.equal(position([c,other,b,a],b),'2 of 3');assert.equal(position([c,other,b,a],other),'1 of 1');
+ const news='NEWS\n\nROGUE REPEATER UPDATE 🚨 \n\nBreaking news! One of the prime suspects in the case of the Rogue Repeater has been switched';
+ const a=[1,20,'A','a',10],b=[1,20,'Reporter',news,11],c=[1,30,'C','c',12],other=[2,21,'X','x',13];
+ assert.equal(position([c,other,b,a],b),'2 of 3');
+ assert.equal(load('readerAdjacentMessage')([c,other,b,a],b,1),c);assert.equal(position([c,other,b,a],other),'1 of 1');
+});
+test('enlarged message arrows are a saved option and press-and-hold opens the actions without Enlarge',()=>{
+ assert.match(html,/id="zoomArrowsEnabled" type="checkbox" checked/);
+ assert.match(app,/zoomArrowsEnabled=localStorage\.getItem\('zoomArrowsEnabled'\)!=='off'/);
+ assert.match(html,/\.message-zoom\.no-arrows \.message-zoom-stage>button\{display:none!important\}/);
+ assert.match(app,/classList\.toggle\('no-arrows',!zoomArrowsEnabled\)/);
+ assert.match(app,/zoomHoldTimer=window\.setTimeout\(\(\)=>\{[^}]*showMessageZoomActions\(\);\},500\)/);
+ assert.match(app,/messageZoomBubble'\)\.addEventListener\('contextmenu'/);
+ const show=app.slice(app.indexOf('function showMessageActionsBubble('),app.indexOf('messageActionFavorite.onclick='));
+ assert.match(show,/inZoom=zoom\.open,host=inZoom\?zoom:messageActionsHome/);
+ const reply=app.slice(app.indexOf('messageActionReply.onclick='));
+ assert.match(reply,/if\(\$\('messageZoomDialog'\)\.open\)closeMessageZoom\(\);\n  openTimelineComposer/);
 });
