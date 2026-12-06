@@ -1170,13 +1170,20 @@ function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMess
 }
 // Double-clicking a track or group emoji opens the same settings as its palette button. A click on the
 // emoji waits out the double-click window before its usual action, because that action can redraw the
-// label and a second click would then land on a new element and never count as a double-click.
-let trackEmojiClickTimer=0;
+// label and a second click would then land on a new element. A second click on the same emoji while
+// the first is still waiting counts as the double-click: timing it here rather than reading the click
+// count works the same for mouse, touch and older browsers (iOS Safari does not count taps).
+let trackEmojiPending=null;
 function trackEmojiClick(e,single,double){
-  if(!e.target?.closest?.('.track-emoji')){single();return;}
-  clearTimeout(trackEmojiClickTimer);trackEmojiClickTimer=0;
-  if(e.detail>1){e.stopPropagation?.();window.getSelection?.()?.removeAllRanges();double();return;}
-  trackEmojiClickTimer=setTimeout(()=>{trackEmojiClickTimer=0;single();},300);
+  const emoji=e.target?.closest?.('.track-emoji');
+  if(!emoji){single();return;}
+  const pending=trackEmojiPending;
+  if(pending){clearTimeout(pending.timer);trackEmojiPending=null;}
+  if(pending?.emoji===emoji){e.preventDefault?.();e.stopPropagation?.();window.getSelection?.()?.removeAllRanges();double();return;}
+  // A click on another emoji first finishes the one still waiting.
+  pending?.single();
+  const state={emoji,single,timer:setTimeout(()=>{if(trackEmojiPending===state)trackEmojiPending=null;single();},300)};
+  trackEmojiPending=state;
 }
 // Group labels follow the channel label setting: an emoji alone, the emoji and name, or the name alone.
 function fillTrackGroupLabel(toggle,group,collapsed) {
