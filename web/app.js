@@ -2877,6 +2877,48 @@ $('timelineGridLines').onchange=()=>{timelineGridLines=$('timelineGridLines').ch
 $('rulerPlayheadClock').checked=rulerPlayheadClock;
 $('rulerPlayheadClock').onchange=()=>{rulerPlayheadClock=$('rulerPlayheadClock').checked;try{localStorage.setItem('rulerPlayheadClock',rulerPlayheadClock?'on':'off');}catch{}syncCollapseControlPlacement();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
+// Track layout export/import: the saved track order, visibility, colours, heights and groups,
+// plus the channel-column display options, as a JSON file. Importing replaces those settings
+// (anything the file leaves out returns to its default) and reloads, so every value passes
+// through the same validation as when it is read at start-up.
+const TRACK_LAYOUT_FORMAT='farscape-track-layout';
+const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_STORAGE,TRACK_HEIGHT_LINES_STORAGE,TRACK_HEIGHT_OVERRIDES_STORAGE,ADDED_TRACKS_STORAGE,
+  TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE,COLLAPSED_GROUP_MESSAGES_STORAGE,
+  'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
+let trackLayoutImportReloading=false;
+function trackLayoutExport(storage=localStorage){
+  const settings={};
+  for(const key of TRACK_LAYOUT_KEYS){const value=storage.getItem(key);if(value!==null)settings[key]=value;}
+  return {format:TRACK_LAYOUT_FORMAT,version:1,exported:new Date().toISOString(),settings};
+}
+function parseTrackLayout(text){
+  let parsed;try{parsed=JSON.parse(text);}catch{throw new Error('The file is not valid JSON.');}
+  if(!parsed || parsed.format!==TRACK_LAYOUT_FORMAT || parsed.version!==1 || !parsed.settings || typeof parsed.settings!=='object' || Array.isArray(parsed.settings))
+    throw new Error('The file is not a Farscape track layout.');
+  const settings={};
+  for(const key of TRACK_LAYOUT_KEYS)if(typeof parsed.settings[key]==='string' && parsed.settings[key].length<=1000000)settings[key]=parsed.settings[key];
+  return settings;
+}
+function applyTrackLayout(settings,storage=localStorage){
+  for(const key of TRACK_LAYOUT_KEYS){if(Object.hasOwn(settings,key))storage.setItem(key,settings[key]);else storage.removeItem(key);}
+}
+$('trackLayoutExport').onclick=()=>{
+  persistTrackOrder();persistTrackGroups();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}
+  let layout;try{layout=trackLayoutExport();}catch{$('trackLayoutStatus').textContent='The layout could not be read from this browser’s storage.';return;}
+  const url=URL.createObjectURL(new Blob([JSON.stringify(layout,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download=`farscape-track-layout-${new Date().toISOString().slice(0,10)}.json`;
+  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  $('trackLayoutStatus').textContent='Layout exported.';
+};
+$('trackLayoutImport').onclick=()=>$('trackLayoutFile').click();
+$('trackLayoutFile').onchange=async()=>{
+  const file=$('trackLayoutFile').files[0];$('trackLayoutFile').value='';if(!file)return;
+  let settings;
+  try{settings=parseTrackLayout(await file.text());}catch(err){$('trackLayoutStatus').textContent=`Import failed: ${err.message}`;return;}
+  if(!confirm('Replace the current track order, colours, heights, hidden tracks and groups with this layout? The page will reload.'))return;
+  try{applyTrackLayout(settings);}catch{$('trackLayoutStatus').textContent='Import failed: the layout could not be saved in this browser.';return;}
+  trackLayoutImportReloading=true;location.reload();
+};
 $('showCollapsedGroupMessages').checked=showCollapsedGroupMessages;
 $('showCollapsedGroupMessages').onchange=()=>{setShowCollapsedGroupMessages($('showCollapsedGroupMessages').checked);timeline();refreshPlaybackQueue();};
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};
@@ -2893,7 +2935,7 @@ $('timeFormat').value=timeFormat;
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };
 $('transport').onchange=transport;
 window.addEventListener('storage',refreshConversationPreferences);
-window.addEventListener('beforeunload',()=>{persistTrackOrder();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}});
+window.addEventListener('beforeunload',()=>{if(trackLayoutImportReloading)return;persistTrackOrder();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}});
 $('settingsClose').onclick=()=> $('radio').close();
 $('radioButton').onclick=()=>{ for (const el of $('radio').querySelectorAll('[data-edited]')) delete el.dataset.edited; $('radio').showModal(); transport(); refresh(); selectSettingsPage($('radio').dataset.page && !hardwareSettingsPage($('radio').dataset.page)?$('radio').dataset.page:(radioReady?($('radio').dataset.page||'radio'):'connection')); };
 function command(id,op,fields=()=>({})) {
