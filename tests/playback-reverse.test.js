@@ -17,7 +17,8 @@ function harness(speed,{cue=100,playhead=cue,data}={}){
 test('speed box runs from full reverse to 128x with Jump last',()=>{
  const values=[...html.match(/<select id="playbackSpeed"[^]*?<\/select>/)[0].matchAll(/value="([^"]+)"/g)].map(m=>m[1]);
  assert.deepEqual(values,['-128','-64','-32','-16','-8','-4','-2','-1','1','2','4','8','16','32','64','128','jump']);
- assert.match(html,/<option value="jump" selected>Jump<\/option><\/select>/,'the box starts on Jump, matching the default speed');
+ assert.match(html,/<option value="1" selected>1×<\/option>/,'the box starts on 1×, matching the default speed');assert.match(source,/let playbackSpeed='1',/);
+ assert.doesNotMatch(html,/× reverse/,'negative speeds need no “reverse” label');
  assert.deepEqual([...harness('1').ctx.PLAYBACK_SPEEDS],values,'J / L step through the same order as the box');
 });
 test('reverse playback walks back from the cue through earlier messages and stops at the first',()=>{

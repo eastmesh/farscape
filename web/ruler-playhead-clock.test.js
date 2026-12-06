@@ -17,7 +17,7 @@ function tree(id){
 test('playhead clock moves to the ruler only when enabled and the toolbar is collapsed',()=>{
  const code=app.slice(app.indexOf('let rulerPlayheadClock=false;'),app.indexOf('let actionBubbleMessage='));
  const node=tree;
- const transport=tree('transport'),clock=tree('playheadClock'),home=tree('previousMessage'),speed=tree('playbackSpeed'),host=tree('host');transport.append(speed,clock,home);
+ const transport=tree('transport'),clock=tree('playheadClock'),home=tree('previousMessage'),speed=tree('playbackSpeed'),host=tree('host');transport.append(clock,home,speed);
  const classes=new Set(),values=new Map(),timeline=node('timeline'),board=node('board');
  board.clientWidth=1000;board.clientLeft=0;board.clientTop=0;const ruler={offsetHeight:44};board.querySelector=sel=>sel==='.row:first-child'?ruler:null;
  const ctx={localStorage:{getItem:k=>values.get(k)??null},$:id=>({playheadClock:clock,previousMessage:home,playbackSpeed:speed,timeline,board})[id],element:(t,x,c)=>tree(c),window:{addEventListener(){}},
@@ -25,7 +25,7 @@ test('playhead clock moves to the ruler only when enabled and the toolbar is col
  vm.createContext(ctx);vm.runInContext(code+';this.set=v=>rulerPlayheadClock=v;',ctx);
  classes.add('toolbar-collapsed');ctx.syncRulerPlayheadClock(host);assert.equal(clock.parentElement,transport,'off by default');
  ctx.set(true);ctx.syncRulerPlayheadClock(host);assert.equal(clock.parentElement.id,'ruler-clock-slot');assert.equal(timeline.lastElementChild,clock.parentElement);assert.equal(clock.parentElement.style.left,'500px','centred over the visible board');assert.equal(clock.parentElement.style.top,'22px','vertically centred on the ruler');assert.ok(classes.has('ruler-playhead-clock'));
- classes.delete('toolbar-collapsed');ctx.syncRulerPlayheadClock(host);assert.equal(clock.parentElement,transport);assert.deepEqual(transport.children.map(c=>c.id),['playbackSpeed','playheadClock','previousMessage'],'back beside the transport buttons');assert.ok(!classes.has('ruler-playhead-clock'));
+ classes.delete('toolbar-collapsed');ctx.syncRulerPlayheadClock(host);assert.equal(clock.parentElement,transport);assert.deepEqual(transport.children.map(c=>c.id),['playheadClock','previousMessage','playbackSpeed'],'back beside the transport buttons');assert.ok(!classes.has('ruler-playhead-clock'));
  values.set('rulerPlayheadClock','on');const ctx2={...ctx};vm.createContext(ctx2);vm.runInContext(code,ctx2);assert.equal(vm.runInContext('rulerPlayheadClock',ctx2),true,'restores the saved choice');
 });
 
@@ -40,7 +40,7 @@ test('ruler clock option is in Display settings and keeps clock styles on the ru
 test('the toolbar clock sits left or right of the transport buttons, and the choice is saved',()=>{
  const code=app.slice(app.indexOf('let rulerPlayheadClock=false;'),app.indexOf('function syncRulerPlayheadClock('));
  const transport=tree('transport'),speed=tree('playbackSpeed'),clock=tree('playheadClock'),keys=['previousMessage','stopPlayback','playToggle','nextMessage','latest'].map(tree);
- transport.append(speed,clock,...keys);
+ transport.append(clock,...keys,speed);
  const values=new Map([['playheadClockSide','right']]);
  const ctx={localStorage:{getItem:k=>values.get(k)??null},$:id=>({playheadClock:clock,previousMessage:keys[0],playbackSpeed:speed})[id]};
  vm.createContext(ctx);vm.runInContext(code+';this.side=v=>playheadClockSide=v;',ctx);
@@ -48,7 +48,7 @@ test('the toolbar clock sits left or right of the transport buttons, and the cho
  ctx.placePlayheadClockHome();
  assert.deepEqual(transport.children.map(c=>c.id),['previousMessage','stopPlayback','playToggle','nextMessage','latest','playheadClock','playbackSpeed']);
  ctx.side('left');ctx.placePlayheadClockHome();
- assert.deepEqual(transport.children.map(c=>c.id),['playbackSpeed','playheadClock','previousMessage','stopPlayback','playToggle','nextMessage','latest']);
+ assert.deepEqual(transport.children.map(c=>c.id),['playheadClock','previousMessage','stopPlayback','playToggle','nextMessage','latest','playbackSpeed'],'speed stays on the right');
  assert.equal(transport.dataset.clockSide,'left');
  assert.match(html,/data-settings-page="display"[\s\S]*?<select id="playheadClockSide"><option value="left">Left of the transport buttons<\/option><option value="right">Right of the transport buttons<\/option><\/select>/);
  assert.match(app,/localStorage\.setItem\('playheadClockSide',playheadClockSide\)/);

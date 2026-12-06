@@ -245,7 +245,7 @@ let data = [
 const MIN_TIME_SPAN=60, MAX_TIME_SPAN=86400;
 let mode = 'timeline', start = 0, span = 600, latest = 600, selected = null, followLive = true, liveTrack = false, liveFrame = 0, liveLastSecond = -1, liveMarkerFraction = .5;
 let cueTime=null, cueMessageKey=null, playheadTime=null, playbackRunning=false, playbackQueue=[], playbackIndex=-1, playbackTimer=0;
-let playbackSpeed='jump', playbackClockAt=0, playbackClockTime=0, playbackRulerFrame=0;
+let playbackSpeed='1', playbackClockAt=0, playbackClockTime=0, playbackRulerFrame=0;
 let timedPlaybackLayout=null, timelinePanLayout=null;
 const drafts = ['', '', ''];
 const element = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el; };
@@ -2151,14 +2151,14 @@ let rulerPlayheadClock=false;
 try{rulerPlayheadClock=localStorage.getItem('rulerPlayheadClock')==='on';}catch{}
 const playheadClockButton=$('playheadClock'),playheadClockHome=$('previousMessage');
 // In the toolbar the clock sits beside the transport buttons, on the left or the right (Display settings),
-// with the speed selector on its outer side: [speed][clock] ◀◀ ■ ▶ ▶▶ ⏭  or  ◀◀ ■ ▶ ▶▶ ⏭ [clock][speed].
+// and the speed selector always on the far right: [clock] ◀◀ ■ ▶ ▶▶ ⏭ [speed]  or  ◀◀ ■ ▶ ▶▶ ⏭ [clock][speed].
 let playheadClockSide='left';
 try{if(localStorage.getItem('playheadClockSide')==='right')playheadClockSide='right';}catch{}
 function placePlayheadClockHome(){
   const group=playheadClockHome.parentElement,speed=$('playbackSpeed');
   if(!group)return;
   if(playheadClockSide==='right'){if(group.lastElementChild!==speed || speed.previousElementSibling!==playheadClockButton)group.append(playheadClockButton,speed);}
-  else if(group.firstElementChild!==speed || speed.nextElementSibling!==playheadClockButton)group.prepend(speed,playheadClockButton);
+  else {if(group.firstElementChild!==playheadClockButton)group.prepend(playheadClockButton);if(group.lastElementChild!==speed)group.append(speed);}
   group.dataset.clockSide=playheadClockSide;
 }
 let rulerClockSlot=null;
