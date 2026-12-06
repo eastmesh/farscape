@@ -435,6 +435,14 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             "reset" if confirmed(&value,"RESET") => {app.factory_reset();Ok(())}
             "reboot" if confirmed(&value,"REBOOT") => {app.reboot();Ok(())}
+            "remove-contact" => (|| {
+                let id = value["destination"].as_u64().ok_or("Select a contact")?;
+                let key = ids.iter().find(|(_,i)| **i as u64==id).map(|(k,_)|*k).ok_or("Unknown contact")?;
+                let ChatKey::Contact(pk) = key else { return Err("Select a contact") };
+                let contact = app.contact(&pk).filter(|c|contact_kind(c.kind).is_some()).ok_or("Contact unavailable")?;
+                if !confirmed(&value,"REMOVE") {return Err("Contact removal requires confirmation");}
+                let name = contact.name.clone(); app.remove_contact(pk,&name); Ok(())
+            })(),
             "telemetry" => {app.request_self_telemetry();Ok(())}
             "diagnostics" => {reply(req,200,json!({"telemetry":app.self_telemetry,"console":app.cli_log}));continue;}
             "cli" if app.device.as_ref().is_some_and(|d|d.fw_ver>=14) && !text("command").trim().is_empty() && text("command").len()<=120 && !text("command").contains(['\0','\r','\n']) => {app.run_cli(text("command"));Ok(())}

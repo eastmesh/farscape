@@ -2068,7 +2068,8 @@ async function openChannelSettings(id,name,kind='channel'){
   const identity=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id)||null;
   const key=identity?(kind==='channel'?identity:`${kind}:${identity}`):null;
   const target=channelSettingsTarget={id,key,kind,identity,name,record:null};
-  $('channelSettingsDelete').hidden=!(kind==='channel' && radioReady && channelSlots.has(id));$('channelSettingsDelete').disabled=false;
+  $('channelSettingsDelete').hidden=!(radioReady && (kind==='channel'?channelSlots.has(id):contacts.get(id)?.kind===kind));$('channelSettingsDelete').disabled=false;
+  $('channelSettingsDelete').textContent=`Remove ${kind==='channel'?'channel':kind==='room'?'room':'contact'} from radio`;
   $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance and sound':'Direct message appearance and sound';
   $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=false);channelSoundRemovePending=false;
   $('channelSettingsName').textContent=name;$('channelSettingsEmoji').value='';$('channelSettingsColor').value=trackColor(kind,id);$('channelSettingsColor').disabled=kind!=='channel'&&!identity;
@@ -2087,13 +2088,20 @@ async function openChannelSettings(id,name,kind='channel'){
   }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to load sound settings: ${error.message||error}`;}
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
-// Removing a channel from the radio asks once more in a confirmation box; its messages stay in history.
+// Removing a channel, room or contact from the radio asks once more in a confirmation box, then
+// takes its track off the timeline; its messages stay in this session's history.
 $('channelSettingsDelete').onclick=async()=>{
-  const target=channelSettingsTarget;if(!target || target.kind!=='channel' || !channelSlots.has(target.id))return;
+  const target=channelSettingsTarget;if(!target)return;
+  const isChannel=target.kind==='channel';
+  if(isChannel?!channelSlots.has(target.id):contacts.get(target.id)?.kind!==target.kind)return;
   if(!confirm(`Remove ${target.name} from the radio? Its messages stay in history.`))return;
   $('channelSettingsDelete').disabled=true;
-  try{await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE'});if(channelSettingsTarget===target)$('channelSettingsDialog').close();refresh();}
-  catch(error){if(channelSettingsTarget===target){$('channelSettingsStatus').textContent=`Unable to remove the channel: ${error.message||error}`;$('channelSettingsDelete').disabled=false;}}
+  try{
+    if(isChannel)await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE'});
+    else await action('remove-contact',{destination:target.id,confirm:'REMOVE'});
+    if(channelSettingsTarget===target)$('channelSettingsDialog').close();refresh();
+  }
+  catch(error){if(channelSettingsTarget===target){$('channelSettingsStatus').textContent=`Unable to remove ${target.name}: ${error.message||error}`;$('channelSettingsDelete').disabled=false;}}
 };
 $('channelSettingsColor').addEventListener('input',()=>{
   const target=channelSettingsTarget;if(!target)return;

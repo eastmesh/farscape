@@ -4,7 +4,7 @@ const app=fs.readFileSync(__dirname+'/app.js','utf8'),audio=require('./channel-a
 let indexedDB;try{({indexedDB}=require('fake-indexeddb'));}catch{}
 function fixture(store){
  const elements={};function $(id){return elements[id]||(elements[id]={value:'',textContent:'',disabled:false,files:[],addEventListener(){},querySelectorAll(){return []},showModal(){this.open=true},close(){this.open=false}})}
- const ctx={$,contacts:new Map([[1,{kind:'dm'}],[2,{kind:'dm'}]]),contactPreferenceIds:new Map([[1,'alice'],[2,'bob']]),channelPreferenceIds:new Map(),channelEmojis:{},channelSoundModes:{},channelSoundKeys:{},trackColor:()=> '#123456',applyTrackColor(){},window:{ChannelAudio:audio,addEventListener(){}},localStorage:{setItem(){}},channelAudioStore:store,mode:'timeline',timeline(){}};
+ const ctx={$,radioReady:false,channelSlots:new Map(),contacts:new Map([[1,{kind:'dm'}],[2,{kind:'dm'}]]),contactPreferenceIds:new Map([[1,'alice'],[2,'bob']]),channelPreferenceIds:new Map(),channelEmojis:{},channelSoundModes:{},channelSoundKeys:{},trackColor:()=> '#123456',applyTrackColor(){},window:{ChannelAudio:audio,addEventListener(){}},localStorage:{setItem(){}},channelAudioStore:store,mode:'timeline',timeline(){}};
  vm.createContext(ctx);vm.runInContext(app.slice(app.indexOf('let channelSettingsTarget=null'),app.indexOf('function processChannelNotifications(')),ctx);return {ctx,$};
 }
 function storeFixture(){

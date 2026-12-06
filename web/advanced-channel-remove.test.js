@@ -5,12 +5,14 @@ test('advanced channels offer removal from the radio behind a confirmation box',
   assert.match(source,/button\(row,'Remove from radio',async\(\)=>\{if\(confirm\(`Remove \$\{name\} from the radio\?[^`]*`\)\) await queue\('channel',\{slot,remove:true,confirm:'REMOVE'\}\)/);
 });
 
-test('the track settings dialog removes a channel from the radio after a confirmation box',()=>{
+test('the track settings dialog removes any chat type from the radio after a confirmation box',()=>{
   assert.match(html,/<button id="channelSettingsDelete" type="button" hidden>Remove channel from radio<\/button>/);
-  assert.match(source,/\$\('channelSettingsDelete'\)\.hidden=!\(kind==='channel' && radioReady && channelSlots\.has\(id\)\)/);
+  assert.match(source,/\$\('channelSettingsDelete'\)\.hidden=!\(radioReady && \(kind==='channel'\?channelSlots\.has\(id\):contacts\.get\(id\)\?\.kind===kind\)\)/);
+  assert.match(source,/textContent=`Remove \$\{kind==='channel'\?'channel':kind==='room'\?'room':'contact'\} from radio`/);
   const handler=source.slice(source.indexOf("$('channelSettingsDelete').onclick"),source.indexOf("$('channelSettingsColor').addEventListener"));
   assert.match(handler,/if\(!confirm\(`Remove \$\{target\.name\} from the radio\?/);
   assert.match(handler,/action\('channel',\{slot:channelSlots\.get\(target\.id\),remove:true,confirm:'REMOVE'\}\)/);
+  assert.match(handler,/action\('remove-contact',\{destination:target\.id,confirm:'REMOVE'\}\)/);
   assert.match(source,/if\(Number\.isInteger\(ch\.slot\)\)channelSlots\.set\(ch\.id,ch\.slot\)/);
 });
 

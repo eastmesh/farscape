@@ -110,6 +110,8 @@ enum Expect {
     ChannelMsg(ChatKey, u64),
     Login([u8; 32]),
     Reload(String),
+    /// A contact removal: its key, to drop it from the list once the radio confirms, and its name.
+    ContactRemoved([u8; 32], String),
     DeviceRefresh,
     AutoAdd,
     Tuning,
@@ -529,6 +531,10 @@ impl App {
                 self.push(proto::app_start(), Expect::SelfInfo);
             }
             (Expect::Label(l), Frame::Ok) | (Expect::ChannelWrite(_, l), Frame::Ok) => self.toast(format!("{l}: done")),
+            (Expect::ContactRemoved(pk, name), Frame::Ok) => {
+                self.contacts.retain(|c| c.pubkey != pk);
+                self.toast(format!("{name} removed from the radio"));
+            }
             (Expect::Contacts, Frame::EndOfContacts) => {
                 self.note(format!("{} contacts loaded", self.contacts.len()));
             }
@@ -643,6 +649,7 @@ impl App {
             e => {
                 let label = match e {
                     Expect::Label(l) | Expect::Reload(l) => l,
+                    Expect::ContactRemoved(_, name) => format!("Removing {name}"),
                     e => format!("{e:?}"),
                 };
                 self.toast(format!("{label}: {why}"));
@@ -1090,6 +1097,11 @@ impl App {
     }
     pub fn refresh_contacts(&mut self) {
         self.push(proto::get_contacts(0), Expect::Contacts);
+    }
+
+    /// Remove a contact from the radio; it leaves the contact list once the radio confirms.
+    pub fn remove_contact(&mut self, pubkey: [u8; 32], name: &str) {
+        self.push(proto::with_key(proto::CMD_REMOVE_CONTACT, &pubkey), Expect::ContactRemoved(pubkey, name.to_string()));
     }
 
     /// Add a contact to the radio from its public key, then read it back so it appears once stored.

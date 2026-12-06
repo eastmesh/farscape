@@ -21,6 +21,7 @@ pub const CMD_SET_RADIO_PARAMS: u8 = 11;
 pub const CMD_SET_RADIO_TX_POWER: u8 = 12;
 pub const CMD_RESET_PATH: u8 = 13;
 pub const CMD_SET_ADVERT_LATLON: u8 = 14;
+pub const CMD_REMOVE_CONTACT: u8 = 15;
 pub const CMD_REBOOT: u8 = 19;
 pub const CMD_GET_BATT_AND_STORAGE: u8 = 20;
 pub const CMD_DEVICE_QUERY: u8 = 22;
@@ -844,6 +845,14 @@ pub fn decode_lpp(d: &[u8]) -> Vec<(String, String)> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn remove_contact_frame_is_command_15_then_the_public_key() {
+        let key = [7u8; 32];
+        let frame = with_key(CMD_REMOVE_CONTACT, &key);
+        assert_eq!(frame[0], 15);
+        assert_eq!(&frame[1..], &key);
+    }
 
     #[test]
     fn deframer_handles_noise_and_splits() {
