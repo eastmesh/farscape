@@ -37,7 +37,7 @@ test('toolbar controls remain in labeled semantic groups',()=>{
  assert.deepEqual(ids,[
   ['timelineNewChat','showAll'],
   ['trackHeightSlider','singleLineTracks'],
-  ['playheadClock','playheadTimeDisplay','previousMessage','nextMessage','stopPlayback','playToggle','playbackSpeed'],
+  ['playheadClock','playheadTimeDisplay','playToggle','previousMessage','nextMessage','stopPlayback','playbackSpeed'],
   ['followToggle','liveToggle','exitTrackFocus']
  ]);
 });
