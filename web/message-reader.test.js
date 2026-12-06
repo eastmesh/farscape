@@ -12,7 +12,6 @@ function load(name,extra={}) {
 test('message reader is a dialog with scoped navigation and a shared reply host',()=>{
  assert.match(html,/<dialog id="reader"/);
  for(const id of ['readerPrevious','readerNext','readerComposer','readerMessageArea','copyMessage','reply','close']) assert.match(html,new RegExp(`id="${id}"`));
- assert.match(app,/openMessageReader\(b\.renderedMessage\)/);
  assert.match(app,/moveComposerTo\(\$\('readerComposer'\)\)/);
  assert.match(app,/longPressTimer/);
  assert.match(app,/navigator\.clipboard/);
@@ -58,10 +57,12 @@ test('channel reply mentions the sender without losing draft; DM reply stays pri
  assert.deepEqual({...reply('hello','','Maya','dm',false)},{text:'hello',autoPrefix:''});
  assert.deepEqual({...reply('hello','','You','channel',true)},{text:'hello',autoPrefix:''});
 });
-test('actions bubble enlarges a message into a large swipeable bubble scoped to its channel',()=>{
- for(const id of ['messageActionEnlarge','messageZoomDialog','messageZoomBubble','messageZoomBody','messageZoomPrevious','messageZoomNext','messageZoomClose']) assert.match(html,new RegExp(`id="${id}"`));
- assert.match(app,/inZoom\?\[messageActionCopy,messageActionReply,messageActionFavorite\]:\[messageActionCopy,messageActionReply,messageActionFavorite,messageActionEnlarge\]/);
- assert.match(app,/messageActionEnlarge\.onclick=\(\)=>\{if\(actionBubbleMessage\)openMessageZoom\(actionBubbleMessage\);\}/);
+test('double-clicking a timeline message enlarges it into a large swipeable bubble scoped to its channel',()=>{
+ for(const id of ['messageZoomDialog','messageZoomBubble','messageZoomBody','messageZoomPrevious','messageZoomNext']) assert.match(html,new RegExp(`id="${id}"`));
+ assert.equal((app.match(/if\(doubleClickEnabled\)\{[^\n]*?openMessageZoom\(b\.renderedMessage\);/g)||[]).length,2,'dblclick and the second click both open the enlarged bubble');
+ assert.doesNotMatch(app.slice(app.indexOf("b.addEventListener('dblclick'"),app.indexOf('orderedClips.push(b);')),/showMessageActionsBubble|openMessageReader/,'double-click no longer opens the actions bubble or reader');
+ assert.doesNotMatch(html+app,/messageActionEnlarge/,'the actions bubble has no Enlarge button');
+ assert.match(app,/const buttons=\[messageActionCopy,messageActionReply,messageActionFavorite\];/);
  const nav=app.slice(app.indexOf('function navigateMessageZoom('),app.indexOf('function closeMessageZoom('));
  assert.match(nav,/readerAdjacentMessage\(data,zoomMessage,direction\)/);
  assert.match(app,/readerSwipeDirection\(e\.clientX-zoomSwipe\.x,e\.clientY-zoomSwipe\.y\)/);
@@ -83,4 +84,12 @@ test('enlarged message arrows are a saved option and press-and-hold opens the ac
  assert.match(show,/inZoom=zoom\.open,host=inZoom\?zoom:messageActionsHome/);
  const reply=app.slice(app.indexOf('messageActionReply.onclick='));
  assert.match(reply,/if\(\$\('messageZoomDialog'\)\.open\)closeMessageZoom\(\);\n  openTimelineComposer/);
+});
+test('the enlarged message has no header, backdrop or hint, and a click off the bubble closes it',()=>{
+ const dialog=html.slice(html.indexOf('<dialog id="messageZoomDialog"'),html.indexOf('</dialog>',html.indexOf('<dialog id="messageZoomDialog"')));
+ assert.doesNotMatch(dialog,/<header|messageZoomClose|messageZoomChannel|message-zoom-hint/);
+ assert.match(html,/\.message-zoom::backdrop\{background:transparent\}/);
+ assert.match(html,/#messageZoomDialog\.message-zoom\{background:transparent!important;/,'themes cannot paint a background behind it');
+ assert.match(app,/e\.target===\$\('messageZoomDialog'\)\|\|e\.target\.classList\.contains\('message-zoom-stage'\)\)closeMessageZoom\(\)/);
+ assert.match(app,/\$\('messageZoomDialog'\)\.setAttribute\('aria-label',/);
 });
