@@ -62,6 +62,17 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 
 Open `http://<host-ip>:8876/kindle` in a Kindle Paperwhite's browser (or any e-reader) for a read-only timeline. Time runs down the page, eight messages per screen, with large **Earlier** / **Later** / **Latest** buttons, day headings, and markers for quiet gaps. It is plain black-and-white HTML with no JavaScript or animation, so e-ink doesn't flash. Conversation types are shown by border style (solid channel, dashed DM, double room); tap a conversation at the bottom to show only that one. It refreshes when you tap **Refresh**, or every minute if you turn on auto-refresh (only on the latest page, so it never moves you while reading older messages). Times use the host's time zone in 24-hour format. Hidden tracks and colours from the main page are browser-only settings and aren't applied here.
 
+## Browser support
+
+Current Safari, Chrome, Edge, Firefox and Brave get every feature natively. Older browsers back to **iOS/iPadOS 15** (Safari 15.0), and other browsers of that age, get the same features through `web/compat.js`, which detects what is missing and fills it in only there:
+
+- **Dialogs** (settings, search, reader, new chat) use a built-in stand-in where `<dialog>` is missing (Safari before 15.4), with Escape to close, a click-blocking backdrop and focus kept inside.
+- **Theme colours** written with `color-mix()` (Safari before 16.2) are computed in script, so tinted lanes, borders and bubbles keep their colours.
+- **Full-height layouts** track the visible screen height where `dvh` units are missing (Safari before 15.4), so the composer is not hidden behind the toolbar.
+- Small differences remain: keyboard focus rings also show after a tap where `:focus-visible` is missing, `overflow: clip` becomes `hidden`, and scroll chaining and themed scrollbars follow the browser's defaults.
+
+The page records which fallbacks it used in `<html data-compat="…">`. Add `?compat=legacy` to the address to force all of them on a current browser for testing.
+
 ## Themes
 
 Settings → Display has two independent menus. **Theme style** is shape and texture; **Color scheme** is the palette. Any style works with any scheme.

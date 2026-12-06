@@ -21,7 +21,7 @@ test('playhead clock moves to the ruler only when enabled and the toolbar is col
 test('ruler clock option is in Display settings and keeps clock styles on the ruler',()=>{
  assert.match(html,/data-settings-page="display"[\s\S]*?id="rulerPlayheadClock" type="checkbox"/);
  assert.match(html,/\.ruler-clock-slot\{position:absolute;left:50%[^}]*translate\(-50%,-50%\) scale\(var\(--ruler-clock-scale/);
- assert.match(html,/html :is\(#controls,\.ruler-clock-slot\) #playheadClock:has\(#playheadTimeDisplay\[data-clock-style="led"\]\)/);
+ assert.match(html,/html :is\(#controls,\.ruler-clock-slot\) #playheadClock#playheadClock\[data-clock-style="led"\]/);
  assert.match(app,/localStorage\.setItem\('rulerPlayheadClock'/);
  const sync=app.slice(app.indexOf('function syncCollapseControlPlacement('),app.indexOf('let rulerPlayheadClock=false;'));assert.match(sync,/syncRulerPlayheadClock\(host\)/);
 });

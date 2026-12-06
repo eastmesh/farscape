@@ -12,7 +12,7 @@ test('playhead clock falls back to the visible viewport midpoint',()=>{
 test('midpoint follows the exposed lane, without setting a cue or playhead',()=>{
  const lane={clientWidth:550,getBoundingClientRect:()=>({left:140,right:690,width:550}),previousElementSibling:{getBoundingClientRect:()=>({right:140})}};
  const board={clientWidth:372,clientLeft:0,getBoundingClientRect:()=>({left:0}),querySelector:()=>lane};
- const display={textContent:'',dataset:{}},clock={title:'',setAttribute(){}};
+ const display={textContent:'',dataset:{}},clock={title:'',dataset:{},setAttribute(){}};
  const context={start:100,span:600,liveTrack:false,playheadTime:null,cueTime:null,clockLayout:'seconds',playbackClockStyle:'classic',renderStyledPlayhead:(output,text)=>{output.textContent=text;},playheadClockText:t=>String(t),document:{querySelector:()=>({classList:{toggle(){}}})},$:id=>({board,playheadTimeDisplay:display,playheadClock:clock})[id]};
  const functions=app.slice(app.indexOf('function visibleTimeMidpoint()'),app.indexOf('function updatePlaybackMarkers()'));
  runInNewContext(functions+'\nupdateTimeReadout(999);',context);

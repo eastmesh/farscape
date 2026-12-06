@@ -438,6 +438,8 @@ function updateTimeReadout(now=Date.now()/1000) {
   const clockText=playheadClockText(displayTime);
   const output=$('playheadTimeDisplay');
   output.dataset.clockStyle=playbackClockStyle;
+  // Mirrored on the clock button so its face can be styled without :has() (Safari before 15.4).
+  $('playheadClock').dataset.clockStyle=playbackClockStyle;
   if(playbackClockStyle==='classic') delete output.dataset.clockSignature;
   renderStyledPlayhead(output,clockText,clockLayout==='milliseconds');
   const description=isMidpoint?'visible time-range midpoint; no playhead set':'playhead';
@@ -2195,7 +2197,9 @@ function showMessageActionsBubble(message,clip){
   actionBubbleAnchor=clip;
   const bubble=$('messageActionsBubble'),rect=clip.getBoundingClientRect();
   bubble.style.cssText='';
-  if(/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''))){
+  const invite=/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''));
+  bubble.classList.toggle('has-invite',invite); // a class rather than :has(), which Safari before 15.4 drops
+  if(invite){
     const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
     renderInviteText(body,message[3]);actions.append(messageActionCopy,messageActionReply,messageActionFavorite);bubble.replaceChildren(body,actions);
   }else bubble.replaceChildren(messageActionCopy,messageActionReply,messageActionFavorite);
