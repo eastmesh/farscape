@@ -505,10 +505,14 @@ function playbackIndexAfterRebuild(queue,{jump,current,playhead}) {
 function refreshPlaybackQueue() {
   if(!playbackQueue.length) return;
   const jump=playbackSpeed==='jump',current=playbackQueue[playbackIndex]||null;
-  playbackQueue=playbackMessagesFromCue();
-  playbackIndex=playbackIndexAfterRebuild(playbackQueue,{jump,current,playhead:playheadTime});
-  if(playbackRunning && (!playbackQueue.length || (playbackIndex>=playbackQueue.length-1 && (jump || playheadTime>=playbackQueue.at(-1)[1])))) {
-    pausePlayback();$('timelineNotice').textContent='Playback reached the last visible message.';$('timelineNotice').hidden=false;
+  const direction=playbackDirection();
+  playbackQueue=playbackMessagesFromCue(direction,playheadTime);
+  if(direction<0) {
+    playbackIndex=Number.isFinite(playheadTime)?playbackIndexAtPlayhead(playbackQueue,-1,playheadTime):playbackQueue.length-1;
+    if(playbackRunning && (!playbackQueue.length || (playbackIndex<0 && playheadTime<=playbackQueue[0][1]))) playbackEndNotice(-1);
+  } else {
+    playbackIndex=playbackIndexAfterRebuild(playbackQueue,{jump,current,playhead:playheadTime});
+    if(playbackRunning && (!playbackQueue.length || (playbackIndex>=playbackQueue.length-1 && (jump || playheadTime>=playbackQueue.at(-1)[1])))) playbackEndNotice(1);
   }
   syncPlaybackControls();
 }
@@ -873,10 +877,33 @@ function setCuePoint() {
   $('timelineNotice').hidden=true;
   timeline();syncPlaybackControls();
 }
-function playbackMessagesFromCue() {
-  const keys=visibleTrackKeys();
-  return data.filter(m=>keys.has(trackKey(trackKind(m[0]),m[0])) && m[1]>=cueTime)
+// Negative speeds play backwards in time. Jump always steps forwards.
+const PLAYBACK_SPEEDS=['-128','-64','-32','-16','-8','-4','-2','-1','1','2','4','8','16','32','64','128','jump'];
+function playbackDirection(speed=playbackSpeed){return speed!=='jump' && Number(speed)<0?-1:1;}
+let playbackQueueDirection=1;
+// The queue is always in time order. Forwards it holds the messages from the cue (or from an
+// earlier playhead) onwards; backwards it holds those up to the cue (or a later playhead).
+function playbackMessagesFromCue(direction=playbackDirection(),through=cueTime) {
+  const keys=visibleTrackKeys(),edge=Number.isFinite(through)?through:cueTime;
+  const from=direction<0?-Infinity:Math.min(cueTime,edge),to=direction<0?Math.max(cueTime,edge):Infinity;
+  playbackQueueDirection=direction;
+  return data.filter(m=>keys.has(trackKey(trackKind(m[0]),m[0])) && m[1]>=from && m[1]<=to)
     .sort((a,b)=>a[1]-b[1] || (a[4]??0)-(b[4]??0));
+}
+// Forwards, playbackIndex is the last message reached; backwards, it is the next one to reach.
+function playbackIndexAtPlayhead(queue,direction,playhead) {
+  const next=queue.findIndex(m=>direction<0?m[1]>=playhead:m[1]>playhead);
+  return (next<0?queue.length:next)-1;
+}
+// Changing between forward and reverse speeds rebuilds the queue around the playhead.
+function syncPlaybackDirection() {
+  const direction=playbackDirection();
+  if(playbackQueueDirection===direction || !playbackQueue.length) {playbackQueueDirection=direction;return;}
+  playbackQueue=playbackMessagesFromCue(direction,playheadTime);
+  playbackIndex=Number.isFinite(playheadTime)?playbackIndexAtPlayhead(playbackQueue,direction,playheadTime):direction<0?playbackQueue.length-1:-1;
+}
+function playbackEndNotice(direction=playbackDirection()) {
+  pausePlayback();$('timelineNotice').textContent=direction<0?'Playback reached the first visible message.':'Playback reached the last visible message.';$('timelineNotice').hidden=false;
 }
 function showPlaybackMessage(message) {
   playheadTime=message[1];selected=message;
@@ -907,18 +934,20 @@ function moveTimedPlaybackTimeline() {
 function tickTimedPlayback(now=performance.now()) {
   if(!playbackRunning || playbackSpeed==='jump') return;
   playheadTime=playbackClockTime+(now-playbackClockAt)/1000*Number(playbackSpeed);
+  const reverse=playbackDirection()<0;
   let latestMessage=null;
-  while(playbackIndex+1<playbackQueue.length && playbackQueue[playbackIndex+1][1]<=playheadTime) latestMessage=playbackQueue[++playbackIndex];
-  const last=playbackQueue.at(-1);
-  if(last && playheadTime>=last[1]) playheadTime=last[1];
+  if(reverse) while(playbackIndex>=0 && playbackQueue[playbackIndex][1]>=playheadTime) latestMessage=playbackQueue[playbackIndex--];
+  else while(playbackIndex+1<playbackQueue.length && playbackQueue[playbackIndex+1][1]<=playheadTime) latestMessage=playbackQueue[++playbackIndex];
+  const last=reverse?playbackQueue[0]:playbackQueue.at(-1),ended=last && (reverse?playheadTime<=last[1]:playheadTime>=last[1]);
+  if(ended) playheadTime=last[1];
   start=playheadTime-span/2;
   if(latestMessage || !moveTimedPlaybackTimeline()) timeline();
   if(latestMessage){selected=latestMessage;read([latestMessage],latestMessage);}
   updatePlaybackMarkers();
-  if(last && playheadTime>=last[1]) {pausePlayback();$('timelineNotice').textContent='Playback reached the last visible message.';$('timelineNotice').hidden=false;}
+  if(ended) playbackEndNotice(reverse?-1:1);
 }
 function adjustPlaybackSpeed(direction) {
-  const speeds=['jump','1','2','4','8','16'];
+  const speeds=PLAYBACK_SPEEDS;
   let index=speeds.indexOf(playbackSpeed);
   index=Math.max(0,Math.min(speeds.length-1,index+(direction>0?1:-1)));
   playbackSpeed=speeds[index];
@@ -928,6 +957,7 @@ function adjustPlaybackSpeed(direction) {
 }
 function startPlaybackTimer() {
   if(playbackTimer) clearInterval(playbackTimer);
+  syncPlaybackDirection();
   playbackClockTime=playheadTime;playbackClockAt=performance.now();
   playbackTimer=window.setInterval(playbackSpeed==='jump'?advancePlayback:tickTimedPlayback,playbackSpeed==='jump'?2500:50);
 }
@@ -935,9 +965,11 @@ function togglePlayback() {
   if(playbackRunning){pausePlayback();return;}
   if(!Number.isFinite(cueTime)) setCuePoint();
   setFollow(false);
-  if(!playbackQueue.length) playbackQueue=playbackMessagesFromCue();
+  const direction=playbackDirection();
+  if(!playbackQueue.length) playbackQueue=playbackMessagesFromCue(direction);
+  else syncPlaybackDirection();
   if(!playbackQueue.length) {
-    $('timelineNotice').textContent='No visible messages at or after the cue point.';$('timelineNotice').hidden=false;return;
+    $('timelineNotice').textContent=direction<0?'No visible messages at or before the cue point.':'No visible messages at or after the cue point.';$('timelineNotice').hidden=false;return;
   }
   if(playbackSpeed==='jump') {
     if(playbackIndex<0 || playbackIndex>=playbackQueue.length-1) {
@@ -946,6 +978,11 @@ function togglePlayback() {
     }
     if(playbackIndex<0){$('timelineNotice').textContent='No visible messages at or after the cue point.';$('timelineNotice').hidden=false;return;}
     showPlaybackMessage(playbackQueue[playbackIndex]);
+  } else if(direction<0) {
+    if(!Number.isFinite(playheadTime) || (playbackIndex<0 && playheadTime<=playbackQueue[0][1])) {
+      playheadTime=cueTime;playbackQueue=playbackMessagesFromCue(-1);playbackIndex=playbackQueue.length-1;
+      if(!playbackQueue.length){$('timelineNotice').textContent='No visible messages at or before the cue point.';$('timelineNotice').hidden=false;return;}
+    }
   } else {
     if(!Number.isFinite(playheadTime) || (playbackIndex>=playbackQueue.length-1 && playheadTime>=playbackQueue.at(-1)[1])) {playheadTime=cueTime;playbackIndex=-1;}
   }
@@ -1642,8 +1679,8 @@ function updatePlaybackRulerFrame(now=performance.now()) {
     return;
   }
   let time=playbackClockTime+(now-playbackClockAt)/1000*Number(playbackSpeed);
-  const last=playbackQueue.at(-1);
-  if(last) time=Math.min(time,last[1]);
+  if(Number(playbackSpeed)<0){const first=playbackQueue[0];if(first) time=Math.max(time,first[1]);}
+  else {const last=playbackQueue.at(-1);if(last) time=Math.min(time,last[1]);}
   const ruler=$('board').querySelector('.row:first-child .lane');
   if(ruler) syncRulerTicks(ruler,time-span/2);
   playbackRulerFrame=requestAnimationFrame(updatePlaybackRulerFrame);
