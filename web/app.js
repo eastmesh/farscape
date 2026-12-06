@@ -448,6 +448,11 @@ function updatePlaybackMarkers() {
   const board=$('board'),hasCue=Number.isFinite(cueTime),hasPlayhead=Number.isFinite(playheadTime);
   updateTimeReadout();
   board.classList.toggle('has-cue',hasCue);board.classList.toggle('has-playhead',hasPlayhead);
+  const rulerLane=board.querySelector(':scope > .row:first-child .lane');
+  if(rulerLane && !rulerLane.querySelector('.cue-handle')) {
+    const handle=element('span','','cue-handle');handle.title='Cue point · drag along the ruler to move it';handle.setAttribute('aria-hidden','true');
+    rulerLane.append(handle);
+  }
   if(!hasCue && !hasPlayhead) return;
   const lanes=[...board.querySelectorAll('.lane')],widths=lanes.map(lane=>lane.clientWidth);
   for(const [index,lane] of lanes.entries()) {
@@ -831,9 +836,17 @@ function updateMessageNav() {
   $('previousMessage').disabled=!activeTrackJumpMessage(-1);
   $('nextMessage').disabled=!activeTrackJumpMessage(1);
 }
+// Skipping to a message moves the cue point (and the stopped playhead) to it, so play and stop start from there.
+function moveCueToMessage(message) {
+  cueTime=message[1];cueMessageKey=messageKey(message);
+  if(!playbackRunning) playheadTime=cueTime;
+}
 function jumpMessage(direction) {
   const target=activeTrackJumpMessage(direction);
-  if(target) inspect([target],target);
+  if(!target) return;
+  if(playbackRunning) pausePlayback();
+  moveCueToMessage(target);playbackQueue=[];playbackIndex=-1;
+  inspect([target],target);syncPlaybackControls();
 }
 function setRulerPosition(time) {
   if(playbackRunning) pausePlayback();
@@ -943,8 +956,9 @@ function seekPlayback(direction) {
   if(playbackQueue.length && playbackIndex>=0) {
     const target=playbackQueueTrackIndex(direction);
     if(target<0) return;
-    playbackIndex=target;showPlaybackMessage(playbackQueue[target]);
+    playbackIndex=target;moveCueToMessage(playbackQueue[target]);showPlaybackMessage(playbackQueue[target]);
     if(playbackRunning && playbackSpeed!=='jump') {playbackClockTime=playheadTime;playbackClockAt=performance.now();}
+    syncPlaybackControls();
     return;
   }
   jumpMessage(direction);
@@ -1138,6 +1152,8 @@ function fillChannelTrackLabel(title,kind,id,name) {
   const emoji=channelTrackEmoji(kind,id);
   if(!emoji){title.textContent=name;return;}
   const mark=element('span',emoji,'track-emoji');
+  // A class rather than :has(), which older Firefox, Safari and Chrome ignore along with the whole rule.
+  title.classList?.add('has-track-emoji');
   title.replaceChildren(mark);
   if(channelLabelMode==='emoji-name')title.append(` ${name}`);
 }
@@ -1179,6 +1195,15 @@ function fitAutoTrackEmojis(trackRows) {
     }
   }
 }
+// Refit after layout changes that do not redraw the timeline (window resizes) and once late
+// emoji or label fonts arrive: measuring with a fallback font leaves the emoji the wrong size.
+function refitAutoTrackEmojis() {
+  if(channelEmojiSize!=='auto' || mode!=='timeline')return;
+  const board=$('board');if(!board)return;
+  fitAutoTrackEmojis([...board.querySelectorAll('.row[data-track-key] > .lane')].map(lane=>({lane})));
+}
+let autoEmojiRefitFrame=0;
+function scheduleAutoEmojiRefit(){if(autoEmojiRefitFrame)return;autoEmojiRefitFrame=requestAnimationFrame(()=>{autoEmojiRefitFrame=0;refitAutoTrackEmojis();});}
 function stableMessageKey(message){
   if(!message)return '';
   const [id,time,sender,text,messageId]=message;
@@ -2352,6 +2377,14 @@ board.addEventListener('pointerdown', e => {
   }
   const lane = e.target.closest('.lane');
   if (!lane || e.target.closest('button') || e.button !== 0 || drag || reorderDrag || trackResize) return;
+  if(isCueGrab(lane,e)) {
+    e.preventDefault();
+    const rect=lane.getBoundingClientRect();
+    if(playbackRunning) pausePlayback();
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,start,width:lane.clientWidth,laneLeft:rect.left,lane,moved:false,cue:true};
+    board.classList.add('cue-dragging');
+    board.setPointerCapture(e.pointerId);return;
+  }
   const rect=lane.getBoundingClientRect(), markerRight=parseFloat(getComputedStyle(lane).getPropertyValue('--live-marker-right')) || parseFloat(getComputedStyle(board).getPropertyValue('--live-edge-gap')), markerX=rect.right-markerRight;
   if(liveTrack && Math.abs(e.clientX-markerX)<=12) {
     e.preventDefault();
@@ -2409,7 +2442,18 @@ board.addEventListener('pointermove', e => {
     for(const el of reorderDrag.elements) board.insertBefore(el,before);
     return;
   }
-  if (drag?.id !== e.pointerId) return;
+  if(drag?.id===e.pointerId && drag.cue) {
+    e.preventDefault();
+    if(!drag.moved && Math.abs(e.clientX-drag.x)<3) return;
+    drag.moved=true;
+    cueTime=cueTimeAtPointer(drag,e);cueMessageKey=null;playheadTime=cueTime;
+    updatePlaybackMarkers();
+    return;
+  }
+  if(drag?.id!==e.pointerId) {
+    if(!drag && !reorderDrag && !trackResize && e.pointerType==='mouse') board.classList[isCueGrab(e.target.closest?.('.lane'),e)?'add':'remove']('cue-hover');
+    return;
+  }
   const delta = e.clientX - drag.x;
   if(drag.holdTimer && Math.hypot(delta,e.clientY-drag.y)>=5){clearTimeout(drag.holdTimer);drag.holdTimer=0;}
   if(drag.held)return;
@@ -2428,6 +2472,15 @@ board.addEventListener('pointermove', e => {
     state.renderFrame=requestAnimationFrame(()=>{state.renderFrame=0;timeline('pan');});
   }
 });
+// The cue point can be grabbed in the time ruler: on its handle, or within a few pixels of its line.
+function isRulerLane(lane){const row=lane?.parentElement;return !!row && row.parentElement===board && row===board.firstElementChild;}
+function isCueGrab(lane,event) {
+  if(!isRulerLane(lane) || !Number.isFinite(cueTime) || liveTrack) return false;
+  if(event.target?.closest?.('.cue-handle')) return true;
+  const rect=lane.getBoundingClientRect(),x=rect.left+(cueTime-start)/span*lane.clientWidth;
+  return Math.abs(event.clientX-x)<=(event.pointerType==='touch'?16:8);
+}
+function cueTimeAtPointer(state,event){return start+Math.max(0,Math.min(1,(event.clientX-state.laneLeft)/state.width))*span;}
 // The rows of the unit a row belongs to: an ungrouped track alone, or a group bar and its tracks.
 function reorderBlockElements(board,row) {
   const group=row.dataset.trackGroupRow||row.dataset.trackGroup;
@@ -2469,6 +2522,13 @@ function endDrag(e) {
     return;
   }
   if (drag?.id !== e.pointerId) return;
+  if(drag.cue) {
+    const state=drag;drag=undefined;board.classList.remove('cue-dragging');
+    // A plain tap on the handle sets the cue where it was pressed, like any other ruler click.
+    if(e.type==='pointerup') setRulerPosition(cueTimeAtPointer(state,e));
+    else timeline();
+    return;
+  }
   if(drag.holdTimer){clearTimeout(drag.holdTimer);drag.holdTimer=0;}
   if(drag.held){
     if(e.type==='pointerup')board.suppressHoldClickUntil=performance.now()+1000;
@@ -2506,9 +2566,10 @@ for (const type of ['pointerup','pointercancel','lostpointercapture']) board.add
 board.addEventListener('scroll',()=>{if(drag?.holdTimer){clearTimeout(drag.holdTimer);drag.holdTimer=0;}},true);
 board.addEventListener('click',e=>{if(board.suppressHoldClickUntil && performance.now()<=board.suppressHoldClickUntil){board.suppressHoldClickUntil=0;e.preventDefault();e.stopPropagation();}},true);
 $('exitTrackFocus').onclick=()=>{if(focusedTrackKey) toggleTrackFocus(focusedTrackKey);};
+if(document.fonts){document.fonts.addEventListener?.('loadingdone',scheduleAutoEmojiRefit);document.fonts.ready?.then(scheduleAutoEmojiRefit,()=>{});}
 window.addEventListener('resize',()=>{
   if(focusedTrackKey || (mode==='timeline' && window.matchMedia('(max-width:580px)').matches!==lastTrackMobile)) timeline();
-  else if(mode==='timeline') {const ruler=$('board').querySelector('.row:first-child .lane');if(ruler) renderRulerTicks(ruler);syncCollapseControlPlacement();}
+  else if(mode==='timeline') {const ruler=$('board').querySelector('.row:first-child .lane');if(ruler) renderRulerTicks(ruler);syncCollapseControlPlacement();scheduleAutoEmojiRefit();}
   if(!liveTrack && !Number.isFinite(playheadTime)) updateTimeReadout();
 });
 function syncReaderViewport() {
@@ -2898,6 +2959,56 @@ $('channelLabelMode').onchange=()=>{channelLabelMode=$('channelLabelMode').value
 $('hideChannelNamesMobile').checked=hideChannelNamesMobile;
 document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobile);
 $('hideChannelNamesMobile').onchange=()=>{hideChannelNamesMobile=$('hideChannelNamesMobile').checked;document.body.classList.toggle('hide-channel-names-mobile',hideChannelNamesMobile);try{localStorage.setItem('hideChannelNamesMobile',hideChannelNamesMobile?'on':'off');}catch{};timeline();};
+// Emoji families for filling in channels that have no emoji yet.
+const CHANNEL_EMOJI_FAMILIES={
+  animals:['🦊','🐻','🐼','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🐔','🐧','🦉','🦅','🦆','🐺','🐗','🐴','🦄','🐝','🦋','🐢','🐍','🐙','🦀','🐬','🐳','🦈','🐘','🦒','🦓','🦔','🐿️','🦘','🦩','🦜'],
+  nature:['🌲','🌳','🌴','🌵','🌿','🍀','🍁','🍄','🌷','🌹','🌻','🌼','🌸','💐','🌾','🪴','🌊','⛰️','🌋','🏔️','🪨','🌱','🍃','🌺'],
+  food:['🍎','🍊','🍋','🍌','🍉','🍇','🍓','🍒','🍑','🥝','🍍','🥥','🥑','🥕','🌽','🌶️','🍕','🍔','🌮','🍩','🍪','🧁','🍰','☕','🍵','🧃','🥨','🧀'],
+  space:['🌞','🌝','🌛','⭐','🌟','☄️','🪐','🌍','🚀','🛰️','🛸','🌈','⚡','❄️','🔥','💧','🌪️','☁️','🌙','🌌','☀️','🌦️','🌫️','🌠'],
+  travel:['🚗','🚕','🚌','🚎','🚑','🚒','🚓','🚜','🚲','🛵','🚂','🚁','✈️','⛵','🚤','🛳️','⚓','🗼','🏰','🏠','⛺','🏕️','🗺️','🧭','🚦','🏝️','🌉','🎡'],
+  sport:['⚽','🏀','🏈','⚾','🎾','🏐','🏉','🎱','🏓','🏸','🥊','⛳','🎣','🛹','⛸️','🎿','🏆','🥇','🎯','🎲','♟️','🎮','🧩','🪁'],
+  objects:['📻','📡','🔦','🔋','💡','🔭','🔬','🧲','🔧','🔨','⚙️','🧰','📌','📎','✏️','📓','📦','🔔','🎒','⏰','🧪','🗝️','🎈','🎁'],
+  shapes:['🔴','🟠','🟡','🟢','🔵','🟣','🟤','⚫','⚪','🟥','🟧','🟨','🟩','🟦','🟪','🟫','⬛','⬜','🔶','🔷','🔺','🔻','💠','🔘'],
+  faces:['😀','😎','🤓','🤠','🥳','😇','🤖','👽','👻','🤡','😺','🙂','😜','🤩','😴','🧐','🥶','🤗','🐱','👾','🎃','💀','🙃','😏'],
+};
+// Picks emojis for the channels (in the order given) that have none, from the family, skipping
+// emojis already used by any conversation; once the family runs out it starts over.
+function autoAssignChannelEmojis(keys,current,family) {
+  const pool=[...new Set(CHANNEL_EMOJI_FAMILIES[family]||[])];if(!pool.length)return {};
+  const used=new Set(Object.values(current).filter(v=>typeof v==='string' && v.trim()).map(v=>v.trim()));
+  const fresh=pool.filter(emoji=>!used.has(emoji)),assigned={};let index=0;
+  for(const key of keys) {
+    if(typeof current[key]==='string' && current[key].trim())continue;
+    assigned[key]=index<fresh.length?fresh[index]:pool[(index-fresh.length)%pool.length];index++;
+  }
+  return assigned;
+}
+let channelEmojiFamily='animals';
+try {const saved=localStorage.getItem('channelEmojiFamily');if(Object.hasOwn(CHANNEL_EMOJI_FAMILIES,saved))channelEmojiFamily=saved;}catch{}
+$('channelEmojiFamily').value=channelEmojiFamily;
+$('channelEmojiFamily').onchange=()=>{const value=$('channelEmojiFamily').value;channelEmojiFamily=Object.hasOwn(CHANNEL_EMOJI_FAMILIES,value)?value:'animals';try{localStorage.setItem('channelEmojiFamily',channelEmojiFamily);}catch{}};
+$('channelEmojiAutofill').onclick=async()=>{
+  const status=$('channelEmojiAutofillStatus'),button=$('channelEmojiAutofill');
+  const keys=[...channelPreferenceIds.entries()].sort((a,b)=>a[0]-b[0]).map(([,key])=>key).filter(Boolean);
+  if(!keys.length){status.textContent='No verified channels yet. Connect to the radio and try again.';return;}
+  button.disabled=true;
+  try{
+    const current=await currentTrackEmojis().catch(()=>({...channelEmojis}));
+    const assigned=autoAssignChannelEmojis(keys,current,channelEmojiFamily);
+    const entries=Object.entries(assigned);
+    if(!entries.length){status.textContent='Every channel already has an emoji.';return;}
+    for(const [key,emoji] of entries){
+      const record=await readConversationRecord(key);
+      if((record.emoji||'').trim())continue;
+      const saved=await channelAudioStore.saveRecord(key,record.revision,{blob:record.blob||null,mode:record.mode,emoji},record.legacyKey);
+      ++conversationRefreshGeneration;applyConversationRecord(key,saved);
+    }
+    try{localStorage.setItem('farscape.channel-emojis.v1',JSON.stringify({...channelEmojis}));localStorage.setItem('farscape.conversation-records.changed.v1',String(Date.now())+Math.random());}catch{}
+    status.textContent=`Gave ${entries.length} channel${entries.length===1?'':'s'} an emoji.${channelLabelMode==='name'?' Set Channel labels to show emojis to see them.':''}`;
+    if(mode==='chat')chat();else timeline();
+  }catch(error){status.textContent=`Could not fill channel emojis: ${error.message||error}`;}
+  finally{button.disabled=false;}
+};
 $('channelEmojiSize').value=channelEmojiSize;
 $('channelEmojiSize').onchange=()=>{const value=$('channelEmojiSize').value;channelEmojiSize=Object.hasOwn(CHANNEL_EMOJI_SIZES,value)?value:'normal';applyChannelEmojiSize();try{localStorage.setItem('channelEmojiSize',channelEmojiSize);}catch{};timeline();};
 $('compactTrackColumn').checked=compactTrackColumn;
