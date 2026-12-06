@@ -1293,18 +1293,18 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
         if(e.button!==0 && e.pointerType!=='touch') return;
         cancelLongPress();b.longPressTriggered=false;
         pressPointer=e.pointerId;pressX=e.clientX;pressY=e.clientY;
-        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;window.getSelection?.()?.removeAllRanges();showMessageActionsBubble(b.renderedMessage,b);},550);
+        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;window.getSelection?.()?.removeAllRanges();openMessageZoom(b.renderedMessage);},550);
       });
       b.addEventListener('pointermove',e=>{if(e.pointerId===pressPointer && Math.hypot(e.clientX-pressX,e.clientY-pressY)>8) cancelLongPress();});
       b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointercancel',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointerleave',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
-      b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;openMessageZoom(b.renderedMessage);}});
+      b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;showMessageActionsBubble(b.renderedMessage,b);}});
       b.onclick=()=>{
         if(b.longPressTriggered){b.longPressTriggered=false;return;}
         if(!singleClickEnabled && !doubleClickEnabled) return;
         const select=()=>selectTimelineMessage(b.renderedMessage);
-        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;if(doubleClickEnabled){openMessageZoom(b.renderedMessage);return;}}
+        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;if(doubleClickEnabled){showMessageActionsBubble(b.renderedMessage,b);return;}}
         if(doubleClickEnabled) clickTimer=window.setTimeout(()=>{clickTimer=0;if(singleClickEnabled) selectTimelineMessage(b.renderedMessage);},280);
         else if(singleClickEnabled) select();
       };
@@ -2252,10 +2252,10 @@ messageActionFavorite.onclick=()=>{
   // Re-showing the bubble also relabels the button from the message's new favourite state.
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
 };
-// Double-clicking a timeline message shows it as one big bubble in large type over the page; swiping (or the arrows)
+// Pressing and holding a timeline message shows it as one big bubble in large type over the page; swiping (or the arrows)
 // steps through the same channel, and clicking anywhere off the bubble (or Escape) closes it.
 let zoomMessage=null,zoomSwipe=null,zoomHoldTimer=0,zoomReplying=false,zoomReplySending=false;
-// Pressing and holding the enlarged message opens Copy/Reply/Favourite for it.
+// Double-clicking (or pressing and holding) the enlarged message opens Copy/Reply/Favourite for it.
 function showMessageZoomActions(){if(zoomMessage)showMessageActionsBubble(zoomMessage,$('messageZoomBubble'));}
 function messageZoomPosition(messages,current){
   if(!current)return '';
@@ -2439,6 +2439,7 @@ $('messageZoomBubble').addEventListener('pointerdown',e=>{
 $('messageZoomBubble').addEventListener('pointermove',e=>{
   if(zoomSwipe?.id===e.pointerId&&zoomHoldTimer&&Math.hypot(e.clientX-zoomSwipe.x,e.clientY-zoomSwipe.y)>10){clearTimeout(zoomHoldTimer);zoomHoldTimer=0;}
 });
+$('messageZoomBubble').addEventListener('dblclick',e=>{e.preventDefault();clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;window.getSelection?.()?.removeAllRanges();showMessageZoomActions();});
 $('messageZoomBubble').addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;showMessageZoomActions();});
 $('messageZoomBubble').addEventListener('pointerup',e=>{
   clearTimeout(zoomHoldTimer);zoomHoldTimer=0;
