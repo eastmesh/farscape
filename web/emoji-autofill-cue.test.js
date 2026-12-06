@@ -67,3 +67,12 @@ test('the cue point can be dragged in the time ruler',()=>{
  assert.equal(ctx.cueTimeAtPointer({laneLeft:100,width:1000},{clientX:350}),25);
  assert.equal(ctx.cueTimeAtPointer({laneLeft:100,width:1000},{clientX:5000}),100,'the cue stays inside the visible range');
 });
+
+test('autofill covers channels, then rooms and DMs that have a track',()=>{
+ const code=app.slice(app.indexOf('function autofillConversationKeys('),app.indexOf('let channelEmojiFamily='));
+ const contacts=new Map([[10,{id:10,kind:'dm',name:'Zed'}],[11,{id:11,kind:'dm',name:'Amy'}],[12,{id:12,kind:'room',name:'Hill'}],[13,{id:13,kind:'dm',name:'Quiet'}],[14,{id:14,kind:'repeater',name:'Rpt'}],[15,{id:15,kind:'dm',name:'Unverified'}],[16,{id:16,kind:'room',name:'Added'}]]);
+ const ctx={contacts,channelPreferenceIds:new Map([[1,'c1'],[0,'c0']]),contactPreferenceIds:new Map([[10,'z'],[11,'a'],[12,'h'],[13,'q'],[14,'r'],[16,'ad']]),
+  trackMessages:id=>[10,11,12,14,15].includes(id)?[[id]]:[],addedTimelineTracks:new Set(['room:16']),trackKey:(k,id)=>`${k}:${id}`};
+ vm.createContext(ctx);vm.runInContext(code,ctx);
+ assert.deepEqual([...ctx.autofillConversationKeys()],['c0','c1','room:ad','room:h','dm:a','dm:z']);
+});

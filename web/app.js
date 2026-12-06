@@ -2983,20 +2983,30 @@ function autoAssignChannelEmojis(keys,current,family) {
   }
   return assigned;
 }
+// Channels, then rooms and DMs that have a timeline track (messages, or added by hand), in a stable order.
+function autofillConversationKeys() {
+  const keys=[...channelPreferenceIds.entries()].sort((a,b)=>a[0]-b[0]).map(([,key])=>key).filter(Boolean);
+  for(const kind of ['room','dm']) {
+    const tracked=[...contacts.values()].filter(c=>c.kind===kind && contactPreferenceIds.get(c.id) && (trackMessages(c.id).length || addedTimelineTracks.has(trackKey(kind,c.id))));
+    tracked.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''))||a.id-b.id);
+    for(const c of tracked) keys.push(`${kind}:${contactPreferenceIds.get(c.id)}`);
+  }
+  return keys;
+}
 let channelEmojiFamily='animals';
 try {const saved=localStorage.getItem('channelEmojiFamily');if(Object.hasOwn(CHANNEL_EMOJI_FAMILIES,saved))channelEmojiFamily=saved;}catch{}
 $('channelEmojiFamily').value=channelEmojiFamily;
 $('channelEmojiFamily').onchange=()=>{const value=$('channelEmojiFamily').value;channelEmojiFamily=Object.hasOwn(CHANNEL_EMOJI_FAMILIES,value)?value:'animals';try{localStorage.setItem('channelEmojiFamily',channelEmojiFamily);}catch{}};
 $('channelEmojiAutofill').onclick=async()=>{
   const status=$('channelEmojiAutofillStatus'),button=$('channelEmojiAutofill');
-  const keys=[...channelPreferenceIds.entries()].sort((a,b)=>a[0]-b[0]).map(([,key])=>key).filter(Boolean);
-  if(!keys.length){status.textContent='No verified channels yet. Connect to the radio and try again.';return;}
+  const keys=autofillConversationKeys();
+  if(!keys.length){status.textContent='No verified channels or conversations yet. Connect to the radio and try again.';return;}
   button.disabled=true;
   try{
     const current=await currentTrackEmojis().catch(()=>({...channelEmojis}));
     const assigned=autoAssignChannelEmojis(keys,current,channelEmojiFamily);
     const entries=Object.entries(assigned);
-    if(!entries.length){status.textContent='Every channel already has an emoji.';return;}
+    if(!entries.length){status.textContent='Every channel, room and DM already has an emoji.';return;}
     for(const [key,emoji] of entries){
       const record=await readConversationRecord(key);
       if((record.emoji||'').trim())continue;
@@ -3004,7 +3014,7 @@ $('channelEmojiAutofill').onclick=async()=>{
       ++conversationRefreshGeneration;applyConversationRecord(key,saved);
     }
     try{localStorage.setItem('farscape.channel-emojis.v1',JSON.stringify({...channelEmojis}));localStorage.setItem('farscape.conversation-records.changed.v1',String(Date.now())+Math.random());}catch{}
-    status.textContent=`Gave ${entries.length} channel${entries.length===1?'':'s'} an emoji.${channelLabelMode==='name'?' Set Channel labels to show emojis to see them.':''}`;
+    status.textContent=`Gave ${entries.length} track${entries.length===1?'':'s'} an emoji.${channelLabelMode==='name'?' Set Channel labels to show emojis to see them.':''}`;
     if(mode==='chat')chat();else timeline();
   }catch(error){status.textContent=`Could not fill channel emojis: ${error.message||error}`;}
   finally{button.disabled=false;}
