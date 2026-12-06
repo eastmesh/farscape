@@ -1832,6 +1832,7 @@ function syncByteNotice() {
   if(!live) return;
   $('demoNotice').textContent=radioReady ? `${messageByteLimit(channel())} UTF-8 bytes maximum` : 'Connect a companion to send and receive.';
 }
+let composerSending = false;
 $('composer').onsubmit = async e => {
   e.preventDefault();
   const draftText=drafts[channel()] || '';
@@ -1844,8 +1845,12 @@ $('composer').onsubmit = async e => {
   if (live) {
     const ch = channel();
     if (messageBytes(ch,text).over) return;
+    // The draft is only cleared once the server answers, so a second Enter or tap meanwhile would send it twice.
+    if (composerSending) return;
+    composerSending = true;
     try { await action('send',{destination:ch,text}); if (drafts[ch]?.trim() === text) drafts[ch]=''; syncComposer(); await refresh(); }
     catch (err) { $('demoNotice').textContent = err.message; }
+    finally { composerSending = false; }
     return;
   }
   const atLatest = start + span >= latest - 1 && start <= latest;
