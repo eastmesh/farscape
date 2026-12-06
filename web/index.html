@@ -174,7 +174,7 @@ dialog::backdrop{background:transparent}.timeline-chat-body{display:grid;gap:12p
 #board .row[data-track-key] .lane{overflow:hidden;z-index:0}
 #board .clip[aria-current=true]{z-index:9999;background:#34454a;box-shadow:0 0 0 2px var(--track),0 3px 9px #0008}#board .clip:hover,#board .clip:focus-visible{z-index:9998}
 #board.live-tracking .clip,#board.live-tracking .tick{transition:none;will-change:left}#board.live-tracking .clip.live-enter{animation:timeline-message-fade-in .5s ease-out both}@keyframes timeline-message-fade-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-#board.live-tracking .lane::after{content:"";position:absolute;z-index:4;right:var(--live-marker-right,var(--live-edge-gap));top:0;bottom:0;width:2px;background:#f07563;pointer-events:none}
+#board.live-tracking .lane::after,#board.live-tracking .track-group-bar::after{content:"";position:absolute;z-index:4;right:var(--live-marker-right,var(--live-edge-gap));top:0;bottom:0;width:2px;background:#f07563;pointer-events:none}
 #board.live-tracking .row:first-child .lane::before{content:"";position:absolute;z-index:5;right:calc(var(--live-marker-right,var(--live-edge-gap)) - 4px);top:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid #f07563}
 #board .tick.now-marker{transform:translateX(-100%);color:#f28b79;font-weight:700}
 #board.has-cue .lane::before{content:"";position:absolute;z-index:6;left:var(--cue-x,-10000px);top:0;bottom:0;border-left:2px dashed #b69df3;pointer-events:none}

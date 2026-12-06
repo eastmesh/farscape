@@ -1736,8 +1736,9 @@ function updateLiveFrame() {
   start=now-span*liveMarkerFraction;
   const board=$('board');
   const ruler=board.querySelector('.row:first-child .lane');
-  // Read clip geometry before ruler updates mutate styles and invalidate layout.
-  const measuredLanes=[...board.querySelectorAll('.lane')].map(lane=>({
+  // Read clip geometry before ruler updates mutate styles and invalidate layout. Group bars take part
+  // too: they draw the live edge, and a closed group's bar holds its tracks' messages.
+  const measuredLanes=[...board.querySelectorAll('.lane,.track-group-bar')].map(lane=>({
     lane,width:lane.clientWidth,clips:[...lane.querySelectorAll('.clip')].map(clip=>({clip,width:clip.offsetWidth}))
   }));
   if(ruler) syncRulerTicks(ruler);
