@@ -24,7 +24,13 @@ test('Display exposes a persisted compact track column option',()=>{
  assert.match(app,/localStorage\.setItem\('compactTrackColumn'/);
  assert.match(html,/body\.compact-track-column #board \.row\{grid-template-columns:var\(--compact-track-width(?:,[^)]+)?\)/);
 });
-test('minimised column reserves room for about eight letters regardless of name length',()=>{
- assert.match(app,/context\.measureText\('abcdefgh'\)\.width/);
- assert.match(app,/labelWidths\.push\(eightLetters\+chrome\)/);
+test('minimised column reserves room for about four letters regardless of name length',()=>{
+ assert.match(app,/context\.measureText\('abcd'\)\.width/);
+ assert.match(app,/labelWidths\.push\(fourLetters\+chrome\)/);
+});
+test('minimised column wraps track controls so only the widest single control must fit',()=>{
+ assert.match(app,/let controlsWidth=0;/);
+ assert.match(app,/Math\.max\(0,\.\.\.children\.map\(child=>child\.getBoundingClientRect\(\)\.width\)\)/);
+ assert.match(html,/body\.compact-track-column #board :is\(\.track-actions,\.track-height-controls\)\{flex-wrap:wrap/);
+ assert.match(html,/body\.compact-track-column #board \.ruler-zoom\{position:sticky;left:0;width:140px;z-index:30\}/);
 });

@@ -1492,7 +1492,7 @@ function timeline() {
   const namedTrackRows=trackRows.filter(row=>!row.trackIds);
   if(compactTrackColumn && namedTrackRows.length) {
     const canvas=document.createElement('canvas'),context=canvas.getContext('2d'),labelWidths=[];
-    let controlsWidth=96;
+    let controlsWidth=0;
     for(const {lane} of namedTrackRows) {
       const header=lane.previousElementSibling,label=header.querySelector('.name'),style=getComputedStyle(label);
       if(context) {
@@ -1500,14 +1500,15 @@ function timeline() {
         const spacing=parseFloat(style.letterSpacing)||0;
         const iconWidth=label.querySelector('svg')?.getBoundingClientRect().width||0;
         const chrome=parseFloat(style.paddingLeft)+parseFloat(style.paddingRight)+parseFloat(style.borderLeftWidth)+parseFloat(style.borderRightWidth)+iconWidth;
-        // Room for about eight letters regardless of name length; longer names ellipsise.
-        const eightLetters=context.measureText('abcdefgh').width+spacing*7;
-        labelWidths.push(eightLetters+chrome);
+        // Room for about four letters regardless of name length; longer names ellipsise.
+        const fourLetters=context.measureText('abcd').width+spacing*3;
+        labelWidths.push(fourLetters+chrome);
       }
       for(const group of header.querySelectorAll('.track-actions:not([hidden]),.track-height-controls:not([hidden])')) {
         if(getComputedStyle(group).display==='none')continue;
+        // Controls wrap onto extra lines in the minimised column, so only the widest single control has to fit.
         const cs=getComputedStyle(group),children=[...group.children].filter(child=>!child.hidden);
-        controlsWidth=Math.max(controlsWidth,children.reduce((n,child)=>n+child.getBoundingClientRect().width,0)+Math.max(0,children.length-1)*(parseFloat(cs.columnGap)||0)+(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0));
+        controlsWidth=Math.max(controlsWidth,Math.max(0,...children.map(child=>child.getBoundingClientRect().width))+(parseFloat(cs.paddingLeft)||0)+(parseFloat(cs.paddingRight)||0));
       }
     }
     const normalWidth=10*(parseFloat(getComputedStyle(document.documentElement).fontSize)||16);
