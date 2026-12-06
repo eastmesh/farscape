@@ -90,3 +90,11 @@ test('group bars showing messages keep their own resizable height',()=>{
  assert.match(app,/setTrackGroupHeight\(state\.groupId,state\.currentLines\)/);
  assert.match(app,/const lines=trackGroupById\(entry\.groupBar\)\.lines\|\|1,rowHeight=trackHeightForLines\(lines,mobileTracks\);/);
 });
+
+test('group headers can hide their tracks and set the group colour',()=>{
+ assert.match(app,/hide\.onclick=e=>\{e\.stopPropagation\(\);hideTrackGroup\(items\);\};/);
+ assert.match(app,/function hideTrackGroup\(items\) \{\n  for\(const t of items\) hiddenTracks\.add\(trackKey\(t\.kind,t\.id\)\);/);
+ assert.match(app,/picker\.addEventListener\('change',\(\)=>\{updateTrackGroup\(id,\{color:picker\.value\}\);/);
+ assert.match(app,/header\.append\(reorder,toggle,hide,colorButton,picker\);/);
+ assert.match(html,/body\.compact-track-column #board \.row\.track-group-row :is\(\.track-hide,\.track-color-button\)\{display:none\}/);
+});

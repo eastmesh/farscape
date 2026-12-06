@@ -554,6 +554,10 @@ let timelineGridLines=true;
 try{timelineGridLines=localStorage.getItem('timelineGridLines')!=='off';}catch{}
 document.documentElement.dataset.gridLines=timelineGridLines?'on':'off';
 document.body.classList.toggle('compact-track-column',compactTrackColumn);
+function hideTrackGroup(items) {
+  for(const t of items) hiddenTracks.add(trackKey(t.kind,t.id));
+  persistHiddenTracks();timeline();refreshPlaybackQueue();
+}
 function hideTrack(kind,id) {
   const key=trackKey(kind,id);
   if(hiddenTracks.has(key)) hiddenTracks.delete(key); else hiddenTracks.add(key);
@@ -1404,7 +1408,21 @@ function timeline() {
     reorder.type='button';reorder.dataset.reorderKey=key;reorder.title=`Drag to reorder group ${group.name}; focus and use Alt+Up/Down to move`;
     reorder.setAttribute('aria-label',`Reorder group: ${group.name}`);reorder.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
     reorder.addEventListener('keydown',e=>{if(window.handleTrackShortcut)window.handleTrackShortcut(e,key);});
-    header.append(reorder,toggle);
+    // Hide hides every track in the group (Show all brings them back); the palette sets the group colour.
+    const hide=element('button','','track-hide');
+    hide.type='button';hide.title=`Hide group: ${group.name}`;hide.setAttribute('aria-label',`Hide group: ${group.name}`);
+    hide.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z"/><path d="m4 4 16 16"/></svg>';
+    hide.onclick=e=>{e.stopPropagation();hideTrackGroup(items);};
+    const picker=document.createElement('input');
+    picker.type='color';picker.className='track-color';picker.value=color;picker.tabIndex=-1;
+    picker.title=`Group colour: ${group.name}`;picker.setAttribute('aria-label',`Group colour: ${group.name}`);
+    picker.addEventListener('input',()=>{for(const prop of [['--track',picker.value],['--track-ink',trackInk(picker.value)],['--track-shade',trackShade(picker.value)]])r.style.setProperty(...prop);});
+    picker.addEventListener('change',()=>{updateTrackGroup(id,{color:picker.value});renderTrackGroupSettings();timeline();});
+    const colorButton=element('button','','track-color-button');
+    colorButton.type='button';colorButton.title=`Change group colour: ${group.name}`;colorButton.setAttribute('aria-label',`Change group colour: ${group.name}`);
+    colorButton.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" class="palette-icon"><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 0-4H12a2 2 0 0 1 0-4h3.5A5.5 5.5 0 0 0 21 7.5 9 9 0 0 0 12 3Z M7.5 9h.01 M10 6.5h.01 M15 7h.01 M17 10.5h.01"/></svg>';
+    colorButton.onclick=e=>{e.stopPropagation();try{picker.showPicker();}catch{picker.click();}};
+    header.append(reorder,toggle,hide,colorButton,picker);
     const names=items.map(t=>channelTrackLabel(t.kind,t.id,t.name));
     bar.append(element('span',`${group.emoji?`${group.emoji} `:''}${group.name} · ${collapsed?`${count} hidden: ${names.join(', ')}`:count}`,'track-group-summary'));
     bar.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
@@ -2032,6 +2050,16 @@ function processChannelNotifications(state){
     }).catch(()=>{});
   }
 }
+let rulerLiveToggle=null;
+function rulerLiveToggleButton(){
+  if(rulerLiveToggle)return rulerLiveToggle;
+  const button=rulerLiveToggle=document.createElement('button'),source=$('liveToggle');
+  button.id='rulerLiveToggle';button.type='button';button.className='icon-button';button.innerHTML=source.innerHTML;
+  const mirror=()=>{for(const name of ['aria-pressed','aria-label','title'])button.setAttribute(name,source.getAttribute(name)||'');button.disabled=source.disabled;};
+  new MutationObserver(mirror).observe(source,{attributes:true,attributeFilter:['aria-pressed','aria-label','title','disabled']});
+  mirror();button.onclick=()=>source.click();
+  return button;
+}
 function syncCollapseControlPlacement() {
   const rulerLane=$('board').querySelector('.row:first-child .lane');
   if(!rulerLane) return;
@@ -2050,6 +2078,8 @@ function syncCollapseControlPlacement() {
   const toolbarTarget=document.body.classList.contains('toolbar-collapsed')?host:$('toolbarCollapseSlot');
   headerTarget.append($('collapseHeader'));
   toolbarTarget.append($('collapseToolbar'));
+  // With the toolbar hidden, the ruler carries a live-edge button that mirrors the toolbar's.
+  if(document.body.classList.contains('toolbar-collapsed'))host.append(rulerLiveToggleButton());else rulerLiveToggle?.remove();
   syncRulerPlayheadClock(host);
 }
 // Optionally carry the playhead clock onto the time ruler while the toolbar is collapsed, centred

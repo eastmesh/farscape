@@ -205,7 +205,7 @@ dialog::backdrop{background:transparent}.timeline-chat-body{display:grid;gap:12p
 @media(max-width:580px){#board .track-hide{flex-basis:44px;min-width:44px;min-height:44px}}
 #board .track-color::-webkit-color-swatch-wrapper{padding:2px}#board .track-color::-webkit-color-swatch{border:0;border-radius:3px}#board .track-color::-moz-color-swatch{border:0;border-radius:3px}
 #draft{border-color:var(--active-track-color,#555);background-color:color-mix(in srgb,var(--active-track-color,#555) 16%,#202020)}#destination{color:var(--active-track-color,#dedede)}
-#liveToggle[aria-pressed=true]{background:#633b35;border-color:#e68676;color:#ffe2dc}
+#liveToggle[aria-pressed=true],#rulerLiveToggle[aria-pressed=true]{background:#633b35;border-color:#e68676;color:#ffe2dc}
 @media(max-width:580px){
   body>header{gap:6px;padding:6px 10px}body>header strong{flex:1 1 60%;font-size:20px}
   body>nav{padding:4px 8px}body>nav button{flex:1}
@@ -551,6 +551,8 @@ html[data-theme="studio80"] :is(#controls .control-group--transport,.ruler-clock
 #board .row.track-group-row .track-header{flex-direction:row;align-items:center;gap:2px;padding:2px 0;background:color-mix(in srgb,var(--track) 34%,#17191b)}
 #board .row.track-group-row .track-header .name{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;text-align:left;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:transparent;color:inherit;border-top:0;border-right:0;border-bottom:0;cursor:pointer}
 #board .row.track-group-row .track-reorder{flex:0 0 28px;min-width:28px;min-height:28px}
+#board .row.track-group-row :is(.track-hide,.track-color-button){flex:0 0 28px;min-width:28px;min-height:28px;padding:2px}
+body.compact-track-column #board .row.track-group-row :is(.track-hide,.track-color-button){display:none}
 .track-group-chevron{display:inline-block;width:1em;text-align:center}.track-group-name{overflow:hidden;text-overflow:ellipsis}
 .track-group-bar{display:flex;align-items:center;min-width:0;padding:0 12px;min-height:34px;cursor:pointer;user-select:none;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--track) 30%,transparent) 0 8px,color-mix(in srgb,var(--track) 20%,transparent) 8px 16px);border-top:1px solid color-mix(in srgb,var(--track) 60%,transparent);border-bottom:1px solid color-mix(in srgb,var(--track) 60%,transparent)}
 .track-group-summary{position:sticky;left:calc(var(--compact-track-width,10rem) + 12px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.85rem;opacity:.85}
@@ -713,8 +715,8 @@ body.toolbar-collapsed .timeline-toolbar{display:none}
 .timeline-toolbar #collapseToolbar svg{width:var(--style-icon-size,18px);height:var(--style-icon-size,18px);stroke-width:var(--style-icon-weight,1.7);stroke-linecap:var(--style-icon-cap,round);stroke-linejoin:var(--style-icon-join,round)}
 @media(max-width:580px){.timeline-toolbar #collapseToolbar{width:44px;height:44px}#fullscreenToggle{width:44px}body.toolbar-collapsed #collapseToolbar{width:44px;height:44px}}
 .track-color-button .palette-icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-#collapseHeader,#collapseToolbar{display:inline-flex;align-items:center;justify-content:center}
-#collapseHeader svg,#collapseToolbar svg,#fullscreenToggle svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#collapseHeader,#collapseToolbar,#rulerLiveToggle{display:inline-flex;align-items:center;justify-content:center}
+#collapseHeader svg,#collapseToolbar svg,#fullscreenToggle svg,#rulerLiveToggle svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 #board .row:first-child .lane{overflow:visible}
 .ruler-collapse-controls{position:sticky;left:8px;display:flex;float:left;width:max-content;gap:4px;z-index:20}
