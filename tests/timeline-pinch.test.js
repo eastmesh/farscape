@@ -51,3 +51,15 @@ test('mouse pointers and single touches never pinch',()=>{
  h.emit('pointerdown',{pointerId:1,pointerType:'mouse',clientX:40,clientY:0});h.emit('pointerdown',{pointerId:2,clientX:60,clientY:0});
  assert.equal(h.emit('pointermove',{pointerId:2,clientX:90,clientY:0}).prevented,undefined);assert.equal(h.ctx.span,600);
 });
+test('a finger whose lift never arrived does not turn the next single touch into a pinch',()=>{
+ const h=harness();
+ // The first finger goes down, then its pointerup is lost (a dialog opened over it, for example).
+ h.emit('pointerdown',{pointerId:1,isPrimary:true,clientX:40,clientY:0});
+ // Later a new touch starts: it is primary, so no other finger can be down.
+ const next=h.emit('pointerdown',{pointerId:7,isPrimary:true,clientX:60,clientY:0});
+ assert.equal(next.stopped,undefined);
+ assert.equal(h.emit('pointermove',{pointerId:7,clientX:90,clientY:0}).prevented,undefined);
+ assert.equal(h.ctx.span,600);
+ // A real second finger alongside it still pinches.
+ assert.equal(h.emit('pointerdown',{pointerId:8,isPrimary:false,clientX:30,clientY:0}).stopped,true);
+});

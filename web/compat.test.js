@@ -81,8 +81,12 @@ test('properties iOS 15 only knows prefixed carry a -webkit- twin in the same ru
 
 test('clock face and invite bubble styles do not depend on :has()',()=>{
   const app=fs.readFileSync(__dirname+'/app.js','utf8');
-  assert.doesNotMatch(css,/#playheadClock[^{]*:has\(|message-actions-bubble:has\(/);
+  // :has() needs Safari 15.4; nothing in the page stylesheet may depend on it.
+  assert.doesNotMatch(css,/:has\(/);
   assert.match(css,/#playheadClock#playheadClock\[data-clock-style="led"\]/);
+  // The LED colon is one lens wide: it is marked with a class rather than found with :has().
+  assert.match(css,/\[data-clock-style="led"\] \.clock-digit\.led-colon\{aspect-ratio:1\/7\}/);
+  assert.match(app,/node\.classList\.toggle\('led-colon',!digit\)/);
   assert.match(app,/\$\('playheadClock'\)\.dataset\.clockStyle=playbackClockStyle/);
   assert.match(app,/bubble\.classList\.toggle\('has-invite',invite\)/);
 });

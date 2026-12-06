@@ -280,7 +280,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             if path == "/kindle/stamp" {
                 let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
-                let stamp = crate::kindle::stamp(&kindle_snapshot(&app, &mut ids), &query);
+                let stamp = crate::kindle::stamp(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
                 respond(req, 200, "text/plain; charset=utf-8", stamp.into_bytes()); continue;
             }
             if path == "/custom-themes.css" { respond(req, 200, "text/css; charset=utf-8", crate::themes::css().into_bytes()); continue; }

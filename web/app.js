@@ -387,7 +387,7 @@ function renderStyledPlayhead(output,text,milliseconds) {
     let value=0;
     if(digit) { let code=ch.codePointAt(0); while(code>0 && /^\p{Decimal_Number}$/u.test(String.fromCodePoint(code-1))) { code--; value++; } value%=10; }
     if(playbackClockStyle==='led' && (digit||ch===':')) {
-      node.replaceChildren(ledGlyph(digit?LED_FONT[value]:LED_COLON)); node.classList.add('clock-digit');
+      node.replaceChildren(ledGlyph(digit?LED_FONT[value]:LED_COLON)); node.classList.add('clock-digit'); node.classList.toggle('led-colon',!digit);
     } else if(playbackClockStyle==='seven-segment' && digit) {
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('viewBox','0 0 16 24'); svg.setAttribute('aria-hidden','true');
@@ -2627,6 +2627,12 @@ board.addEventListener('pointerdown',e=>{
   if(e.pointerType!=='touch') return;
   const lane=e.target.closest?.('.lane');
   if(!lane) return;
+  // A primary touch means no other finger is down. Forget any finger whose lift never reached the
+  // board (some browsers drop it when a dialog opens over the finger), or this touch would pinch.
+  if(e.isPrimary) {
+    if(timelinePinch?.frame) cancelAnimationFrame(timelinePinch.frame);
+    timelineTouches.clear();timelinePinch=null;
+  }
   timelineTouches.set(e.pointerId,{x:e.clientX,y:e.clientY,target:e.target});
   if(timelineTouches.size!==2 || timelinePinch || reorderDrag || trackResize) return;
   e.preventDefault();e.stopPropagation();

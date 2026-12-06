@@ -185,11 +185,13 @@ html{background:#fff;color:#000}
 body{margin:0 auto;max-width:44em;padding:.6em .8em 2em;font:20px/1.4 Georgia,'Bookerly',serif;-webkit-text-size-adjust:100%}
 a{color:#000}
 h1{font-size:1.3em;margin:0}
-header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.2em .8em;border-bottom:3px solid #000;padding-bottom:.3em}
+header{display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;-webkit-justify-content:space-between;justify-content:space-between;-webkit-align-items:baseline;align-items:baseline;border-bottom:3px solid #000;padding-bottom:.3em}
+header h1{margin-right:.8em}
 .status{margin:0;font-size:.85em}
-.pager{display:flex;gap:.4em;margin:.6em 0}
-.pager a,.pager span{flex:1;display:block;min-height:2.4em;line-height:2.4em;text-align:center;border:2px solid #000;text-decoration:none;font-weight:bold}
+.pager{display:-webkit-box;display:-webkit-flex;display:flex;margin:.6em 0}
+.pager a,.pager span{-webkit-box-flex:1;-webkit-flex:1;flex:1;display:block;min-height:2.4em;line-height:2.4em;text-align:center;border:2px solid #000;text-decoration:none;font-weight:bold}
 .pager span{border-style:dotted;color:#555;font-weight:normal}
+.pager a+a,.pager span+a{margin-left:.4em}
 .filter-note{margin:.2em 0;font-size:.85em}
 ol{list-style:none;margin:0;padding:0}
 .day{margin:1em 0 .3em;padding:.15em .4em;background:#000;color:#fff;font-weight:bold}
@@ -202,12 +204,13 @@ ol{list-style:none;margin:0;padding:0}
 .track{display:inline-block;padding:0 .35em;border:2px solid #000}
 .track.dm{border-style:dashed}
 .track.room{border-style:double;border-width:4px}
-.msg p{margin:0;overflow-wrap:break-word}
+.msg p{margin:0;word-wrap:break-word;overflow-wrap:break-word}
 .delivery{display:block;font-size:.8em;font-style:italic}
 .empty{margin:2em 0;text-align:center}
 .tracks{margin-top:1.5em;border-top:3px solid #000;padding-top:.4em}
 .tracks h2{font-size:1em;margin:.2em 0 .4em}
-.tracks ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:.4em}
+.tracks ul{list-style:none;margin:0;padding:0}
+.tracks li{display:inline-block;vertical-align:top;margin:0 .4em .4em 0}
 .tracks a{display:block;min-height:2.2em;line-height:2.2em;padding:0 .6em;border:2px solid #000;text-decoration:none}
 .tracks a[aria-current]{background:#000;color:#fff}
 footer{margin-top:1.2em;font-size:.8em}
@@ -225,16 +228,19 @@ fn known_track(snap: &Snapshot, track: Option<usize>) -> Option<usize> {
 }
 
 /// A short summary that changes whenever a message is added, removed or fails, for the latest
-/// page to compare against without downloading itself again.
-fn stamp_of(list: &[&Entry]) -> String {
+/// page to compare against without downloading itself again. It also changes when the radio
+/// connects or drops and when the local date turns, so the page's status line and its "Today" and
+/// "Yesterday" headings never go stale on a quiet mesh. Plain ASCII: the page holds it in a script string.
+fn stamp_of(snap: &Snapshot, list: &[&Entry], now: u64) -> String {
     let newest = list.iter().map(|e| e.id).max().unwrap_or(0);
     let failed = list.iter().filter(|e| e.status.is_some()).count();
-    format!("{}.{newest}.{failed}", list.len())
+    let (y, m, d) = day_key(now);
+    format!("{}.{newest}.{failed}.{}.{y}-{m}-{d}", list.len(), snap.connection)
 }
 
-/// The stamp of the messages the page with this query shows (answer to /kindle/stamp).
-pub fn stamp(snap: &Snapshot, query: &str) -> String {
-    stamp_of(&shown(snap, known_track(snap, parse_query(query).track)))
+/// The stamp of the page this query shows, at time `now` (answer to /kindle/stamp).
+pub fn stamp(snap: &Snapshot, query: &str, now: u64) -> String {
+    stamp_of(snap, &shown(snap, known_track(snap, parse_query(query).track)), now)
 }
 
 pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
@@ -269,7 +275,7 @@ pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
         let _ = write!(h, "<script>(function(){{var s=\"{}\";function check(){{var x;try{{x=new XMLHttpRequest();}}catch(e){{return;}}\
 x.onreadystatechange=function(){{if(x.readyState!==4)return;if(x.status===200&&x.responseText&&x.responseText!==s){{location.replace(\"{}\");return;}}setTimeout(check,{});}};\
 x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"t=\"+new Date().getTime(),true);x.send(null);}}setTimeout(check,{});}})();</script>",
-            stamp_of(&list), raw_link(track, None, true), WATCH_SECS * 1000, WATCH_SECS * 1000);
+            stamp_of(snap, &list, now), raw_link(track, None, true), WATCH_SECS * 1000, WATCH_SECS * 1000);
         let _ = write!(h, "<noscript><meta http-equiv=\"refresh\" content=\"{AUTO_REFRESH_SECS}; url={}\"></noscript>", link(track, None, true));
     }
     let _ = write!(h, "<style>{STYLE}</style></head><body>");
@@ -442,7 +448,7 @@ mod tests {
     fn latest_page_watches_for_new_messages_by_default() {
         let many = snapshot((0..20).map(|i| entry(0, 1_000 + i, i, Box::leak(format!("m{i}").into_boxed_str()))).collect());
         let latest = render(&many, "", 2_000);
-        assert_eq!(watched_stamp(&latest), Some(stamp(&many, "").as_str()));
+        assert_eq!(watched_stamp(&latest), Some(stamp(&many, "", 2_000).as_str()));
         assert!(latest.contains("x.open(\"GET\",\"/kindle/stamp\"+"));
         assert!(latest.contains("location.replace(\"/kindle\")"));
         // Browsers without script fall back to a once-a-minute refresh.
@@ -461,19 +467,42 @@ mod tests {
     #[test]
     fn stamp_changes_when_a_message_arrives_or_fails() {
         let base = || vec![entry(0, 1_000, 1, "a"), entry(1, 1_001, 2, "b")];
-        let before = stamp(&snapshot(base()), "");
+        let before = stamp(&snapshot(base()), "", 2_000);
         let mut arrived = base(); arrived.push(entry(0, 1_002, 3, "c"));
-        assert_ne!(stamp(&snapshot(arrived), ""), before);
+        assert_ne!(stamp(&snapshot(arrived), "", 2_000), before);
         // A late message with an older timestamp still counts.
         let mut late = base(); late.push(entry(0, 10, 4, "late"));
-        assert_ne!(stamp(&snapshot(late), ""), before);
+        assert_ne!(stamp(&snapshot(late), "", 2_000), before);
         let mut failed = base(); failed[1].status = Some("Failed");
-        assert_ne!(stamp(&snapshot(failed), ""), before);
-        assert_eq!(stamp(&snapshot(base()), ""), before);
+        assert_ne!(stamp(&snapshot(failed), "", 2_000), before);
+        assert_eq!(stamp(&snapshot(base()), "", 2_000), before);
         // A filtered page only watches its own conversation.
         let other = || { let mut v = base(); v.push(entry(1, 1_005, 5, "dm")); v };
-        assert_eq!(stamp(&snapshot(other()), "track=0"), stamp(&snapshot(base()), "track=0"));
-        assert_ne!(stamp(&snapshot(other()), "track=1"), stamp(&snapshot(base()), "track=1"));
+        assert_eq!(stamp(&snapshot(other()), "track=0", 2_000), stamp(&snapshot(base()), "track=0", 2_000));
+        assert_ne!(stamp(&snapshot(other()), "track=1", 2_000), stamp(&snapshot(base()), "track=1", 2_000));
+    }
+
+    #[test]
+    fn stamp_changes_when_the_radio_drops_or_the_day_turns() {
+        // Without a new message the page still has to redraw its status line and its day headings.
+        let connected = snapshot(vec![entry(0, 1_000, 1, "a")]);
+        let mut dropped = snapshot(vec![entry(0, 1_000, 1, "a")]);
+        dropped.connection = "Disconnected";
+        let now = 1_000_000;
+        assert_ne!(stamp(&dropped, "", now), stamp(&connected, "", now));
+        assert_eq!(stamp(&connected, "", now), stamp(&connected, "", now));
+        assert_ne!(stamp(&connected, "", now + 86_400), stamp(&connected, "", now));
+        // The page embeds it in a double-quoted script string.
+        assert!(stamp(&dropped, "", now).chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'));
+    }
+
+    #[test]
+    fn page_style_does_not_need_flex_gap() {
+        // Older e-reader browsers lay out flex boxes without `gap`, or have no unprefixed flexbox at
+        // all; spacing comes from margins, and long words wrap with the older word-wrap name too.
+        assert!(!STYLE.contains(";gap:") && !STYLE.contains("{gap:"));
+        assert!(STYLE.contains("display:-webkit-box;display:-webkit-flex;display:flex"));
+        assert!(STYLE.contains("word-wrap:break-word;overflow-wrap:break-word"));
     }
 
     #[test]
