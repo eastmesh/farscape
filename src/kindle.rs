@@ -1,8 +1,12 @@
 //! Read-only timeline page for e-ink readers (Kindle Paperwhite and similar).
 //!
-//! Rendered entirely on the server as plain HTML: no JavaScript, no animation, no polling
-//! and no colour, so it works in old e-reader browsers and doesn't make e-ink flash.
-//! Newest messages appear first; the reader pages through them with large Earlier / Later links.
+//! Rendered entirely on the server as plain HTML with no animation and no colour, so it works in
+//! old e-reader browsers and doesn't make e-ink flash. Newest messages appear first; the reader
+//! pages through them with large Earlier / Later links.
+//!
+//! The latest page updates itself: a few lines of old-browser-safe script ask for a short stamp of
+//! the messages shown (`/kindle/stamp`) and reload only when it changes, so the screen redraws only
+//! when a message arrives. Without script, a once-a-minute refresh stands in.
 
 use std::fmt::Write;
 
@@ -10,7 +14,9 @@ use std::fmt::Write;
 pub const PAGE_SIZE: usize = 8;
 /// Consecutive messages further apart than this get a "quiet" marker between them.
 const QUIET_GAP: u64 = 30 * 60;
-/// Auto-refresh interval, when the reader turns it on (latest page only).
+/// How often the latest page checks for new messages.
+const WATCH_SECS: u32 = 10;
+/// Refresh interval for browsers without script (latest page only).
 const AUTO_REFRESH_SECS: u32 = 60;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,12 +54,17 @@ pub struct Snapshot<'a> {
 /// Position in the timeline: (time, message id).
 type Cursor = (u64, u64);
 
-#[derive(Default, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Query {
     track: Option<usize>,
     before: Option<Cursor>,
     after: Option<Cursor>,
+    /// Update the latest page when messages arrive: on unless the reader turned it off (auto=0).
     auto: bool,
+}
+
+impl Default for Query {
+    fn default() -> Self { Query { track: None, before: None, after: None, auto: true } }
 }
 
 fn parse_cursor(v: &str) -> Option<Cursor> {
@@ -68,14 +79,19 @@ fn parse_query(q: &str) -> Query {
             "track" => out.track = v.parse().ok(),
             "before" => out.before = parse_cursor(v),
             "after" => out.after = parse_cursor(v),
-            "auto" => out.auto = v == "1",
+            "auto" => out.auto = v != "0",
             _ => {}
         }
     }
     out
 }
 
+/// Page address, escaped for an HTML attribute.
 fn link(track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> String {
+    raw_link(track, page, auto).replace('&', "&amp;")
+}
+
+fn raw_link(track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> String {
     let mut parts = Vec::new();
     if let Some(t) = track {
         parts.push(format!("track={t}"));
@@ -83,10 +99,10 @@ fn link(track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> Strin
     if let Some((dir, (t, id))) = page {
         parts.push(format!("{dir}={t}.{id}"));
     }
-    if auto {
-        parts.push("auto=1".into());
+    if !auto {
+        parts.push("auto=0".into());
     }
-    if parts.is_empty() { "/kindle".into() } else { format!("/kindle?{}", parts.join("&amp;")) }
+    if parts.is_empty() { "/kindle".into() } else { format!("/kindle?{}", parts.join("&")) }
 }
 
 fn esc(s: &str) -> String {
@@ -197,11 +213,34 @@ ol{list-style:none;margin:0;padding:0}
 footer{margin-top:1.2em;font-size:.8em}
 ";
 
-pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
-    let q = parse_query(query);
-    let track = q.track.filter(|t| snap.tracks.iter().any(|x| x.id == *t));
+/// The messages a page with this filter shows, oldest first.
+fn shown<'s>(snap: &'s Snapshot, track: Option<usize>) -> Vec<&'s Entry<'s>> {
     let mut list: Vec<&Entry> = snap.entries.iter().filter(|e| track.is_none_or(|t| e.track == t)).collect();
     list.sort_by_key(|e| (e.time, e.id));
+    list
+}
+
+fn known_track(snap: &Snapshot, track: Option<usize>) -> Option<usize> {
+    track.filter(|t| snap.tracks.iter().any(|x| x.id == *t))
+}
+
+/// A short summary that changes whenever a message is added, removed or fails, for the latest
+/// page to compare against without downloading itself again.
+fn stamp_of(list: &[&Entry]) -> String {
+    let newest = list.iter().map(|e| e.id).max().unwrap_or(0);
+    let failed = list.iter().filter(|e| e.status.is_some()).count();
+    format!("{}.{newest}.{failed}", list.len())
+}
+
+/// The stamp of the messages the page with this query shows (answer to /kindle/stamp).
+pub fn stamp(snap: &Snapshot, query: &str) -> String {
+    stamp_of(&shown(snap, known_track(snap, parse_query(query).track)))
+}
+
+pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
+    let q = parse_query(query);
+    let track = known_track(snap, q.track);
+    let list = shown(snap, track);
     let key = |e: &Entry| (e.time, e.id);
 
     // Pick the page: before a cursor, after a cursor, or the latest messages.
@@ -224,7 +263,14 @@ pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
     h.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
     let _ = write!(h, "<title>{} · Timeline</title>", crate::APP_NAME);
     if q.auto && latest {
-        let _ = write!(h, "<meta http-equiv=\"refresh\" content=\"{AUTO_REFRESH_SECS}; url={}\">", link(track, None, true));
+        // Plain ES3 for old e-reader browsers. Reload only when the stamp changes; any error just waits
+        // for the next check. The time parameter keeps the browser from answering from its cache.
+        let stamp_url = format!("/kindle/stamp{}", track.map_or(String::new(), |t| format!("?track={t}")));
+        let _ = write!(h, "<script>(function(){{var s=\"{}\";function check(){{var x;try{{x=new XMLHttpRequest();}}catch(e){{return;}}\
+x.onreadystatechange=function(){{if(x.readyState!==4)return;if(x.status===200&&x.responseText&&x.responseText!==s){{location.replace(\"{}\");return;}}setTimeout(check,{});}};\
+x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"t=\"+new Date().getTime(),true);x.send(null);}}setTimeout(check,{});}})();</script>",
+            stamp_of(&list), raw_link(track, None, true), WATCH_SECS * 1000, WATCH_SECS * 1000);
+        let _ = write!(h, "<noscript><meta http-equiv=\"refresh\" content=\"{AUTO_REFRESH_SECS}; url={}\"></noscript>", link(track, None, true));
     }
     let _ = write!(h, "<style>{STYLE}</style></head><body>");
 
@@ -310,9 +356,9 @@ pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
 
     let _ = write!(
         h,
-        "<footer>Read-only view. Auto-refresh: <a href=\"{}\">{}</a>. Send messages from the main page.</footer></body></html>",
+        "<footer>Read-only view. Auto-update: <a href=\"{}\">{}</a>. Send messages from the main page.</footer></body></html>",
         link(track, q.before.map(|c| ("before", c)).or_else(|| q.after.map(|c| ("after", c))), !q.auto),
-        if q.auto { "on (every minute) · turn off" } else { "off · turn on" }
+        if q.auto { "on (latest page shows new messages as they arrive) · turn off" } else { "off · turn on" }
     );
     h
 }
@@ -344,6 +390,7 @@ mod tests {
     #[test]
     fn query_parsing_ignores_junk() {
         assert_eq!(parse_query("track=3&before=100.7&auto=1&x=y"), Query { track: Some(3), before: Some((100, 7)), after: None, auto: true });
+        assert_eq!(parse_query("auto=0"), Query { auto: false, ..Query::default() });
         assert_eq!(parse_query("track=-1&before=abc&after=1"), Query::default());
     }
 
@@ -371,7 +418,7 @@ mod tests {
         let s = snapshot(vec![entry(0, 100, 1, "<script>x</script> & co"), entry(1, 200, 2, "private")]);
         let all = render(&s, "", 1_000);
         assert!(all.contains("&lt;script&gt;x&lt;/script&gt; &amp; co"));
-        assert!(!all.contains("<script>"));
+        assert!(!all.contains("<script>x"));
         let dm = render(&s, "track=1", 1_000);
         assert_eq!(texts(&dm), vec!["private"]);
         assert!(dm.contains("Showing only <b>DM · Maya</b>"));
@@ -381,32 +428,71 @@ mod tests {
     }
 
     #[test]
-    fn quiet_gaps_and_auto_refresh() {
+    fn quiet_gaps() {
         let s = snapshot(vec![entry(0, 100_000, 1, "a"), entry(0, 100_000 + 2 * 3600 + 300, 2, "b")]);
-        let html = render(&s, "auto=1", 200_000);
-        assert!(html.contains("2 h 5 min with no messages"));
-        assert!(html.contains("http-equiv=\"refresh\""));
-        assert!(!render(&s, "", 200_000).contains("http-equiv"));
-        // Auto-refresh never moves the reader off an older page.
+        assert!(render(&s, "", 200_000).contains("2 h 5 min with no messages"));
+    }
+
+    /// The stamp embedded in a page's update check, if it has one.
+    fn watched_stamp(html: &str) -> Option<&str> {
+        html.split("<script>(function(){var s=\"").nth(1).map(|r| r.split('"').next().unwrap())
+    }
+
+    #[test]
+    fn latest_page_watches_for_new_messages_by_default() {
         let many = snapshot((0..20).map(|i| entry(0, 1_000 + i, i, Box::leak(format!("m{i}").into_boxed_str()))).collect());
-        let refreshed = render(&many, "auto=1", 2_000);
-        assert!(refreshed.contains("http-equiv=\"refresh\""));
-        assert_eq!(texts(&refreshed), (12..20).rev().map(|i| format!("m{i}")).collect::<Vec<_>>());
-        assert!(!render(&many, "auto=1&before=1010.10", 2_000).contains("http-equiv"));
+        let latest = render(&many, "", 2_000);
+        assert_eq!(watched_stamp(&latest), Some(stamp(&many, "").as_str()));
+        assert!(latest.contains("x.open(\"GET\",\"/kindle/stamp\"+"));
+        assert!(latest.contains("location.replace(\"/kindle\")"));
+        // Browsers without script fall back to a once-a-minute refresh.
+        assert!(latest.contains("<noscript><meta http-equiv=\"refresh\" content=\"60; url=/kindle\"></noscript>"));
+        assert!(latest.contains(">on (latest page shows new messages as they arrive) · turn off</a>"));
+        // Bookmarks from when auto-refresh was opt-in still work.
+        assert_eq!(watched_stamp(&render(&many, "auto=1", 2_000)), watched_stamp(&latest));
+        // Never on an older page, so the reader is not moved; never once turned off.
+        assert!(watched_stamp(&render(&many, "before=1010.10", 2_000)).is_none());
+        assert!(!render(&many, "before=1010.10", 2_000).contains("http-equiv"));
+        let off = render(&many, "auto=0", 2_000);
+        assert!(watched_stamp(&off).is_none() && !off.contains("http-equiv"));
+        assert!(off.contains("href=\"/kindle\">off · turn on</a>"));
     }
 
     #[test]
-    fn auto_refresh_from_later_page_follows_the_latest_track() {
+    fn stamp_changes_when_a_message_arrives_or_fails() {
+        let base = || vec![entry(0, 1_000, 1, "a"), entry(1, 1_001, 2, "b")];
+        let before = stamp(&snapshot(base()), "");
+        let mut arrived = base(); arrived.push(entry(0, 1_002, 3, "c"));
+        assert_ne!(stamp(&snapshot(arrived), ""), before);
+        // A late message with an older timestamp still counts.
+        let mut late = base(); late.push(entry(0, 10, 4, "late"));
+        assert_ne!(stamp(&snapshot(late), ""), before);
+        let mut failed = base(); failed[1].status = Some("Failed");
+        assert_ne!(stamp(&snapshot(failed), ""), before);
+        assert_eq!(stamp(&snapshot(base()), ""), before);
+        // A filtered page only watches its own conversation.
+        let other = || { let mut v = base(); v.push(entry(1, 1_005, 5, "dm")); v };
+        assert_eq!(stamp(&snapshot(other()), "track=0"), stamp(&snapshot(base()), "track=0"));
+        assert_ne!(stamp(&snapshot(other()), "track=1"), stamp(&snapshot(base()), "track=1"));
+    }
+
+    #[test]
+    fn update_from_later_page_follows_the_latest_track() {
         let s = snapshot((0..12).map(|i| entry(1, 1_000 + i, i, "message")).collect());
-        let html = render(&s, "track=1&after=1003.3&auto=1", 2_000);
-        assert!(html.contains("content=\"60; url=/kindle?track=1&amp;auto=1\""));
+        let html = render(&s, "track=1&after=1003.3", 2_000);
+        assert!(html.contains("location.replace(\"/kindle?track=1\")"));
+        assert!(html.contains("\"/kindle/stamp?track=1\""));
+        assert!(html.contains("content=\"60; url=/kindle?track=1\""));
     }
 
     #[test]
-    fn toggling_auto_refresh_keeps_the_reading_position() {
+    fn toggling_auto_update_keeps_the_reading_position() {
         let s = snapshot((0..12).map(|i| entry(1, 1_000 + i, i, "message")).collect());
         let html = render(&s, "track=1&before=1004.4", 2_000);
-        assert!(html.contains("href=\"/kindle?track=1&amp;before=1004.4&amp;auto=1\">off · turn on"));
+        assert!(html.contains("href=\"/kindle?track=1&amp;before=1004.4&amp;auto=0\">on (latest page shows new messages as they arrive) · turn off"));
+        let off = render(&s, "track=1&before=1004.4&auto=0", 2_000);
+        assert!(off.contains("href=\"/kindle?track=1&amp;before=1004.4\">off · turn on"));
+        assert!(off.contains("href=\"/kindle?track=1&amp;auto=0\">Latest ▶▶"), "turning it off sticks while paging");
     }
 
     #[test]

@@ -39,7 +39,7 @@ fn contact_kind(kind: u8) -> Option<&'static str> {
 }
 
 /// Everything the read-only e-reader page shows, using the same conversation ids as the main page.
-fn kindle_page(app: &App, ids: &mut HashMap<ChatKey, usize>, query: &str) -> String {
+fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate::kindle::Snapshot<'a> {
     use crate::app::Status;
     use crate::kindle::{Entry, Kind, Snapshot, Track};
     let mut conversations: Vec<(ChatKey, Kind)> = app.channels.iter().map(|c| (ChatKey::Channel(c.secret), Kind::Channel)).collect();
@@ -57,7 +57,7 @@ fn kindle_page(app: &App, ids: &mut HashMap<ChatKey, usize>, query: &str) -> Str
             snap.entries.push(Entry { track: id, time: message_time(m), id: m.id, author: &m.author, text: &m.text, out: m.out, status });
         }
     }
-    crate::kindle::render(&snap, query, crate::util::now())
+    snap
 }
 
 /// Validate an "add contact" request: 64 hex digit public key, optional name, companion or room.
@@ -275,7 +275,13 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             // Themes made with the standalone Farscape Theme Tool (read fresh so refreshes pick up changes).
             if path == "/kindle" {
                 let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
-                respond(req, 200, "text/html; charset=utf-8", kindle_page(&app, &mut ids, &query).into_bytes()); continue;
+                let page = crate::kindle::render(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
+                respond(req, 200, "text/html; charset=utf-8", page.into_bytes()); continue;
+            }
+            if path == "/kindle/stamp" {
+                let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
+                let stamp = crate::kindle::stamp(&kindle_snapshot(&app, &mut ids), &query);
+                respond(req, 200, "text/plain; charset=utf-8", stamp.into_bytes()); continue;
             }
             if path == "/custom-themes.css" { respond(req, 200, "text/css; charset=utf-8", crate::themes::css().into_bytes()); continue; }
             if path == "/custom-themes.json" { reply(req, 200, crate::themes::list_json()); continue; }
