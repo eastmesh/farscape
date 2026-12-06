@@ -467,7 +467,8 @@ function updatePlaybackMarkers() {
     rulerLane.append(handle);
   }
   if(!hasCue && !hasPlayhead) return;
-  const lanes=[...board.querySelectorAll('.lane')],widths=lanes.map(lane=>lane.clientWidth);
+  // Group bars stand in for a lane, so the cue and playhead lines cross them too.
+  const lanes=[...board.querySelectorAll('.lane,.track-group-bar')],widths=lanes.map(lane=>lane.clientWidth);
   for(const [index,lane] of lanes.entries()) {
     const width=widths[index];
     if(hasCue) lane.style.setProperty('--cue-x',`${(cueTime-start)/span*width}px`);

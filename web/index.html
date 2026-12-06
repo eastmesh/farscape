@@ -177,7 +177,7 @@ dialog::backdrop{background:transparent}.timeline-chat-body{display:grid;gap:12p
 #board.live-tracking .lane::after,#board.live-tracking .track-group-bar::after{content:"";position:absolute;z-index:4;right:var(--live-marker-right,var(--live-edge-gap));top:0;bottom:0;width:2px;background:#f07563;pointer-events:none}
 #board.live-tracking .row:first-child .lane::before{content:"";position:absolute;z-index:5;right:calc(var(--live-marker-right,var(--live-edge-gap)) - 4px);top:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:7px solid #f07563}
 #board .tick.now-marker{transform:translateX(-100%);color:#f28b79;font-weight:700}
-#board.has-cue .lane::before{content:"";position:absolute;z-index:6;left:var(--cue-x,-10000px);top:0;bottom:0;border-left:2px dashed #b69df3;pointer-events:none}
+#board.has-cue .lane::before,#board.has-cue .track-group-bar::before{content:"";position:absolute;z-index:6;left:var(--cue-x,-10000px);top:0;bottom:0;border-left:2px dashed #b69df3;pointer-events:none}
 /* The cue handle sits in the time ruler; drag it (or the cue line there) to move the cue point. */
 #board .cue-handle{display:none;position:absolute;z-index:8;left:var(--cue-x,-10000px);top:0;width:14px;height:12px;transform:translateX(-50%);background:#b69df3;clip-path:polygon(0 0,100% 0,50% 100%);cursor:ew-resize;touch-action:none}
 #board.has-cue .cue-handle{display:block}
@@ -185,7 +185,7 @@ dialog::backdrop{background:transparent}.timeline-chat-body{display:grid;gap:12p
 #board:is(.cue-hover,.cue-dragging) .row:first-child .lane{cursor:ew-resize}
 html[data-color-scheme^="contrast-"] #board .cue-handle{background:var(--scene-accent)}
 @media(pointer:coarse){#board .cue-handle{width:20px;height:16px}}
-#board.has-playhead .lane::after{content:"";position:absolute;z-index:7;left:var(--playhead-x,-10000px);right:auto;top:0;bottom:0;width:2px;background:#f4cc6b;pointer-events:none}
+#board.has-playhead .lane::after,#board.has-playhead .track-group-bar::after{content:"";position:absolute;z-index:7;left:var(--playhead-x,-10000px);right:auto;top:0;bottom:0;width:2px;background:#f4cc6b;pointer-events:none}
 #playToggle[aria-pressed=true]{background:#514326;border-color:#d4b65f;color:#fff2c2}
 #board .row{grid-template-columns:10rem minmax(550px,1fr);min-width:100%;width:max-content}
 #board .row:not(:first-child) .track-header{position:sticky;left:0;z-index:2;display:flex;flex-direction:column;align-items:stretch;gap:3px;min-width:0;background:#232323}
@@ -644,7 +644,7 @@ html[data-color-scheme^="tidepool-"] #board .row[data-track-key] .lane{backgroun
 html[data-color-scheme^="blueprint-"] body{background-image:linear-gradient(color-mix(in srgb,var(--theme-ink) 5%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--theme-ink) 5%,transparent) 1px,transparent 1px);background-size:24px 24px}
 html[data-color-scheme^="paper-"] body>header{border-bottom:3px double var(--theme-border)}
 html[data-color-scheme^="ember-"] body>header{box-shadow:0 1px 0 color-mix(in srgb,var(--scene-accent) 55%,transparent)}
-html[data-color-scheme="ember-dark"] #board.has-playhead .lane::after{box-shadow:0 0 10px var(--scene-accent)}
+html[data-color-scheme="ember-dark"] #board.has-playhead .track-group-bar::after,html[data-color-scheme="ember-dark"] #board.has-playhead .lane::after{box-shadow:0 0 10px var(--scene-accent)}
 /* High contrast: flat, bordered, AAA text, and it ignores the "hide outlines" preferences. */
 html[data-color-scheme^="contrast-"] :is(body>header,.timeline-toolbar,dialog,button,input,select,.control-group,.playhead-readout){background-image:none!important;box-shadow:none!important;text-shadow:none}
 html[data-color-scheme^="contrast-"] :is(button,input,select){border:2px solid var(--theme-border)}
@@ -656,9 +656,9 @@ html[data-color-scheme^="contrast-"] #board .row[data-track-key] .track-header,h
 html[data-color-scheme^="contrast-"] #board :is(.row[data-track-key],.row.group-message-row) .clip{background:var(--theme-bubble);color:var(--theme-ink);border:2px solid var(--theme-ink);border-left:9px solid var(--bubble-color,var(--track));border-radius:4px}
 html[data-color-scheme^="contrast-"] #board :is(.row[data-track-key],.row.group-message-row) .clip[aria-current=true]{background:var(--theme-bubble);outline:3px solid var(--scene-accent);outline-offset:2px}
 html[data-color-scheme^="contrast-"] #board :is(.row[data-track-key],.row.group-message-row) .clip.dm-failed{border-color:var(--theme-ink);border-left-color:#ff4d4d;background:var(--theme-bubble)}
-html[data-color-scheme^="contrast-"] #board.has-playhead .lane::after{width:4px;background:var(--scene-accent)}
-html[data-color-scheme^="contrast-"] #board.live-tracking .lane::after{width:3px;background:var(--theme-ink)}
-html[data-color-scheme^="contrast-"] #board.has-cue .lane::before{border-left:3px dashed var(--scene-accent)}
+html[data-color-scheme^="contrast-"] #board.has-playhead .track-group-bar::after,html[data-color-scheme^="contrast-"] #board.has-playhead .lane::after{width:4px;background:var(--scene-accent)}
+html[data-color-scheme^="contrast-"] #board.live-tracking .track-group-bar::after,html[data-color-scheme^="contrast-"] #board.live-tracking .lane::after{width:3px;background:var(--theme-ink)}
+html[data-color-scheme^="contrast-"] #board.has-cue .track-group-bar::before,html[data-color-scheme^="contrast-"] #board.has-cue .lane::before{border-left:3px dashed var(--scene-accent)}
 html[data-color-scheme^="contrast-"] #board .tick.now-marker{color:var(--theme-ink)}
 html[data-color-scheme^="contrast-"] .chatlog article{border:2px solid var(--theme-border)}
 /* ---- Logic · Vivid: the Logic layout with saturated, high-chroma message colours. ---- */
