@@ -1407,6 +1407,8 @@ function timeline() {
       paletteIcon.append(palettePath);colorButton.append(paletteIcon);
       colorButton.type='button';colorButton.title=`Change track color: ${label}`;colorButton.setAttribute('aria-label',`Change track color: ${label}`);
       colorButton.onclick=e=>{e.stopPropagation();prepareChannelSettingsGroup(kind,i);if(kind==='channel')openChannelSettings(i,label);else openChannelSettings(i,label,kind);};
+      // Double-clicking a track's emoji opens the same settings dialog as its palette button.
+      title.addEventListener('dblclick',e=>{if(!e.target.closest?.('.track-emoji'))return;e.preventDefault();window.getSelection?.()?.removeAllRanges();colorButton.onclick(e);});
       picker.addEventListener('input',()=>applyTrackColor(kind,i,picker.value,true));
       picker.addEventListener('change',()=>applyTrackColor(kind,i,picker.value,true));
       const hide=element('button','','track-hide');
