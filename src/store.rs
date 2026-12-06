@@ -95,6 +95,13 @@ fn parse_status(s: &str) -> Status {
     }
 }
 
+/// Whether the file is non-empty and its last byte is not a newline.
+fn ends_mid_line(path: &Path) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut last = [0u8; 1];
+    File::open(path).and_then(|mut f| { f.seek(SeekFrom::End(-1))?; f.read_exact(&mut last) }).is_ok_and(|_| last[0] != b'\n')
+}
+
 pub struct Store {
     file: Option<File>,
 }
@@ -112,7 +119,10 @@ impl Store {
         let mut max_id = 0;
         let mut index: HashMap<u64, ChatKey> = HashMap::new();
         if let Ok(f) = File::open(&path) {
-            for line in BufReader::new(f).lines().map_while(Result::ok) {
+            // Lines are read as bytes: a write cut short (power loss) can split a character, and a
+            // line that is not valid UTF-8 must cost that one record, not every record after it.
+            for line in BufReader::new(f).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
                 let p: Vec<&str> = line.split('\t').collect();
                 match p.first().copied() {
                     Some("M") if p.len() >= 10 => {
@@ -174,7 +184,11 @@ impl Store {
                 }
             }
         }
-        let file = OpenOptions::new().create(true).append(true).open(&path).ok();
+        let mut file = OpenOptions::new().create(true).append(true).open(&path).ok();
+        // A last line cut short has no newline: start a fresh line so the next record is not glued to it.
+        if let Some(f) = &mut file {
+            if ends_mid_line(&path) { let _ = f.write_all(b"\n"); }
+        }
         (Store { file }, hist, max_id + 1)
     }
 
@@ -298,6 +312,34 @@ mod tests {
         save_channels_at(&dir, &a, &[]).unwrap(); assert!(load_channels_at(&dir, &a).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn a_record_cut_short_costs_only_itself() {
+        let path = std::env::temp_dir().join(format!("mc-store-cut-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let key = key_str(&ChatKey::Channel([3; 16]));
+        let line = |id: u64, text: &str| format!("M\t{id}\t{key}\t0\t1\t2\tr\t0\tSam\t{text}\t\t255\n");
+        // A write cut by power loss: the second record ends half-way through an emoji, with no newline.
+        let mut bytes = line(1, "before").into_bytes();
+        let cut = line(2, "cut \u{1F600}");
+        bytes.extend_from_slice(&cut.as_bytes()[..cut.find('\u{1F600}').unwrap() + 2]);
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(std::str::from_utf8(&bytes).is_err());
+        {
+            let (mut store, hist, next) = Store::open_path(path.clone());
+            // The cut record keeps what survived, with the broken character replaced.
+            assert_eq!(hist.values().flatten().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["before", "cut \u{FFFD}"]);
+            let mut later = Message { id: next, out: false, ts: 3, recv: 4, author: "Sam".into(), text: "after".into(), status: Status::Received,
+                txt_type: 0, snr: None, path_len: 0xFF, ack: 0, attempt: 0, deadline: None, repeats: Vec::new() };
+            store.add(&ChatKey::Channel([3; 16]), &later);
+            later.id += 1; later.text = "and later".into();
+            store.add(&ChatKey::Channel([3; 16]), &later);
+        }
+        let (_, hist, _) = Store::open_path(path.clone());
+        let texts: Vec<_> = hist.values().flatten().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["before", "cut \u{FFFD}", "after", "and later"]);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn escaping() {
         let s = "a\tb\nc\\d";
