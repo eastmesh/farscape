@@ -1965,7 +1965,10 @@ board.addEventListener('wheel', e => {
     const horizontal=Math.abs(e.deltaX)>Math.abs(e.deltaY);
     const delta=horizontal?e.deltaX:e.deltaY;
     const selectedAnchor=horizontal && selected && selected[0]===channel() && Number.isFinite(selected[1])?selected[1]:null;
-    zoom(span*(delta<0?1/1.25:1.25),(e.clientX-r.left)/r.width,selectedAnchor);
+    // Trackpad pinches arrive as many small ctrl+wheel deltas: scale with the delta so they zoom
+    // smoothly, while a mouse wheel notch still steps by 25%.
+    const pixels=delta*(e.deltaMode===1?40:e.deltaMode===2?800:1);
+    zoom(span*Math.max(1/1.25,Math.min(1.25,Math.exp(pixels*.01))),(e.clientX-r.left)/r.width,selectedAnchor);
     timeline();return;
   }
   if(e.ctrlKey || e.metaKey) return;
@@ -2365,6 +2368,82 @@ let boardPointerType='mouse';
 board.addEventListener('pointerdown',e=>{boardPointerType=e.pointerType;},true);
 board.addEventListener('contextmenu',e=>{if(boardPointerType!=='mouse' && e.target.closest?.('.lane,.clip,.track-reorder,.track-resize-edge') && !e.target.closest('input,textarea,select,a'))e.preventDefault();});
 board.addEventListener('selectstart',e=>{const node=e.target?.nodeType===3?e.target.parentElement:e.target;if(node?.closest?.('.lane,.clip'))e.preventDefault();});
+// Two-finger pinch on the timeline changes the time scale. The time under the fingers' midpoint
+// stays under it, so a pinch can also pan; Live and Follow keep running and only the scale changes.
+// A pinch replaces any one-finger drag, hold or tap that its first finger started.
+const timelineTouches=new Map();let timelinePinch=null,cancellingPinchHolds=false;
+function pinchTimeScale(pinch,distance,midX) {
+  const next=Math.max(MIN_TIME_SPAN,Math.min(MAX_TIME_SPAN,pinch.span*pinch.distance/Math.max(1,distance)));
+  const fraction=Math.max(0,Math.min(1,(midX-pinch.laneLeft)/pinch.width));
+  return {span:next,fraction,start:pinch.anchor-next*fraction};
+}
+function timelinePinchGeometry() {
+  const [a,b]=[...timelineTouches.values()];
+  return {distance:Math.hypot(b.x-a.x,b.y-a.y),mid:(a.x+b.x)/2};
+}
+function cancelDragForPinch() {
+  if(!drag) return;
+  if(drag.holdTimer) clearTimeout(drag.holdTimer);
+  if(drag.renderFrame) cancelAnimationFrame(drag.renderFrame);
+  drag=undefined;board.classList.remove('dragging','cue-dragging');
+}
+board.addEventListener('pointerdown',e=>{
+  if(e.pointerType!=='touch') return;
+  const lane=e.target.closest?.('.lane');
+  if(!lane) return;
+  timelineTouches.set(e.pointerId,{x:e.clientX,y:e.clientY,target:e.target});
+  if(timelineTouches.size!==2 || timelinePinch || reorderDrag || trackResize) return;
+  e.preventDefault();e.stopPropagation();
+  cancelDragForPinch();
+  // The first finger may have started a message hold: cancel it like a lifted finger would.
+  const rect=lane.getBoundingClientRect(),width=lane.clientWidth||rect.width,{distance,mid}=timelinePinchGeometry();
+  if(!width) {timelinePinch=null;return;}
+  timelinePinch={distance:Math.max(1,distance),span,laneLeft:rect.left,width,anchor:start+(mid-rect.left)/width*span,frame:0,moved:false};
+  board.setPointerCapture(e.pointerId);
+  // The first finger may have started a message hold: cancel it like a lifted finger would.
+  cancellingPinchHolds=true;
+  try {for(const [id,touch] of timelineTouches) if(id!==e.pointerId) touch.target?.closest?.('.clip')?.dispatchEvent(new PointerEvent('pointercancel',{pointerId:id,pointerType:'touch'}));}
+  finally {cancellingPinchHolds=false;}
+},true);
+board.addEventListener('pointermove',e=>{
+  const touch=timelineTouches.get(e.pointerId);
+  if(!touch) return;
+  touch.x=e.clientX;touch.y=e.clientY;
+  if(!timelinePinch || timelineTouches.size<2) return;
+  e.preventDefault();e.stopPropagation();
+  const {distance,mid}=timelinePinchGeometry(),next=pinchTimeScale(timelinePinch,distance,mid);
+  timelinePinch.moved=true;
+  if(liveTrack || followLive) zoom(next.span,next.fraction);
+  else {span=next.span;start=next.start;}
+  if(!timelinePinch.frame) {
+    const state=timelinePinch;
+    state.frame=requestAnimationFrame(()=>{state.frame=0;timeline();});
+  }
+},true);
+function endTimelineTouch(e) {
+  if(cancellingPinchHolds) return;
+  if(!timelineTouches.delete(e.pointerId) || !timelinePinch) return;
+  // The fingers lift one at a time: a click from either finger belongs to the pinch.
+  board.suppressHoldClickUntil=performance.now()+600;
+  if(timelineTouches.size>=2) return;
+  const state=timelinePinch;timelinePinch=null;
+  if(state.frame) cancelAnimationFrame(state.frame);
+  if(state.moved) timeline();
+}
+for(const type of ['pointerup','pointercancel']) board.addEventListener(type,endTimelineTouch,true);
+// Keep the browser from scrolling the board while two fingers pinch the timeline.
+board.addEventListener('touchmove',e=>{if(timelinePinch && e.touches.length>1 && e.cancelable)e.preventDefault();},{passive:false});
+// Safari reports trackpad pinches as gesture events rather than ctrl+wheel.
+let gestureScale=1;
+board.addEventListener('gesturestart',e=>{if(!e.target.closest?.('.lane'))return;e.preventDefault();gestureScale=1;});
+board.addEventListener('gesturechange',e=>{
+  const lane=e.target.closest?.('.lane');
+  if(!lane || !(e.scale>0)) return;
+  e.preventDefault();
+  const r=lane.getBoundingClientRect();
+  zoom(span*gestureScale/e.scale,Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)));
+  gestureScale=e.scale;timeline();
+});
 board.addEventListener('pointerdown', e => {
   const resize=e.target.closest('.track-resize-edge');
   if(resize && (e.button===0||e.pointerType==='touch') && !trackResize && !reorderDrag) {
