@@ -30,6 +30,8 @@ let addedTimelineTracks=new Set();
 try { const saved=JSON.parse(localStorage.getItem(ADDED_TRACKS_STORAGE)||'[]'); if(Array.isArray(saved)) addedTimelineTracks=new Set(saved.filter(k=>typeof k==='string' && /^(channel|dm|room):[0-9]+$/.test(k))); } catch {}
 let trackColorOverrides = {}, hiddenTracks = new Set(), trackOrder=[], showAllOverride=false;
 const channelPreferenceIds=new Map();
+// Radio slot of each channel track, for removing a channel from the radio.
+const channelSlots=new Map();
 let channelEmojis={},channelSoundKeys={},channelSoundModes={};
 let channelLabelMode='emoji';
 try {const saved=localStorage.getItem('channelLabelMode');if(['name','emoji-name','emoji'].includes(saved))channelLabelMode=saved;}catch{}
@@ -2065,7 +2067,8 @@ function savedSoundDescription(record){
 async function openChannelSettings(id,name,kind='channel'){
   const identity=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id)||null;
   const key=identity?(kind==='channel'?identity:`${kind}:${identity}`):null;
-  const target=channelSettingsTarget={id,key,kind,identity,record:null};
+  const target=channelSettingsTarget={id,key,kind,identity,name,record:null};
+  $('channelSettingsDelete').hidden=!(kind==='channel' && radioReady && channelSlots.has(id));$('channelSettingsDelete').disabled=false;
   $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance and sound':'Direct message appearance and sound';
   $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=false);channelSoundRemovePending=false;
   $('channelSettingsName').textContent=name;$('channelSettingsEmoji').value='';$('channelSettingsColor').value=trackColor(kind,id);$('channelSettingsColor').disabled=kind!=='channel'&&!identity;
@@ -2084,6 +2087,14 @@ async function openChannelSettings(id,name,kind='channel'){
   }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to load sound settings: ${error.message||error}`;}
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
+// Removing a channel from the radio asks once more in a confirmation box; its messages stay in history.
+$('channelSettingsDelete').onclick=async()=>{
+  const target=channelSettingsTarget;if(!target || target.kind!=='channel' || !channelSlots.has(target.id))return;
+  if(!confirm(`Remove ${target.name} from the radio? Its messages stay in history.`))return;
+  $('channelSettingsDelete').disabled=true;
+  try{await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE'});if(channelSettingsTarget===target)$('channelSettingsDialog').close();refresh();}
+  catch(error){if(channelSettingsTarget===target){$('channelSettingsStatus').textContent=`Unable to remove the channel: ${error.message||error}`;$('channelSettingsDelete').disabled=false;}}
+};
 $('channelSettingsColor').addEventListener('input',()=>{
   const target=channelSettingsTarget;if(!target)return;
   if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.identity)return;
@@ -3014,8 +3025,8 @@ async function refresh() {
     if (next!==signature) {
       const prior=selected, priorZoom=zoomMessage;
       channels.length=0;
-      channelPreferenceIds.clear();
-      state.channels.forEach(ch=>{channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
+      channelPreferenceIds.clear();channelSlots.clear();
+      state.channels.forEach(ch=>{if(Number.isInteger(ch.slot))channelSlots.set(ch.id,ch.slot);channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
       contacts.clear();contactPreferenceIds.clear(); (state.contacts||[]).forEach(c=>{contacts.set(c.id,c);if(c.preferenceId)contactPreferenceIds.set(c.id,c.preferenceId);});
       data=[...state.channels,...contacts.values()].flatMap(ch=>ch.messages).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
       if (prior) selected=data.find(m=>m[0]===prior[0] && m[4]===prior[4]) || null;
@@ -3556,7 +3567,7 @@ async function loadSettings() {
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
     run(row,name?'Save channel':'Add channel','channel',()=>({slot,name:n.value,key:key.value}));
     if(name){button(row,'Reveal key',async()=>{if(ask('REVEAL','Show this channel key over the LAN?')){const d=await action('channel-key',{slot,confirm:'REVEAL'}); key.value=d.key;key.type='text';}});
-      button(row,'Remove from radio',async()=>{if(ask('REMOVE',`Remove ${name} from the radio? Its messages stay in history.`)) await queue('channel',{slot,remove:true,confirm:'REMOVE'});});}
+      button(row,'Remove from radio',async()=>{if(confirm(`Remove ${name} from the radio? Its messages stay in history.`)) await queue('channel',{slot,remove:true,confirm:'REMOVE'});});}
     // Keep a slot's buttons together beside its fields instead of wrapping under the name.
     const actions=element('div','','channel-slot-actions');actions.append(...row.querySelectorAll(':scope>button'));row.append(actions);
   }

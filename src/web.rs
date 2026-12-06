@@ -294,7 +294,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                         let next = ids.len(); let id = *ids.entry(k).or_insert(next);
                         let chat = app.chats.get(&k);
                         let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id, m)).collect();
-                        json!({"id":id,"preferenceId":preference_seed.as_ref().map(|seed|channel_preference_id(seed,&ch.secret)),"name":app.chat_title(&k),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"messages":messages})
+                        json!({"id":id,"slot":ch.idx,"preferenceId":preference_seed.as_ref().map(|seed|channel_preference_id(seed,&ch.secret)),"name":app.chat_title(&k),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"messages":messages})
                     }).collect();
                     let contacts: Vec<_> = app.contacts.iter().filter_map(|c| {
                         let kind = contact_kind(c.kind)?;

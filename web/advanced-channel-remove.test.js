@@ -1,8 +1,17 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs');
 const source=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
 
-test('advanced channels offer removal from the radio behind a typed confirmation',()=>{
-  assert.match(source,/button\(row,'Remove from radio',async\(\)=>\{if\(ask\('REMOVE',[^)]*\)\) await queue\('channel',\{slot,remove:true,confirm:'REMOVE'\}\)/);
+test('advanced channels offer removal from the radio behind a confirmation box',()=>{
+  assert.match(source,/button\(row,'Remove from radio',async\(\)=>\{if\(confirm\(`Remove \$\{name\} from the radio\?[^`]*`\)\) await queue\('channel',\{slot,remove:true,confirm:'REMOVE'\}\)/);
+});
+
+test('the track settings dialog removes a channel from the radio after a confirmation box',()=>{
+  assert.match(html,/<button id="channelSettingsDelete" type="button" hidden>Remove channel from radio<\/button>/);
+  assert.match(source,/\$\('channelSettingsDelete'\)\.hidden=!\(kind==='channel' && radioReady && channelSlots\.has\(id\)\)/);
+  const handler=source.slice(source.indexOf("$('channelSettingsDelete').onclick"),source.indexOf("$('channelSettingsColor').addEventListener"));
+  assert.match(handler,/if\(!confirm\(`Remove \$\{target\.name\} from the radio\?/);
+  assert.match(handler,/action\('channel',\{slot:channelSlots\.get\(target\.id\),remove:true,confirm:'REMOVE'\}\)/);
+  assert.match(source,/if\(Number\.isInteger\(ch\.slot\)\)channelSlots\.set\(ch\.id,ch\.slot\)/);
 });
 
 test('advanced settings refresh after a button press but not while typing',()=>{
