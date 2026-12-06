@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Farscape as a service · Option 1: the browser talks to the radio</title>
+<style>
+:root{
+  --bg:#121816;--bg2:#18201d;--panel:#1d2622;--panel2:#232e29;--line:#33413a;--line2:#44544b;
+  --ink:#e7eee9;--muted:#9fb0a6;--faint:#6f8077;
+  --coral:#f07563;--amber:#f4cc6b;--violet:#b69df3;--mint:#7cdbc2;--sky:#79bdf2;--rose:#f2a0b8;
+  --ok:#7cdbc2;--warn:#f4cc6b;--no:#f07563;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--sky)}
+code{font:0.88em var(--mono);background:#0d1311;border:1px solid var(--line);border-radius:5px;padding:.08em .38em;color:#d6e4dc}
+.wrap{max-width:1080px;margin:0 auto;padding:0 28px}
+
+/* Hero: a timeline ruler with a live edge running through it */
+.hero{position:relative;overflow:hidden;border-bottom:1px solid var(--line);
+  background:
+    radial-gradient(1200px 400px at 85% -10%,#f0756322,transparent 60%),
+    radial-gradient(900px 380px at 0% 110%,#7cdbc21c,transparent 60%),
+    linear-gradient(180deg,#141c19,#111715)}
+.ruler{position:absolute;inset:0 0 auto 0;height:34px;border-bottom:1px solid var(--line);
+  background:repeating-linear-gradient(90deg,transparent 0 59px,#3a4942 59px 60px),repeating-linear-gradient(90deg,transparent 0 11px,#26312c 11px 12px);
+  mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+.edge{position:absolute;top:0;bottom:0;right:22%;width:2px;background:var(--coral);box-shadow:0 0 18px #f07563aa}
+.edge::before{content:"";position:absolute;top:0;left:-5px;border:6px solid transparent;border-top:8px solid var(--coral)}
+.edge::after{content:"NOW";position:absolute;top:9px;left:8px;font:700 11px var(--mono);letter-spacing:.08em;color:var(--coral)}
+.hero-in{position:relative;z-index:1;padding-top:92px;padding-bottom:64px}
+@media(max-width:980px){.edge{right:14px}.edge::after{left:auto;right:8px}}
+.kicker{font:600 12px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mint)}
+h1{font-size:clamp(34px,5.4vw,58px);line-height:1.04;letter-spacing:-.02em;margin:.35em 0 .3em;max-width:16ch;font-weight:750}
+h1 em{font-style:normal;background:linear-gradient(90deg,var(--coral),var(--amber));-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{font-size:19px;color:#c9d6ce;max-width:62ch;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:26px}
+.chip{font:600 12.5px var(--mono);padding:6px 11px;border-radius:999px;border:1px solid var(--line2);background:#18211e;color:#d2ddd6}
+.chip b{color:var(--amber);font-weight:700}
+
+/* Bubbles, in Farscape's message style */
+.bubbles{position:absolute;right:28px;top:70px;display:grid;gap:9px;width:330px;opacity:.95}
+.bubble{border-radius:4px 14px 14px 4px;border-left:3px solid var(--c,var(--coral));background:#202a26;border-top:1px solid #ffffff10;padding:7px 12px;font-size:13.5px;color:#dbe6df;box-shadow:0 8px 22px #0006}
+.bubble b{display:inline-block;background:#0e1412;border-radius:5px;padding:0 6px;margin-right:6px;font-weight:650;color:#fff}
+@media(max-width:980px){.bubbles{display:none}}
+
+nav.toc{position:sticky;top:0;z-index:5;background:#121816e6;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav.toc .wrap{display:flex;gap:4px;overflow-x:auto;padding-top:8px;padding-bottom:8px;scrollbar-width:none}
+nav.toc a{flex:none;color:var(--muted);text-decoration:none;font:600 13px var(--sans);padding:6px 11px;border-radius:8px}
+nav.toc a:hover{color:var(--ink);background:#ffffff0c}
+
+section{padding:64px 0 8px}
+h2{font-size:30px;letter-spacing:-.01em;margin:0 0 6px;font-weight:720}
+h2 .sn{font:700 13px var(--mono);color:var(--coral);vertical-align:middle;margin-right:12px;padding:3px 7px;border:1px solid #f0756366;border-radius:6px}
+h3{font-size:18px;margin:26px 0 8px}
+.sub{color:var(--muted);margin:0 0 26px;max-width:70ch}
+p{max-width:74ch}
+
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:820px){.g2,.g3{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel),#1a221f);border:1px solid var(--line);border-radius:14px;padding:20px 22px;position:relative}
+.card h4{margin:0 0 6px;font-size:16px}
+.card p{margin:.3em 0;color:#c4d1c9;font-size:15px}
+.card .tag{position:absolute;top:16px;right:16px;font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--c,var(--mint))}
+.stat{font:750 34px/1 var(--sans);letter-spacing:-.02em;color:var(--c,var(--ink))}
+.stat small{font:600 13px var(--mono);color:var(--muted);letter-spacing:0;margin-left:6px}
+
+/* Architecture: before / after */
+.arch{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:860px){.arch{grid-template-columns:1fr}}
+.lane{border:1px solid var(--line);border-radius:16px;padding:18px;background:var(--bg2)}
+.lane h4{margin:0 0 14px;font:700 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.lane.after{border-color:#7cdbc255;box-shadow:inset 0 0 0 1px #7cdbc21a,0 20px 50px -30px #7cdbc2}
+.lane.after h4{color:var(--mint)}
+.box{border:1px solid var(--line2);border-radius:10px;padding:10px 12px;background:var(--panel);font-size:14px}
+.box b{display:block;font-size:14.5px}
+.box span{color:var(--muted);font-size:13px}
+.box.hot{border-color:var(--coral);background:#2a1f1d}
+.box.cool{border-color:var(--mint);background:#1b2a26}
+.box.dim{opacity:.62;border-style:dashed}
+.stack{display:grid;gap:8px}
+.arrow{display:flex;align-items:center;gap:10px;color:var(--faint);font:600 12px var(--mono);padding:3px 0 3px 18px}
+.arrow::before{content:"";width:2px;height:22px;background:linear-gradient(var(--line2),var(--faint))}
+.zone{border:1px dashed var(--line2);border-radius:12px;padding:10px;display:grid;gap:8px}
+.zone>.zl{font:700 11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--faint)}
+.zone.user{border-color:#79bdf266}.zone.user>.zl{color:var(--sky)}
+.zone.host{border-color:#b69df366}.zone.host>.zl{color:var(--violet)}
+
+/* Tables */
+.tbl{width:100%;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:14.5px}
+.tbl th,.tbl td{padding:11px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+.tbl tr:last-child td{border-bottom:0}
+.tbl th{background:var(--panel2);font:700 12px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.tbl td{background:var(--panel)}
+.tbl tr:nth-child(even) td{background:#1f2925}
+.tbl td:first-child{font-weight:650}
+.scroll{overflow-x:auto;border-radius:14px}
+.y,.n,.p{display:inline-flex;align-items:center;gap:6px;font:700 12.5px var(--mono);padding:3px 9px;border-radius:999px;white-space:nowrap}
+.y{color:#0f1a16;background:var(--ok)}
+.p{color:#231c08;background:var(--warn)}
+.n{color:#2a0f0b;background:var(--no)}
+.note{color:var(--muted);font-size:13.5px;margin-top:10px}
+
+/* Roadmap */
+.road{position:relative;margin-left:10px;padding-left:28px;border-left:2px solid var(--line2)}
+.phase{position:relative;margin:0 0 22px}
+.phase::before{content:"";position:absolute;left:-36px;top:20px;width:14px;height:14px;border-radius:50%;background:var(--bg);border:3px solid var(--c,var(--mint));box-shadow:0 0 0 4px var(--bg)}
+.phase .card{padding:18px 22px}
+.phase .meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:6px}
+.phase .num{font:700 12px var(--mono);color:var(--c,var(--mint));letter-spacing:.1em}
+.phase .len{font:600 12px var(--mono);color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:2px 9px}
+.phase h4{font-size:18px;margin:0 0 4px}
+.phase ul{margin:8px 0 0;padding-left:20px;color:#c6d3cb;font-size:15px}
+.phase li{margin:4px 0}
+.gate{margin-top:10px;font-size:14px;color:#e8dcae;background:#f4cc6b12;border:1px solid #f4cc6b44;border-radius:10px;padding:8px 12px}
+.gate b{color:var(--amber)}
+
+/* Risks */
+.risk{display:grid;grid-template-columns:auto 1fr;gap:14px;align-items:start}
+.sev{font:800 11px var(--mono);letter-spacing:.08em;padding:4px 8px;border-radius:6px;text-transform:uppercase}
+.sev.hi{background:#f0756326;color:var(--coral);border:1px solid #f0756366}
+.sev.md{background:#f4cc6b1f;color:var(--amber);border:1px solid #f4cc6b55}
+.sev.lo{background:#7cdbc21c;color:var(--mint);border:1px solid #7cdbc255}
+
+pre{background:#0c1110;border:1px solid var(--line);border-radius:12px;padding:16px 18px;overflow:auto;font:13.5px/1.55 var(--mono);color:#cfe0d6}
+pre .c{color:#6f8a7d}.k{color:var(--violet)}.s{color:var(--amber)}.f{color:var(--sky)}
+
+.callout{border-radius:14px;padding:18px 22px;background:linear-gradient(90deg,#f075631a,#f4cc6b0d);border:1px solid #f0756355}
+.callout h4{margin:0 0 4px;color:var(--amber)}
+.callout p{margin:.3em 0;color:#e2d9cf}
+
+footer{margin-top:70px;border-top:1px solid var(--line);padding:26px 0 50px;color:var(--faint);font-size:13.5px}
+@media print{nav.toc{display:none}.hero{background:#141c19}}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="ruler" aria-hidden="true"></div>
+  <div class="edge" aria-hidden="true"></div>
+  <div class="bubbles" aria-hidden="true">
+    <div class="bubble" style="--c:var(--mint)"><b>You</b> · Opened the radio from a hosted page.</div>
+    <div class="bubble" style="--c:var(--violet)"><b>Browser</b> · USB serial granted. Protocol running in WebAssembly.</div>
+    <div class="bubble" style="--c:var(--amber)"><b>Host</b> · Served static files. Saw no messages.</div>
+  </div>
+  <div class="wrap hero-in">
+    <div class="kicker">Service discovery · Option 1</div>
+    <h1>Host Farscape. <em>The radio stays theirs.</em></h1>
+    <p class="lede">A plan to serve Farscape from one public address while every visitor's own MeshCore radio connects straight to their browser over USB or Bluetooth. Your server hands out files and never sees a message.</p>
+    <div class="chips">
+      <span class="chip">Effort <b>~6–9 weeks</b> for one developer</span>
+      <span class="chip">Reuses <b>almost all</b> of the existing code</span>
+      <span class="chip">Hosting <b>static files only</b></span>
+      <span class="chip">Browsers <b>Chrome &amp; Edge</b> family</span>
+    </div>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Sections"><div class="wrap">
+  <a href="#summary">Summary</a><a href="#architecture">Architecture</a><a href="#support">Browser support</a><a href="#changes">What changes</a><a href="#roadmap">Roadmap</a><a href="#risks">Risks</a><a href="#decisions">Decisions</a><a href="#appendix">Code map</a>
+</div></nav>
+
+<main class="wrap">
+
+<section id="summary">
+  <h2><span class="sn">01</span>Summary</h2>
+  <p class="sub">Today the Rust server is the only thing that talks to the radio, so it has to run beside it. Option 1 moves that job into the browser and keeps everything else.</p>
+  <div class="grid g3">
+    <div class="card" style="--c:var(--mint)"><span class="tag">Keep</span><h4>The whole interface</h4><p><code>web/app.js</code>, themes, groups, playback and search keep working as they are. They already talk to the radio only through <code>/api/state</code> and <code>/api/action</code>.</p></div>
+    <div class="card" style="--c:var(--sky)"><span class="tag">Move</span><h4>The radio brain</h4><p>The protocol and app logic (<code>src/proto.rs</code>, <code>src/app.rs</code>) compile to WebAssembly and answer those same two calls inside the page.</p></div>
+    <div class="card" style="--c:var(--coral)"><span class="tag">Replace</span><h4>Transports &amp; storage</h4><p>Web Serial and Web Bluetooth replace the native USB and Bluetooth code. IndexedDB replaces the history and settings files.</p></div>
+  </div>
+  <div class="grid g3" style="margin-top:16px">
+    <div class="card"><div class="stat" style="--c:var(--mint)">0<small>native deps in the protocol core</small></div><p>SHA-256, HMAC and AES are already plain Rust in <code>src/util.rs</code>, so the core compiles for the browser with no ports.</p></div>
+    <div class="card"><div class="stat" style="--c:var(--amber)">2<small>endpoints to emulate</small></div><p>The page only polls <code>/api/state</code> and posts <code>/api/action</code>. One small adapter swaps them for in-page calls.</p></div>
+    <div class="card"><div class="stat" style="--c:var(--coral)">1<small>codebase, two modes</small></div><p>The installed server keeps working unchanged. Hosted mode is an extra build target, not a fork.</p></div>
+  </div>
+</section>
+
+<section id="architecture">
+  <h2><span class="sn">02</span>Architecture</h2>
+  <p class="sub">Move the line between “browser” and “server” so the radio sits on the user's side of it.</p>
+  <div class="arch">
+    <div class="lane">
+      <h4>Today · installed</h4>
+      <div class="stack">
+        <div class="box"><b>Browser</b><span>web/app.js · the whole interface</span></div>
+        <div class="arrow">HTTP polling every 1.5&nbsp;s · /api/state · /api/action</div>
+        <div class="box hot"><b>Rust server on the radio's computer</b><span>web.rs · app.rs · proto.rs · store.rs · tiny_http</span></div>
+        <div class="arrow">USB serial · Bluetooth LE · TCP</div>
+        <div class="box"><b>MeshCore companion radio</b><span>must be beside the server</span></div>
+      </div>
+    </div>
+    <div class="lane after">
+      <h4>Option 1 · hosted</h4>
+      <div class="stack">
+        <div class="zone host"><span class="zl">Your host</span>
+          <div class="box"><b>Static files over HTTPS</b><span>index.html · app.js · farscape.wasm · no backend</span></div>
+        </div>
+        <div class="arrow">downloaded once, then cached for offline use</div>
+        <div class="zone user"><span class="zl">Each visitor's computer</span>
+          <div class="box"><b>Browser</b><span>web/app.js · unchanged interface</span></div>
+          <div class="box cool"><b>Farscape core in WebAssembly</b><span>app.rs + proto.rs · answers state() and action()</span></div>
+          <div class="box"><b>Web Serial · Web Bluetooth · IndexedDB</b><span>small JavaScript transport and storage shims</span></div>
+          <div class="box"><b>Their own radio</b><span>USB cable or Bluetooth</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <h3>The seam: emulate the two API calls</h3>
+  <p>Every radio interaction in the page goes through <code>fetch('/api/state')</code> and <code>fetch('/api/action')</code>. Hosted mode routes those to the WebAssembly core instead of the network. The interface code doesn't know the difference.</p>
+<pre><span class="c">// web/transport.js (new) — picked at startup</span>
+<span class="k">const</span> api = hostedMode
+  ? { state: () => core.<span class="f">state_json</span>(),          <span class="c">// same JSON web.rs builds today</span>
+      action: body => core.<span class="f">action_json</span>(body) }   <span class="c">// same ops: send, channel, remove-contact…</span>
+  : { state: () => <span class="f">fetch</span>(<span class="s">'/api/state'</span>),
+      action: body => <span class="f">fetch</span>(<span class="s">'/api/action'</span>, {method:<span class="s">'POST'</span>, body}) };</pre>
+</section>
+
+<section id="support">
+  <h2><span class="sn">03</span>Browser support</h2>
+  <p class="sub">This is the deciding constraint. Hosted mode needs Web Serial or Web Bluetooth, and only Chromium browsers have them. No fallback in <code>compat.js</code> can add device access to Safari or Firefox.</p>
+  <div class="scroll"><table class="tbl">
+    <thead><tr><th>Browser</th><th>USB (Web Serial)</th><th>Bluetooth (Web Bluetooth)</th><th>Hosted mode</th></tr></thead>
+    <tbody>
+      <tr><td>Chrome / Edge · Windows, macOS</td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Full</span></td></tr>
+      <tr><td>Chrome / Edge · ChromeOS</td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Full</span></td></tr>
+      <tr><td>Chrome · Linux</td><td><span class="y">Yes</span></td><td><span class="p">Flag / partial</span></td><td><span class="p">USB; Bluetooth to verify</span></td></tr>
+      <tr><td>Chrome · Android</td><td><span class="n">No USB</span></td><td><span class="y">Yes</span></td><td><span class="p">Bluetooth only</span></td></tr>
+      <tr><td>Opera · Vivaldi · Brave</td><td><span class="p">Varies</span></td><td><span class="p">Often off by default</span></td><td><span class="p">Test each</span></td></tr>
+      <tr><td>Safari · macOS, iPhone, iPad</td><td><span class="n">No</span></td><td><span class="n">No</span></td><td><span class="n">None</span></td></tr>
+      <tr><td>Firefox · all platforms</td><td><span class="n">No</span></td><td><span class="n">No</span></td><td><span class="n">None</span></td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Every browser on iPhone and iPad uses Safari's engine, so none of them qualify. Exact flag status on Linux, Android USB and the smaller Chromium browsers changes between releases, so confirm it in Phase 0. Both APIs also require HTTPS and a click from the user to open the device picker.</p>
+  <div class="callout" style="margin-top:18px">
+    <h4>What this means for the iOS 15+ promise</h4>
+    <p>Hosted mode can't reach Safari users. The installed server (or option 2, a local helper) stays the route for iPhone, iPad and Firefox. The hosted page should detect missing support and point those visitors to the install guide instead of failing.</p>
+  </div>
+</section>
+
+<section id="changes">
+  <h2><span class="sn">04</span>What changes, part by part</h2>
+  <p class="sub">Most of the work is moving the protocol core away from operating-system services so it can run in either place.</p>
+  <div class="scroll"><table class="tbl">
+    <thead><tr><th>Part</th><th>Today</th><th>Hosted mode</th><th>Size</th></tr></thead>
+    <tbody>
+      <tr><td>Interface</td><td><code>web/app.js</code>, <code>index.html</code>, themes</td><td>Unchanged, plus one API adapter and a “Connect radio” button that opens the device picker</td><td><span class="y">Small</span></td></tr>
+      <tr><td>Protocol</td><td><code>src/proto.rs</code></td><td>Compiles as is. Framing (<code>serial_wrap</code> and the <code>&gt;</code> decoder) is reused for Web Serial</td><td><span class="y">Small</span></td></tr>
+      <tr><td>App logic</td><td><code>src/app.rs</code> owns a link thread, <code>mpsc</code> channels and <code>Instant</code></td><td>Feed it bytes from JavaScript and take outgoing frames back. Swap <code>Instant</code> for an injected clock, since it panics in the browser</td><td><span class="p">Medium</span></td></tr>
+      <tr><td>API layer</td><td><code>src/web.rs</code> builds state JSON and runs actions inside a <code>tiny_http</code> loop</td><td>Split the JSON and action code from the HTTP loop so both modes share it. Expose it through <code>wasm-bindgen</code></td><td><span class="p">Medium</span></td></tr>
+      <tr><td>USB</td><td><code>src/link/serial.rs</code> (libc / Win32)</td><td>Web Serial at 115200 baud, about 80 lines of JavaScript</td><td><span class="y">Small</span></td></tr>
+      <tr><td>Bluetooth</td><td>BlueZ / WinRT / CoreBluetooth</td><td>Web Bluetooth on the Nordic UART service (<code>6e400001-…</code>), already defined in <code>src/link/mod.rs</code></td><td><span class="p">Medium</span></td></tr>
+      <tr><td>TCP / WiFi radios</td><td><code>src/link/tcp.rs</code></td><td><b>Not possible.</b> Browsers can't open raw TCP sockets. Hide the option in hosted mode</td><td><span class="n">Dropped</span></td></tr>
+      <tr><td>History &amp; settings</td><td>Files in <code>data_dir()</code> via <code>src/store.rs</code></td><td>IndexedDB behind a small storage trait. Add export and import, because browsers can clear site data</td><td><span class="p">Medium</span></td></tr>
+      <tr><td>Room passwords, preference key</td><td><code>web-rooms.json</code>, <code>web-channel-preferences.key</code></td><td>IndexedDB in the user's browser. Nothing is stored on your server</td><td><span class="y">Small</span></td></tr>
+      <tr><td>Updates, scan, companion profile</td><td>systemd updater, BLE scan endpoint, saved target</td><td>Removed. The page updates when you deploy, and the browser's picker replaces scanning</td><td><span class="y">Small</span></td></tr>
+      <tr><td>E-reader view</td><td><code>src/kindle.rs</code>, rendered by the server</td><td>No server to render it. Keep it in installed mode only</td><td><span class="n">Dropped</span></td></tr>
+      <tr><td>Randomness</td><td><code>getrandom 0.3</code></td><td>Turn on its browser backend for the <code>wasm32</code> target</td><td><span class="y">Small</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="roadmap">
+  <h2><span class="sn">05</span>Roadmap</h2>
+  <p class="sub">Start with a cheap spike that answers the one open question: does the core run in a browser against a real radio? Every later phase keeps the installed version shippable.</p>
+  <div class="road">
+    <div class="phase" style="--c:var(--coral)"><div class="card">
+      <div class="meta"><span class="num">PHASE 0</span><span class="len">3–5 days</span></div>
+      <h4>Spike: one radio, one browser</h4>
+      <ul>
+        <li>Build <code>proto.rs</code> and a stripped <code>app.rs</code> for <code>wasm32-unknown-unknown</code> behind a <code>hosted</code> feature flag.</li>
+        <li>Open a USB radio with Web Serial in Chrome and read device info, contacts and channels.</li>
+        <li>Pair a Bluetooth radio with Web Bluetooth and check how the firmware's PIN prompt behaves.</li>
+        <li>Record the real browser and OS support matrix.</li>
+      </ul>
+      <div class="gate"><b>Go / no-go:</b> contacts load over USB. Bluetooth pairing works on at least Windows or Android.</div>
+    </div></div>
+    <div class="phase" style="--c:var(--amber)"><div class="card">
+      <div class="meta"><span class="num">PHASE 1</span><span class="len">1–2 weeks</span></div>
+      <h4>Make the core portable</h4>
+      <ul>
+        <li>Put the clock, storage and link behind small traits. The native build supplies today's implementations.</li>
+        <li>Move state JSON and action handling out of the <code>tiny_http</code> loop in <code>web.rs</code> into a shared module.</li>
+        <li>Mark threads, <code>tiny_http</code> and native Bluetooth and serial code as native-only.</li>
+        <li>Keep <code>cargo test</code> and the web tests passing at every step.</li>
+      </ul>
+      <div class="gate"><b>Done when:</b> the installed version behaves the same, and the core builds for both targets in CI.</div>
+    </div></div>
+    <div class="phase" style="--c:var(--mint)"><div class="card">
+      <div class="meta"><span class="num">PHASE 2</span><span class="len">1–2 weeks</span></div>
+      <h4>Browser core and API adapter</h4>
+      <ul>
+        <li>Export <code>state_json()</code>, <code>action_json()</code>, <code>push_bytes()</code> and <code>take_outgoing()</code> with <code>wasm-bindgen</code>.</li>
+        <li>Add <code>web/transport.js</code> and route the page's two <code>fetch</code> calls through it.</li>
+        <li>Drive the core's tick from incoming radio data and a timer, not the 1.5&nbsp;s HTTP poll.</li>
+      </ul>
+      <div class="gate"><b>Done when:</b> the unchanged interface sends and receives channel messages and DMs in hosted mode.</div>
+    </div></div>
+    <div class="phase" style="--c:var(--sky)"><div class="card">
+      <div class="meta"><span class="num">PHASE 3</span><span class="len">1–2 weeks</span></div>
+      <h4>Transports and storage</h4>
+      <ul>
+        <li>Web Serial transport with reconnect on unplug, and Web Bluetooth over the Nordic UART service with notifications.</li>
+        <li>IndexedDB storage for history, channels, room passwords and preferences.</li>
+        <li>Export and import of history and layout, and a warning when storage could be cleared.</li>
+        <li>Lock to one tab per radio, since a serial port can only be opened once.</li>
+      </ul>
+      <div class="gate"><b>Done when:</b> a session survives a reload, and history survives closing the browser.</div>
+    </div></div>
+    <div class="phase" style="--c:var(--violet)"><div class="card">
+      <div class="meta"><span class="num">PHASE 4</span><span class="len">1 week</span></div>
+      <h4>Hosting and polish</h4>
+      <ul>
+        <li>Static build output: HTML, JavaScript, <code>.wasm</code>, fonts and themes, with cache-busting file names.</li>
+        <li>HTTPS, a strict Content Security Policy, and a service worker so the page works offline once loaded.</li>
+        <li>Detect unsupported browsers and show a clear install path for Safari and Firefox users.</li>
+        <li>Hide what doesn't apply: TCP, updates, scan and the e-reader link.</li>
+      </ul>
+      <div class="gate"><b>Done when:</b> it's deployed to a test address and used by testers with their own radios.</div>
+    </div></div>
+    <div class="phase" style="--c:var(--rose)"><div class="card">
+      <div class="meta"><span class="num">PHASE 5</span><span class="len">1 week</span></div>
+      <h4>Hardening</h4>
+      <ul>
+        <li>Background-tab behaviour: Chrome slows timers in hidden tabs, so confirm incoming messages still arrive and acknowledgements don't time out.</li>
+        <li>A firmware and radio test matrix: USB and Bluetooth across the companion versions you support.</li>
+        <li>Playwright tests against a simulated radio, run in both hosted and installed modes.</li>
+        <li>Documentation: a hosted-mode section in the README and a support page for each browser.</li>
+      </ul>
+    </div></div>
+  </div>
+</section>
+
+<section id="risks">
+  <h2><span class="sn">06</span>Risks</h2>
+  <p class="sub">Ranked by how much each could change the plan.</p>
+  <div class="grid g2">
+    <div class="card risk"><span class="sev hi">High</span><div><h4>Reach is Chromium only</h4><p>No iPhone, iPad, Safari or Firefox users. If many of your users are on iOS, option 2 (a local helper) is the only hosted route that reaches them.</p></div></div>
+    <div class="card risk"><span class="sev hi">High</span><div><h4>Bluetooth PIN pairing</h4><p>MeshCore radios ask for a PIN when pairing. Web Bluetooth leaves pairing to the operating system, and how that works differs by OS. Phase 0 tests this first.</p></div></div>
+    <div class="card risk"><span class="sev md">Medium</span><div><h4>Browser storage can be cleared</h4><p>Message history lives in the visitor's browser and can be evicted or wiped with site data. Mitigate with persistent-storage requests and export.</p></div></div>
+    <div class="card risk"><span class="sev md">Medium</span><div><h4>Background tabs</h4><p>Hidden tabs run timers slowly. Radio data still arrives as events, but retry and acknowledgement timers may need to tolerate delays.</p></div></div>
+    <div class="card risk"><span class="sev md">Medium</span><div><h4>Two build modes to keep honest</h4><p>Every feature must work, or be hidden, in both modes. Add hosted mode to the CLAUDE.md checklist so it's checked each time.</p></div></div>
+    <div class="card risk"><span class="sev lo">Low</span><div><h4>Hosting and privacy</h4><p>Static files only. No accounts, no messages and no keys reach your server, so there's almost nothing to secure or disclose beyond normal web hosting.</p></div></div>
+  </div>
+</section>
+
+<section id="decisions">
+  <h2><span class="sn">07</span>Decisions to make</h2>
+  <div class="grid g3">
+    <div class="card"><h4>WebAssembly or a JavaScript rewrite?</h4><p><b style="color:var(--mint)">Recommend WebAssembly.</b> One protocol implementation shared with the installed version, and the existing Rust tests keep covering it. A rewrite would leave two copies to keep in step.</p></div>
+    <div class="card"><h4>Who is hosted mode for?</h4><p>If most users are on Chrome or Edge on a computer, or Android with Bluetooth, go ahead. If iPhone users matter most, consider option 2 instead, or as well.</p></div>
+    <div class="card"><h4>Where to host?</h4><p>Any static host with HTTPS works, such as GitHub Pages or a CDN. A custom domain makes the device permission prompts look trustworthy.</p></div>
+  </div>
+</section>
+
+<section id="appendix">
+  <h2><span class="sn">08</span>Code map</h2>
+  <p class="sub">Where each part of the work lands in the current tree.</p>
+  <div class="scroll"><table class="tbl">
+    <thead><tr><th>File</th><th>Lines</th><th>Role in hosted mode</th></tr></thead>
+    <tbody>
+      <tr><td><code>src/proto.rs</code></td><td>975</td><td>Shared as is: frames, parsing, <code>serial_wrap</code> and the decoder</td></tr>
+      <tr><td><code>src/app.rs</code></td><td>1,479</td><td>Shared once the clock, link and storage are injected</td></tr>
+      <tr><td><code>src/util.rs</code></td><td>368</td><td>Shared: hex, SHA-256, HMAC, AES and hashtag secrets. <code>data_dir()</code> becomes native-only</td></tr>
+      <tr><td><code>src/store.rs</code></td><td>349</td><td>Split into a trait with file (native) and IndexedDB (hosted) backends</td></tr>
+      <tr><td><code>src/web.rs</code></td><td>645</td><td>State and action logic shared. The HTTP loop, updater and scan stay native-only</td></tr>
+      <tr><td><code>src/link/*</code></td><td>~1,900</td><td>Native-only. Replaced by <code>web/transport.js</code> in hosted mode</td></tr>
+      <tr><td><code>src/kindle.rs</code></td><td>533</td><td>Native-only</td></tr>
+      <tr><td><code>web/app.js</code></td><td>3,702</td><td>Shared. Its two <code>fetch</code> calls go through the new adapter</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Line counts are from the current main branch. The time estimates assume one developer who knows the codebase, and don't include waiting on testers with hardware.</p>
+</section>
+
+</main>
+
+<footer><div class="wrap">Farscape · Service discovery, option 1 · Hosted mode with the radio in the browser</div></footer>
+</body>
+</html>
