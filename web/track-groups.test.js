@@ -70,10 +70,23 @@ test('collapsed group bars can show their tracks\' messages',()=>{
  ctx=load(values);assert.equal(vm.runInContext('showCollapsedGroupMessages',ctx),true);
  assert.match(html,/<input id="showCollapsedGroupMessages" type="checkbox"> Show messages in collapsed group bars/);
  assert.match(app,/if\(!collapsed \|\| !showCollapsedGroupMessages\) return null;/);
- assert.match(app,/trackRows\.push\(\{lane:bar,i:null,kind:null,trackIds:entry\.items\.map\(t=>t\.id\),rowHeight,clipInset:0\}\);/);
+ assert.match(app,/trackRows\.push\(\{lane:bar,i:null,kind:null,trackIds:entry\.items\.map\(t=>t\.id\),rowHeight,clipInset:lines===1\?0:3\}\);/);
  assert.match(html,/:is\(\.row\[data-track-key\],\.row\.group-message-row\) \.clip\{/);
  const merged=app.slice(app.indexOf('function timelineRowMessages'),app.indexOf('function newestTime'));
  const c={trackMessages:id=>({1:[[1,10],[1,30]],2:[[2,20]]})[id]||[],compareMessages:(a,b)=>a[1]-b[1]};vm.createContext(c);vm.runInContext(merged,c);
  assert.deepEqual(c.timelineRowMessages({trackIds:[1,2]}).map(m=>m[1]),[10,20,30]);
  assert.deepEqual(c.timelineRowMessages({i:2}).map(m=>m[1]),[20]);
+});
+
+test('group bars showing messages keep their own resizable height',()=>{
+ const values=new Map();let ctx=load(values);
+ const g=ctx.createTrackGroup('Nets');assert.equal(g.lines,1,'new groups start at one line');
+ ctx.updateTrackGroup(g.id,{lines:3});ctx=load(values);assert.equal(ctx.trackGroupById(g.id).lines,3);
+ ctx.updateTrackGroup(g.id,{lines:0});assert.equal(ctx.trackGroupById(g.id).lines,1,'invalid heights fall back to one line');
+ values.set('farscape.track-groups.v1','[{"id":"a","name":"A","lines":4},{"id":"b","name":"B","lines":"x"},{"id":"c","name":"C"}]');
+ assert.deepEqual([...load(values).state().trackGroups.map(g=>g.lines)],[4,1,1]);
+ assert.match(app,/resize\.setAttribute\('aria-label',`Resize group: \$\{group\.name\}`\)/);
+ assert.match(app,/trackResize=\{id:e\.pointerId,row:groupRowEl,handle:resize,kind:'group',groupId/);
+ assert.match(app,/setTrackGroupHeight\(state\.groupId,state\.currentLines\)/);
+ assert.match(app,/const lines=trackGroupById\(entry\.groupBar\)\.lines\|\|1,rowHeight=trackHeightForLines\(lines,mobileTracks\);/);
 });

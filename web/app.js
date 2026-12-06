@@ -93,9 +93,11 @@ function sanitizeTrackGroups(value){
   if(!Array.isArray(value))return [];
   const seen=new Set();
   return value.filter(g=>g && typeof g.id==='string' && /^[a-z0-9]{1,32}$/.test(g.id) && typeof g.name==='string' && !seen.has(g.id) && seen.add(g.id))
-    .map(g=>({id:g.id,name:g.name.trim().slice(0,40)||'Group',emoji:typeof g.emoji==='string'?g.emoji.trim().slice(0,24):'',color:trackGroupColor(g.color)}));
+    .map(g=>({id:g.id,name:g.name.trim().slice(0,40)||'Group',emoji:typeof g.emoji==='string'?g.emoji.trim().slice(0,24):'',color:trackGroupColor(g.color),lines:trackGroupLines(g.lines)}));
 }
 // A group colour is a #rrggbb hex; '' means the bar follows its first track's colour.
+// A group bar's height in track lines, used while it shows its tracks' messages. Default one line.
+function trackGroupLines(value){return Number.isInteger(value) && value>=1 ? Math.min(value,99) : 1;}
 function trackGroupColor(value){return typeof value==='string' && /^#[0-9a-f]{6}$/i.test(value.trim())?value.trim().toLowerCase():'';}
 function loadTrackGroups(){
   const read=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||fallback);}catch{return JSON.parse(fallback);}};
@@ -118,7 +120,7 @@ function trackGroupById(id){return trackGroups.find(g=>g.id===id)||null;}
 function trackGroupOf(key){const id=trackGroupAssignments[key];return id && trackGroupById(id)?id:null;}
 function createTrackGroup(name,emoji='',color=''){
   let id;do id=`g${Date.now().toString(36)}${Math.random().toString(36).slice(2,6)}`;while(trackGroupById(id));
-  const group={id,name:String(name).trim().slice(0,40)||'Group',emoji:String(emoji||'').trim().slice(0,24),color:trackGroupColor(color)};
+  const group={id,name:String(name).trim().slice(0,40)||'Group',emoji:String(emoji||'').trim().slice(0,24),color:trackGroupColor(color),lines:1};
   trackGroups.push(group);persistTrackGroups();return group;
 }
 function updateTrackGroup(id,changes){
@@ -126,6 +128,7 @@ function updateTrackGroup(id,changes){
   if(typeof changes.name==='string')group.name=changes.name.trim().slice(0,40)||group.name;
   if(typeof changes.emoji==='string')group.emoji=changes.emoji.trim().slice(0,24);
   if(typeof changes.color==='string')group.color=trackGroupColor(changes.color);
+  if(changes.lines!==undefined)group.lines=trackGroupLines(Math.round(Number(changes.lines)));
   persistTrackGroups();
 }
 function deleteTrackGroup(id){
@@ -519,6 +522,10 @@ function trackHeightKey(kind,id){const stable=kind==='channel'?channelPreference
 function getTrackHeightLines(kind,id){return resolveTrackHeight(trackHeightOverrides,trackHeightKey(kind,id),trackHeightLines);}
 function persistTrackHeights(){try{localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,JSON.stringify(trackHeightOverrides));}catch{}}
 function updateSingleLineButton(){$('singleLineTracks').title='Set every timeline track to a single line';$('singleLineTracks').setAttribute('aria-label','Set every timeline track to a single line');}
+function setTrackGroupHeight(id,lines){
+  if(!trackGroupById(id))return;
+  updateTrackGroup(id,{lines:Math.max(1,lines)});timeline();
+}
 function setTrackHeight(kind,id,lines,persist=true){
   if(kind!=='channel'&&kind!=='dm'&&kind!=='room')return;
   const key=trackHeightKey(kind,id),height=normalizeTrackHeight(lines);
@@ -535,6 +542,7 @@ function setGlobalTrackHeight(lines){
 function resetAllTrackHeights(){
   trackHeightLines=1;trackHeightOverrides=resetTrackHeightOverrides();
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,'1');localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
+  if(trackGroups.some(g=>g.lines!==1)){for(const g of trackGroups)g.lines=1;persistTrackGroups();}
   updateSingleLineButton();timeline();
 }
 function compactTrackColumnWidth(labelWidths,controlWidth,normalWidth=160) {
@@ -1404,6 +1412,12 @@ function timeline() {
     r.append(header,bar);board.append(r);
     if(!collapsed || !showCollapsedGroupMessages) return null;
     r.classList.add('group-message-row');bar.classList.add('track-group-messages');
+    const lines=group.lines||1,resize=element('div','','track-resize-edge');
+    resize.setAttribute('role','separator');resize.setAttribute('aria-orientation','horizontal');resize.setAttribute('tabindex','0');
+    resize.setAttribute('aria-label',`Resize group: ${group.name}`);resize.setAttribute('aria-valuemin','1');resize.setAttribute('aria-valuenow',String(lines));resize.setAttribute('aria-valuetext',`${lines} lines`);
+    resize.title=`Drag to resize ${group.name}; use Up and Down arrow keys`;
+    resize.onkeydown=e=>{if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();setTrackGroupHeight(id,lines+(e.key==='ArrowDown'?1:-1));};
+    header.append(resize);
     bar.title=`${group.name}: ${names.join(', ')}. Click an empty part of the bar to expand.`;
     return bar;
   }
@@ -1451,13 +1465,13 @@ function timeline() {
     if(entry.groupBar) {
       const bar=groupRow(entry.groupBar,entry.items);
       if(bar) {
-        // A collapsed group bar showing messages renders like a one-line track of all its members.
-        const rowHeight=trackHeightForLines(1,mobileTracks);
+        // A collapsed group bar showing messages renders like a track of all its members, at the group's own height.
+        const lines=trackGroupById(entry.groupBar).lines||1,rowHeight=trackHeightForLines(lines,mobileTracks);
         bar.style.height=bar.style.minHeight=`${rowHeight+2}px`;
-        bar.parentElement.classList.add('compact-track-row');
-        bar.parentElement.classList.toggle('compact-message-row',messageStacking==='grouped');
+        bar.parentElement.classList.toggle('compact-track-row',lines===1);
+        bar.parentElement.classList.toggle('compact-message-row',lines===1&&messageStacking==='grouped');
         bar.style.setProperty('--track-row-height',`${rowHeight}px`);
-        trackRows.push({lane:bar,i:null,kind:null,trackIds:entry.items.map(t=>t.id),rowHeight,clipInset:0});
+        trackRows.push({lane:bar,i:null,kind:null,trackIds:entry.items.map(t=>t.id),rowHeight,clipInset:lines===1?0:3});
       }
       continue;
     }
@@ -2245,10 +2259,12 @@ function handleTimelineBackgroundClick(lane,event) {
   setRulerPosition(time);
 }
 function previewTrackResize(state,lines) {
-  const row=state.row,lane=row.querySelector('.lane');
+  const row=state.row,groupBar=state.kind==='group'?row.querySelector('.track-group-bar'):null,lane=groupBar||row.querySelector('.lane');
   const mobile=lastTrackMobile??window.matchMedia('(max-width:580px)').matches;
-  const height=focusedTrackKey?Math.max(trackHeightForLines(lines,mobile),$('board').clientHeight-($('board').querySelector('.row:first-child')?.offsetHeight||40)-2):trackHeightForLines(lines,mobile);
-  row.style.height=`${height}px`;row.style.minHeight=`${height}px`;lane.style.setProperty('--track-row-height',`${height}px`);
+  const height=groupBar?trackHeightForLines(lines,mobile):focusedTrackKey?Math.max(trackHeightForLines(lines,mobile),$('board').clientHeight-($('board').querySelector('.row:first-child')?.offsetHeight||40)-2):trackHeightForLines(lines,mobile);
+  if(groupBar){groupBar.style.height=groupBar.style.minHeight=`${height+2}px`;}
+  else{row.style.height=`${height}px`;row.style.minHeight=`${height}px`;}
+  lane.style.setProperty('--track-row-height',`${height}px`);
   const clips=[...lane.querySelectorAll('.clip')],stacks=clips.map(clip=>Number(clip.dataset.stack)||0);
   const stackCount=Math.max(0,...stacks)+1,clipInset=lines===1&&!focusedTrackKey?0:3,stackGap=messageStacking==='individual'?0:8;
   const overlay=clipInset===0&&messageStacking==='individual',clipHeight=timelineClipMaxHeight(height,clipInset,stackCount,stackGap,overlay);
@@ -2280,6 +2296,13 @@ board.addEventListener('selectstart',e=>{const node=e.target?.nodeType===3?e.tar
 board.addEventListener('pointerdown', e => {
   const resize=e.target.closest('.track-resize-edge');
   if(resize && (e.button===0||e.pointerType==='touch') && !trackResize && !reorderDrag) {
+    const groupRowEl=resize.closest('.row.group-message-row[data-track-group-row]');
+    if(groupRowEl) {
+      const groupId=groupRowEl.dataset.trackGroupRow,startLines=trackGroupById(groupId)?.lines||1;
+      e.preventDefault();e.stopPropagation();
+      trackResize={id:e.pointerId,row:groupRowEl,handle:resize,kind:'group',groupId,startY:e.clientY,startLines,currentLines:startLines};
+      board.setPointerCapture(e.pointerId);return;
+    }
     const row=resize.closest('.row[data-track-key]');
     if(!row)return;
     const [kind,rawId]=row.dataset.trackKey.split(':');
@@ -2396,7 +2419,10 @@ function timelineDomTrackOrder(board) {
 function endDrag(e) {
   if(trackResize?.id===e.pointerId) {
     const state=trackResize;trackResize=undefined;
-    if(e.type==='pointerup' && state.currentLines!==state.startLines) {
+    if(e.type==='pointerup' && state.currentLines!==state.startLines && state.kind==='group') {
+      setTrackGroupHeight(state.groupId,state.currentLines);
+      $('board').querySelector(`.row[data-track-group-row="${state.groupId}"] .track-resize-edge`)?.focus({preventScroll:true});
+    } else if(e.type==='pointerup' && state.currentLines!==state.startLines) {
       setTrackHeight(state.kind,state.trackId,state.currentLines);
       $('board').querySelector(`.row[data-track-key="${state.row.dataset.trackKey}"] .track-resize-edge`)?.focus({preventScroll:true});
     } else if(e.type!=='pointerup' && state.currentLines!==state.startLines) timeline();
