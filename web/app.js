@@ -1152,6 +1152,16 @@ function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMess
   const dense=groupMessages && count>maxReadableStacks;
   return {items:dense?groupDenseTimelineItems(placed,bubbleWidth):placed.map(item=>({...item,messages:[item.message]})),dense,rowHeight,stackCount:dense?1:count};
 }
+// Double-clicking a track or group emoji opens the same settings as its palette button. A click on the
+// emoji waits out the double-click window before its usual action, because that action can redraw the
+// label and a second click would then land on a new element and never count as a double-click.
+let trackEmojiClickTimer=0;
+function trackEmojiClick(e,single,double){
+  if(!e.target?.closest?.('.track-emoji')){single();return;}
+  clearTimeout(trackEmojiClickTimer);trackEmojiClickTimer=0;
+  if(e.detail>1){e.stopPropagation?.();window.getSelection?.()?.removeAllRanges();double();return;}
+  trackEmojiClickTimer=setTimeout(()=>{trackEmojiClickTimer=0;single();},300);
+}
 // Group labels follow the channel label setting: an emoji alone, the emoji and name, or the name alone.
 function fillTrackGroupLabel(toggle,group,collapsed) {
   toggle.replaceChildren(element('span',collapsed?'▸':'▾','track-group-chevron'));
@@ -1397,7 +1407,7 @@ function timeline() {
       const picker=document.createElement('input');
       picker.type='color';picker.className='track-color';picker.value=color;picker.tabIndex=-1;
       picker.title=`Track color: ${label}`;picker.setAttribute('aria-label',`Track color: ${label}`);
-      title.onclick=()=>selectTrack(i);
+      title.onclick=e=>trackEmojiClick(e,()=>selectTrack(i),()=>colorButton.onclick(e));
       header.addEventListener('click',e=>{if(!e.target.closest('button,input,.track-resize-edge')) selectTrack(i);});
       const colorButton=element('button','','track-color-button');
       const paletteIcon=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -1407,8 +1417,6 @@ function timeline() {
       paletteIcon.append(palettePath);colorButton.append(paletteIcon);
       colorButton.type='button';colorButton.title=`Change track color: ${label}`;colorButton.setAttribute('aria-label',`Change track color: ${label}`);
       colorButton.onclick=e=>{e.stopPropagation();prepareChannelSettingsGroup(kind,i);if(kind==='channel')openChannelSettings(i,label);else openChannelSettings(i,label,kind);};
-      // Double-clicking a track's emoji opens the same settings dialog as its palette button.
-      title.addEventListener('dblclick',e=>{if(!e.target.closest?.('.track-emoji'))return;e.preventDefault();window.getSelection?.()?.removeAllRanges();colorButton.onclick(e);});
       picker.addEventListener('input',()=>applyTrackColor(kind,i,picker.value,true));
       picker.addEventListener('change',()=>applyTrackColor(kind,i,picker.value,true));
       const hide=element('button','','track-hide');
@@ -1458,7 +1466,7 @@ function timeline() {
     toggle.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
     toggle.setAttribute('aria-label',`Group: ${group.name}, ${count}; ${collapsed?'collapsed':'expanded'}`);
     fillTrackGroupLabel(toggle,group,collapsed);
-    toggle.onclick=()=>toggleTrackGroupCollapsed(id);
+    toggle.onclick=e=>trackEmojiClick(e,()=>toggleTrackGroupCollapsed(id),()=>openTrackGroupSettings(id));
     // Reorder, hide and palette sit in the same action strip, in the same order, as a track's.
     const reorder=element('button','⠿','track-reorder');
     reorder.type='button';reorder.dataset.reorderKey=key;reorder.title=`Drag to reorder group ${group.name}; focus and use Alt+Up/Down to move`;
