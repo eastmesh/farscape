@@ -29,6 +29,15 @@ test('typing stops at the limit and an overlong paste is cut at its end, keeping
   box=input('🚲🚲🚲');assert.equal(ctx.limit(box,5),true);assert.equal(box.value,'🚲🚲','never splits a character');
   box=input('  fits    ');assert.equal(ctx.limit(box,5),false,'surrounding spaces are not sent, so they do not count');
 });
+test('a huge paste is cut quickly, keeping the text after the caret and whole characters',()=>{
+  const ctx=limits({5:'dm'});ctx.set({dm:160,room:151,channel:149});
+  const code=js.slice(js.indexOf('function limitMessageInput('),js.indexOf('function limitMessageInputOn('));vm.runInContext(code+';this.limit=limitMessageInput;',ctx);
+  const pasted='é'.repeat(200000),box=input('start '+pasted+' end','start '.length+pasted.length);
+  const t=Date.now();assert.equal(ctx.limit(box,5),true);assert.ok(Date.now()-t<1000,'took '+(Date.now()-t)+'ms');
+  assert.equal(new TextEncoder().encode(box.value.trim()).length<=160,true);
+  assert.ok(box.value.startsWith('start é')&&box.value.endsWith('é end'));assert.equal(box.value.length,'start '.length+75+' end'.length);
+  const tail=input('x'.repeat(50000),0);ctx.limit(tail,5);assert.equal(tail.value,'x'.repeat(160),'when nothing before the caret can go, the tail is cut');
+});
 test('composers limit input instead of showing a counter',()=>{
   assert.match(js,/limitMessageInputOn\(\$\('draft'\),\(\)=>channel\(\)\)/);
   assert.match(js,/limitMessageInputOn\(\$\('timelineComposeInput'\),/);

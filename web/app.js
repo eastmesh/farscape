@@ -255,10 +255,13 @@ function messageBytes(destination,text) { const used=utf8Length(String(text ?? '
 function limitMessageInput(input,destination) {
   const limit=messageByteLimit(destination);
   if(utf8Length(input.value.trim())<=limit) return false;
-  const end=input.selectionEnd ?? input.value.length,before=Array.from(input.value.slice(0,end));let after=input.value.slice(end);
-  while(before.length && utf8Length((before.join('')+after).trim())>limit) before.pop();
-  if(utf8Length((before.join('')+after).trim())>limit){const tail=Array.from(after);while(tail.length && utf8Length((before.join('')+tail.join('')).trim())>limit) tail.pop();after=tail.join('');}
-  const kept=before.join('');input.value=kept+after;
+  const end=input.selectionEnd ?? input.value.length,chars=Array.from(input.value.slice(0,end));let after=input.value.slice(end);
+  // Longest prefix of `list` that still fits; trimmed length only grows with the prefix, so binary search
+  // (removing one character at a time froze the page for seconds on a large paste).
+  const keep=(list,fits)=>{let lo=0,hi=list.length;while(lo<hi){const mid=(lo+hi+1)>>1;if(fits(list.slice(0,mid).join('')))lo=mid;else hi=mid-1;}return list.slice(0,lo).join('');};
+  const kept=keep(chars,head=>utf8Length((head+after).trim())<=limit);
+  if(utf8Length((kept+after).trim())>limit)after=keep(Array.from(after),tail=>utf8Length((kept+tail).trim())<=limit);
+  input.value=kept+after;
   try{input.setSelectionRange(kept.length,kept.length);}catch{}
   return true;
 }
