@@ -96,7 +96,8 @@ test('group bars follow the global track height unless they have their own',()=>
  ctx.resetTrackGroupHeights();assert.deepEqual([...ctx.state().trackGroups.map(g=>g.heightLines)],[null,null,null]);
  assert.match(fnSource('setGlobalTrackHeight'),/resetTrackGroupHeights\(\)/,'the height slider resizes groups too');
  assert.match(fnSource('resetAllTrackHeights'),/resetTrackGroupHeights\(\)/);
- assert.match(app,/const lines=trackGroupHeightLines\(group\),rowHeight=trackHeightForLines\(lines,mobileTracks\);\n    r\.classList\.toggle\('compact-track-row',lines===1\);\n    bar\.style\.height=bar\.style\.minHeight=`\$\{rowHeight\+2\}px`;/,'every group bar, expanded or collapsed, takes its height');
+ assert.match(app,/const lines=collapsed\?trackGroupHeightLines\(group\):1,rowHeight=trackHeightForLines\(lines,mobileTracks\);\n    r\.classList\.toggle\('compact-track-row',lines===1\);\n    bar\.style\.height=bar\.style\.minHeight=`\$\{rowHeight\+2\}px`;/,'a closed group bar takes its height; an open one is a single line');
+ assert.match(app,/header\.append\(toggle,actions,heightControls,\.\.\.\(collapsed\?\[resize\]:\[\]\)\);/,'only a closed group bar can be resized');
  assert.match(app,/resize\.setAttribute\('aria-label',`Resize group: \$\{group\.name\}`\)/);
  assert.match(app,/const groupRowEl=resize\.closest\('\.row\[data-track-group-row\]'\);/,'any group bar can be drag-resized');
  assert.match(app,/trackResize=\{id:e\.pointerId,row:groupRowEl,handle:resize,kind:'group',groupId/);
@@ -118,7 +119,7 @@ test('groups have a bar style that persists and falls back to stripes',()=>{
 
 test('group headers have the same reorder, hide and palette controls as tracks',()=>{
  assert.match(app,/actions\.append\(reorder,hide,colorButton\);\n    const heightControls=element\('div','','track-height-controls'\);\n    heightControls\.hidden=!showTrackHeightButtons;\n    const decrease=element\('button','−','track-height-decrease'\)[^\n]*\n[^\n]*decrease\.disabled=lines<=1;/,'groups use the track action strip and height buttons');
- assert.match(app,/header\.append\(toggle,actions,heightControls,resize\);/);
+ assert.match(app,/header\.append\(toggle,actions,heightControls,\.\.\.\(collapsed\?\[resize\]:\[\]\)\);/);
  assert.match(app,/colorButton\.onclick=e=>\{e\.stopPropagation\(\);openTrackGroupSettings\(id\);\};/,'the palette opens the group settings dialog');
  for(const id of ['trackGroupSettingsDialog','trackGroupSettingsName','trackGroupSettingsEmoji','trackGroupSettingsColor','trackGroupSettingsFollow','trackGroupSettingsStyle','trackGroupSettingsDelete'])assert.ok(html.includes(`id="${id}"`),id);
  assert.match(app,/hide\.setAttribute\('aria-pressed',String\(isHidden\)\);/);

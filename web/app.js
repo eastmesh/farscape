@@ -1445,8 +1445,9 @@ function timeline() {
     r.dataset.trackGroupRow=id;r.dataset.groupKeys=items.map(t=>trackKey(t.kind,t.id)).join(' ');r.dataset.groupStyle=group.style;r.classList.toggle('collapsed',collapsed);
     const color=group.color||trackColor(items[0].kind,items[0].id);
     r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
-    // The bar follows the global track height unless the group has its own, exactly like a track.
-    const lines=trackGroupHeightLines(group),rowHeight=trackHeightForLines(lines,mobileTracks);
+    // An open group's bar shrinks to a single line: its tracks are on show below it. A closed bar
+    // follows the global track height unless the group has its own, exactly like a track.
+    const lines=collapsed?trackGroupHeightLines(group):1,rowHeight=trackHeightForLines(lines,mobileTracks);
     r.classList.toggle('compact-track-row',lines===1);
     bar.style.height=bar.style.minHeight=`${rowHeight+2}px`;bar.style.setProperty('--track-row-height',`${rowHeight}px`);
     const toggle=element('button','','name track-group-toggle');
@@ -1486,7 +1487,8 @@ function timeline() {
     resize.title=`Drag to resize ${group.name}; use Up and Down arrow keys`;
     resize.onkeydown=e=>{if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();setTrackGroupHeight(id,lines+(e.key==='ArrowDown'?1:-1));};
     header.addEventListener('click',e=>{if(!e.target.closest('button,input,.track-resize-edge'))toggleTrackGroupCollapsed(id);});
-    header.append(toggle,actions,heightControls,resize);
+    // Only a closed bar's height can change, so only it has the resize edge.
+    header.append(toggle,actions,heightControls,...(collapsed?[resize]:[]));
     const names=items.map(t=>channelTrackLabel(t.kind,t.id,t.name));
     bar.append(element('span',`${group.emoji?`${group.emoji} `:''}${group.name} · ${collapsed?`${count} hidden: ${names.join(', ')}`:count}`,'track-group-summary'));
     bar.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
