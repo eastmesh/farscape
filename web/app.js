@@ -1141,6 +1141,19 @@ function groupDenseTimelineItems(items,bubbleWidth) {
   }
   return groups;
 }
+// The off-screen messages, oldest first, in the run of overlapping bubbles that leads into view.
+// A bubble starts a fresh run when it begins at or after the previous one ends (all bubbles are as
+// wide). Capped so a long unbroken run when zoomed far out stays cheap.
+function timelineLeadInMessages(messages,visibleFrom,bubbleSpan,limit=500) {
+  let first=messages.findIndex(m=>m[1]>=visibleFrom);
+  if(first<0)first=messages.length;
+  let from=first;
+  // Message k joins the run before it unless it starts at least one bubble width after message k-1.
+  while(from>0 && from<messages.length && first-from<limit && messages[from][1]-messages[from-1][1]<bubbleSpan)from--;
+  return messages.slice(from,first);
+}
+// Items flagged leadIn are off-screen messages that still overlap the first visible ones. They take part
+// in stack assignment, so a bubble keeps its stack when an earlier one scrolls away, but are not drawn.
 function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMessages) {
   const stackEnds=[];
   for(const item of placed){
@@ -1148,7 +1161,8 @@ function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMess
     if(stack<0){stack=stackEnds.length;stackEnds.push(item.right);}else stackEnds[stack]=item.right;
     item.stack=stack;
   }
-  const count=Math.max(1,stackEnds.length),maxReadableStacks=Math.max(1,Math.floor((rowHeight-2*clipInset+8)/40));
+  placed=placed.filter(item=>!item.leadIn);
+  const count=Math.max(1,...placed.map(item=>item.stack+1)),maxReadableStacks=Math.max(1,Math.floor((rowHeight-2*clipInset+8)/40));
   const dense=groupMessages && count>maxReadableStacks;
   return {items:dense?groupDenseTimelineItems(placed,bubbleWidth):placed.map(item=>({...item,messages:[item.message]})),dense,rowHeight,stackCount:dense?1:count};
 }
@@ -1264,11 +1278,16 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       if(entry>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,entry);
       if(exit>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,exit);
     }
-    const messages=allMessages.filter(m=>m[1]>=start-(bubbleWidth/laneWidth)*span && m[1]<start+span);
-    const placed=messages.map(message=>{
-      const x=(message[1]-start)/span*laneWidth;
+    const visibleFrom=start-(bubbleWidth/laneWidth)*span;
+    const messages=allMessages.filter(m=>m[1]>=visibleFrom && m[1]<start+span);
+    // Messages stack first-fit from the left, so a bubble's stack depends on the bubbles it overlaps
+    // before it. Lay out from the start of the overlapping run that reaches into view, not from the
+    // view's edge, so bubbles keep their places as earlier ones scroll off.
+    const leadIn=timelineLeadInMessages(allMessages,visibleFrom,(bubbleWidth/laneWidth)*span);
+    const placed=[...leadIn.map(message=>({message,leadIn:true})),...messages.map(message=>({message}))].map(item=>{
+      const x=(item.message[1]-start)/span*laneWidth;
       const left=x;
-      return {message,x,left,right:left+bubbleWidth};
+      return {...item,x,left,right:left+bubbleWidth};
     }).sort((a,b)=>a.left-b.left || a.message[1]-b.message[1] || (a.message[4]??0)-(b.message[4]??0));
     const layout=layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,messageStacking==='grouped');
     const {items:renderItems,dense,stackCount}=layout,stackGap=messageStacking==='individual'?0:8;
@@ -1344,7 +1363,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       }
     }
     scheduleTimelineLogo();
-    return {stackClips,rowHeight,clipInset,stackGap};
+    return {stackClips,rowHeight,clipInset,stackGap,lane};
   }
   return {renderTrack,nextBoundary:()=>nextPlaybackBoundary};
 }
@@ -1606,8 +1625,12 @@ function timeline() {
   const renderer=createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets});
   const renderTrack=renderer.renderTrack;
   const stackLayouts=trackRows.map(renderTrack);
-  const measuredStacks=stackLayouts.map(({stackClips})=>stackClips.map(clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)));
-  function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap},stackHeights) {
+  const measuredStacks=stackLayouts.map(({stackClips})=>Array.from(stackClips,clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)));
+  function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap,lane},stackHeights) {
+    // A stack whose bubbles have all scrolled away keeps its last height, so the stacks below stay put.
+    const remembered=lane?.timelineStackHeights||[];
+    stackHeights=Array.from(stackHeights,(height,stack)=>stackClips[stack]?.length?height:(remembered[stack]||0));
+    if(lane)lane.timelineStackHeights=stackHeights;
     let stackTop=clipInset, spacingScale=1;
     for(const height of stackHeights) {
       const offset=stackTop-clipInset;
@@ -1639,7 +1662,7 @@ function timeline() {
           if(boundary<=start) cached.lower=Math.max(cached.lower,boundary);
           if(boundary>=start) cached.upper=Math.min(cached.upper,boundary);
         }
-        return {measure:()=>layout.stackClips.map(clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)),position:heights=>positionTrackStacks(layout,heights)};
+        return {measure:()=>Array.from(layout.stackClips,clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)),position:heights=>positionTrackStacks(layout,heights)};
       };
       return cached;
     });

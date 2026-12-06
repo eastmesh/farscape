@@ -7,3 +7,31 @@ test('grouped mode preserves existing compact grouping',()=>{const items=Array.f
 test('individual rendering is the default while explicit grouped preference remains available',()=>{assert.match(js,/messageStacking='individual'/);assert.match(js,/localStorage\.getItem\('messageStacking'\)==='grouped'\?'grouped':'individual'/);});
 test('display settings offer grouped and individual message modes',()=>{assert.match(html,/id="messageStacking"/);assert.match(html,/<option value="grouped">/);assert.match(html,/<option value="individual">/);});
 test('rendered bubbles cap at the available slot height but size to their content',()=>{assert.ok(js.includes('clipHeight=timelineClipMaxHeight(rowHeight,clipInset,stackCount,stackGap,overlay)'));assert.ok(js.includes("b.style.height='';"));const h=layout().timelineClipMaxHeight;assert.equal(h(320,3,1,0,false),314);assert.equal(h(320,3,2,8, false),153);});
+function scroll(times,width,start){
+ // Bubbles 100px wide on a 1000px lane showing 1000 time units: one unit per pixel.
+ const ctx=layout(),span=1000,bubbleSpan=100,messages=times.map((t,i)=>[0,t,'S',`M${i}`,i]);
+ const visibleFrom=start-bubbleSpan,lead=ctx.timelineLeadInMessages(messages,visibleFrom,bubbleSpan);
+ const shown=messages.filter(m=>m[1]>=visibleFrom&&m[1]<start+span);
+ const placed=[...lead.map(message=>({message,leadIn:true})),...shown.map(message=>({message}))].map(item=>({...item,x:item.message[1]-start,left:item.message[1]-start,right:item.message[1]-start+width}));
+ const result=ctx.layoutTimelineMessages(placed,width,400,0,false);
+ return Object.fromEntries(result.items.map(item=>[item.message[3],item.stack]));
+}
+test('bubbles keep their stack when an earlier overlapping bubble scrolls off',()=>{
+ // M0 and M1 overlap; M2 overlaps M1 but not M0, so first-fit puts it back in stack 0.
+ const times=[0,50,120,170,240];
+ const before=scroll(times,100,90);
+ assert.deepEqual(before,{M0:0,M1:1,M2:0,M3:1,M4:0});
+ const after=scroll(times,100,101);
+ assert.ok(!('M0' in after),'M0 is off screen');
+ for(const key of Object.keys(after))assert.equal(after[key],before[key],key);
+});
+test('lead-in stops at a gap a bubble wide and stays bounded',()=>{
+ const ctx=layout(),m=t=>[0,t,'S','',t];
+ assert.deepEqual(ctx.timelineLeadInMessages([m(0),m(200),m(250),m(320)],300,100).map(x=>x[1]),[200,250]);
+ assert.deepEqual(ctx.timelineLeadInMessages([m(0),m(200)],1000,100).map(x=>x[1]),[]);
+ assert.equal(ctx.timelineLeadInMessages(Array.from({length:2000},(_,i)=>m(i)),1999,100).length,500);
+});
+test('an emptied stack keeps its height so lower stacks do not move up',()=>{
+ assert.match(js,/stackClips\[stack\]\?\.length\?height:\(remembered\[stack\]\|\|0\)/);
+ assert.match(js,/Array\.from\(stackClips,clips=>/);
+});
