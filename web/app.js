@@ -420,7 +420,6 @@ function updateZoomLevel() {
   slider.setAttribute('aria-valuetext',zoomLabel(span));
 }
 let activeChannel = 0;
-let readerMessage=null, readerAutoMention='', readerSwipe=null;
 const contacts = new Map();
 const trackKind = id => contacts.get(id)?.kind || 'channel';
 const messageKey = m => `${trackKey(trackKind(m[0]),m[0])}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
@@ -748,7 +747,7 @@ function syncComposer() {
   if($('draft').value!==draftValue) $('draft').value=draftValue;
   if(live && limitMessageInput($('draft'),channel())) drafts[channel()]=$('draft').value;
   $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && (c?.kind!=='room' || c.joined));
-  syncReaderReplyHint();
+  syncMessageZoomReplyHint();
   syncByteNotice();
 }
 function selectTrack(i, redraw=true) {
@@ -878,7 +877,7 @@ function setRulerPosition(time) {
   if(playbackRunning) pausePlayback();
   followLive=false;liveTrack=false;syncTrackingControls();
   cueTime=time;cueMessageKey=null;playheadTime=time;selected=null;playbackQueue=[];playbackIndex=-1;
-  closeReader(false);$('timelineNotice').hidden=true;timeline();
+  closeMessageZoom();$('timelineNotice').hidden=true;timeline();
 }
 function setCuePoint() {
   if(playbackRunning) pausePlayback();
@@ -1008,7 +1007,7 @@ function togglePlayback() {
 function stopPlayback() {
   if(playbackTimer){clearInterval(playbackTimer);playbackTimer=0;}
   playbackRunning=false;playbackQueue=[];playbackIndex=-1;playheadTime=cueTime;selected=null;
-  closeReader(false);$('timelineNotice').hidden=true;
+  closeMessageZoom();$('timelineNotice').hidden=true;
   timeline();syncPlaybackControls();
 }
 function seekPlayback(direction) {
@@ -1055,49 +1054,6 @@ function readerReplyDraft(text,previousPrefix,author,kind,outgoing) {
   if(previousPrefix && text.startsWith(previousPrefix)) text=text.slice(previousPrefix.length);
   const prefix=kind!=='dm' && !outgoing && author && author!=='You' ? `@[${author}] ` : '';
   return prefix && !text.startsWith(prefix) ? {text:prefix+text,autoPrefix:prefix} : {text,autoPrefix:''};
-}
-function updateReaderReplyDraft() {
-  if(!readerMessage || $('readerComposer').hidden) return;
-  const [id,,author]=readerMessage;
-  const outgoing=readerMessage[7] ?? (!live && author==='You');
-  const next=readerReplyDraft(drafts[id] || '',readerAutoMention,author,trackKind(id),outgoing);
-  drafts[id]=next.text;readerAutoMention=next.autoPrefix;
-  syncComposer();
-}
-function syncReaderReplyHint() {
-  if(!readerMessage || $('readerComposer').hidden) return;
-  const id=readerMessage[0];
-  const contact=contacts.get(id);
-  $('readerReplyHint').textContent=live && !radioReady ? 'Companion disconnected.' : contact?.kind==='room' && !contact.joined ? 'Log into the room in Chat before sending.' : trackKind(id)==='dm' ? `Reply privately to ${title(id)}.` : `Reply in ${title(id)}; channel messages are visible to its members.`;
-}
-function renderMessageReader() {
-  if(!readerMessage) return;
-  const [id,time,author,text]=readerMessage;
-  $('readerChannel').textContent=title(id) || 'Conversation';
-  $('detail').textContent=`${author} · ${clock(time)}`;
-  renderInviteText($('body'),text);
-  $('readerPrevious').disabled=!readerAdjacentMessage(data,readerMessage,-1);
-  $('readerNext').disabled=!readerAdjacentMessage(data,readerMessage,1);
-}
-function openMessageReader(message) {
-  if(!message) return;
-  readerMessage=message;readerAutoMention='';selected=message;
-  const previousStart=start;
-  selectTrack(message[0],false);
-  start=previousStart;
-  for(const clip of $('board').querySelectorAll('.clip')) clip.setAttribute('aria-current',String(clip.messages.includes(message)));
-  renderMessageReader();
-  if(!$('reader').open) $('reader').showModal();
-  syncReaderViewport();
-}
-function navigateMessageReader(direction) {
-  const next=readerAdjacentMessage(data,readerMessage,direction);
-  if(!next) return;
-  readerMessage=next;selected=next;
-  for(const clip of $('board').querySelectorAll('.clip')) clip.setAttribute('aria-current',String(clip.messages.includes(next)));
-  updateMessageNav();
-  updateReaderReplyDraft();renderMessageReader();
-  $('readerMessageArea').scrollTop=0;
 }
 function rulerTickStep(width) {
   const desired=Math.max(5,Math.min(12,Math.floor(width/110)));
@@ -1772,7 +1728,7 @@ function view(next) {
     setHeaderCollapsed(false);
   }
   if(next==='timeline' && mode==='chat') setHeaderCollapsed(timelineHeaderCollapsed);
-  if(next!=='timeline') closeReader(false);
+  if(next!=='timeline') closeMessageZoom();
   mode = next;
   $('collapseHeader').disabled=mode==='chat';
   if(mode==='chat') $('messages').before($('roomControls'));
@@ -1781,8 +1737,7 @@ function view(next) {
     $(name).hidden = name !== mode;
     $(`${name}Tab`).setAttribute('aria-pressed',String(name === mode));
   }
-  const composerHost=mode==='timeline' && $('reader').open && !$('readerComposer').hidden ? $('readerComposer') : $(mode === 'chat' ? 'chatComposer' : 'timelineComposer');
-  moveComposerTo(composerHost);
+  moveComposerTo($(mode === 'chat' ? 'chatComposer' : 'timelineComposer'));
   $('timelineComposer').hidden=mode==='timeline' && !showBottomComposer;
   if(mode === 'chat') chat(); else { syncComposer(); timeline(); }
 }
@@ -1897,9 +1852,6 @@ let composerSending = false;
 $('composer').onsubmit = async e => {
   e.preventDefault();
   const draftText=drafts[channel()] || '';
-  if($('reader').open && readerMessage?.[0]===channel() && !readerHasReplyText(draftText,readerAutoMention)) {
-    $('readerReplyHint').textContent='Enter a reply before sending.';return;
-  }
   const text=draftText.trim(); if (!text) return;
   const draft=$('draft');
   if(!$('draft').disabled) draft.focus({preventScroll:true});
@@ -1984,7 +1936,7 @@ fullscreenButton.onclick=async()=>{
   }catch(err){if(!activeFullscreenElement())toggleFocusMode();else {$('fullscreenNoticeText').textContent='Unable to exit fullscreen. Use your browser or device controls to exit.';$('fullscreenNotice').hidden=false;}}
 };
 $('fullscreenNoticeClose').onclick=()=>{$('fullscreenNotice').hidden=true;};
-// Escape leaves fullscreen or focus mode, unless something on screen owns Escape (a dialog, the reader or an open bubble).
+// Escape leaves fullscreen or focus mode, unless something on screen owns Escape (a dialog or an open bubble).
 // Browsers usually exit true fullscreen on Escape themselves; this also covers focus mode and browsers that don't.
 function exitFullscreenFromKeyboard(){
   if(!focusModeRestore && !activeFullscreenElement()) return false;
@@ -2302,7 +2254,7 @@ messageActionFavorite.onclick=()=>{
 };
 // Double-clicking a timeline message shows it as one big bubble in large type over the page; swiping (or the arrows)
 // steps through the same channel, and clicking anywhere off the bubble (or Escape) closes it.
-let zoomMessage=null,zoomSwipe=null,zoomHoldTimer=0;
+let zoomMessage=null,zoomSwipe=null,zoomHoldTimer=0,zoomReplying=false,zoomReplySending=false;
 // Pressing and holding the enlarged message opens Copy/Reply/Favourite for it.
 function showMessageZoomActions(){if(zoomMessage)showMessageActionsBubble(zoomMessage,$('messageZoomBubble'));}
 function messageZoomPosition(messages,current){
@@ -2347,14 +2299,17 @@ function renderMessageZoom(direction=0){
 }
 function openMessageZoom(message){
   if(!message)return;
+  if(zoomReplying)closeMessageZoomReply(false);
   zoomMessage=message;
   closeMessageActionsBubble();
   const dialog=$('messageZoomDialog');
   if(!dialog.open)dialog.showModal();
+  syncMessageZoomViewport();
   renderMessageZoom();
   $('messageZoomBubble').focus({preventScroll:true});
 }
 function navigateMessageZoom(direction){
+  if(zoomReplying)return;
   const next=readerAdjacentMessage(data,zoomMessage,direction);
   if(!next)return;
   zoomMessage=next;selected=next;
@@ -2366,16 +2321,114 @@ function closeMessageZoom(){
   const dialog=$('messageZoomDialog');
   clearTimeout(zoomHoldTimer);zoomHoldTimer=0;
   if(dialog.contains($('messageActionsBubble')))closeMessageActionsBubble();
+  if(zoomReplying)closeMessageZoomReply(false);
   if(dialog.open)dialog.close();
   zoomMessage=null;zoomSwipe=null;
 }
+// Escape (or the configured close shortcut) peels one layer at a time: the actions bubble, then reply mode, then the view.
+function dismissMessageZoom(){
+  if(!$('messageActionsBubble').hidden && $('messageZoomDialog').contains($('messageActionsBubble')))closeMessageActionsBubble();
+  else if(zoomReplying)closeMessageZoomReply();
+  else closeMessageZoom();
+}
+// Reply mode turns the big bubble into a big reply bubble: the message is quoted small above a large text box in the
+// colours of a message we send there. Drafts are kept per message, like the floating reply composer's.
+function canSendTo(id){
+  const c=contacts.get(id);
+  return !live || !!(radioReady && title(id) && (c?.kind!=='room' || c.joined));
+}
+function replyHintText(id){
+  const contact=contacts.get(id);
+  return live && !radioReady ? 'Companion disconnected.' : contact?.kind==='room' && !contact.joined ? 'Log into the room in Chat before sending.' : trackKind(id)==='dm' ? `Reply privately to ${title(id)}.` : `Reply in ${title(id)}; channel messages are visible to its members.`;
+}
+function syncMessageZoomReplyHint(){
+  if(!zoomReplying || !zoomMessage)return;
+  const id=zoomMessage[0],input=$('messageZoomReplyInput');
+  $('messageZoomReplyHint').textContent=replyHintText(id);
+  input.disabled=!canSendTo(id);
+  $('messageZoomReplySend').disabled=input.disabled || zoomReplySending;
+}
+function openMessageZoomReply(){
+  const message=zoomMessage;if(!message)return;
+  const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),key=messageKey(message);
+  const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
+  zoomReplying=true;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;
+  form.dataset.replyKey=key;form.dataset.destination=String(message[0]);input.dataset.replyPrefix=initial.autoPrefix;
+  $('messageZoomReplyTo').textContent=`${message[2]} · ${clock(message[1])}`;
+  $('messageZoomReplyQuote').textContent=String(message[3]??'');
+  form.style.cssText='';
+  styleAsOutgoingMessage(message[0],form,['background','color','border-top','border-right','border-bottom','border-left','font-family']);
+  form.style.removeProperty('font-size');
+  input.value=timelineReplyDrafts.has(key)?timelineReplyDrafts.get(key):initial.text;input.setCustomValidity('');
+  $('messageZoomBubble').hidden=true;form.hidden=false;$('messageZoomDialog').classList.add('replying');
+  form.classList.remove('slide-next');void form.offsetWidth;form.classList.add('slide-next');
+  syncMessageZoomReplyHint();if(live)limitMessageInput(input,message[0]);resizeMessageZoomReply();
+  input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
+}
+function closeMessageZoomReply(restore=true){
+  const form=$('messageZoomReply');
+  if(form.dataset.replyKey!==undefined)timelineReplyDrafts.set(form.dataset.replyKey,$('messageZoomReplyInput').value);
+  zoomReplying=false;form.hidden=true;$('messageZoomBubble').hidden=false;$('messageZoomDialog').classList.remove('replying');
+  if(restore && zoomMessage){renderMessageZoom();$('messageZoomBubble').focus({preventScroll:true});}
+}
+function resizeMessageZoomReply(){
+  const input=$('messageZoomReplyInput');
+  input.style.height='auto';
+  const limit=Math.max(60,(window.visualViewport?.height||window.innerHeight)-220);
+  input.style.height=`${Math.min(input.scrollHeight,limit)}px`;input.style.overflowY=input.scrollHeight>limit?'auto':'hidden';
+}
+async function sendMessageZoomReply(){
+  const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),original=input.value,text=original.trim();
+  const destination=Number(form.dataset.destination),key=form.dataset.replyKey;
+  if(!zoomReplying || zoomReplySending || input.disabled)return;
+  if(!text || !readerHasReplyText(original,input.dataset.replyPrefix||'')){$('messageZoomReplyHint').textContent='Enter a reply before sending.';input.focus();return;}
+  // Byte limits come from the radio; demo mode has none (the bottom composer behaves the same).
+  if(live && messageBytes(destination,original).over)return;
+  zoomReplySending=true;syncMessageZoomReplyHint();
+  try{
+    if(live)await action('send',{destination,text});
+    else{const atLatest=start+span>=latest-1 && start<=latest;data.push([destination,latest++,'You',text]);if(atLatest)start=latest+span*.18-span;timeline();}
+    if(timelineReplyDrafts.get(key)===original)timelineReplyDrafts.delete(key);
+    if(zoomReplying && form.dataset.replyKey===key){input.value='';timelineReplyDrafts.delete(key);closeMessageZoomReply();}
+    if(live)await refresh();
+  }catch(err){
+    if(zoomReplying && form.dataset.replyKey===key){input.setCustomValidity(err.message||'Unable to send');input.reportValidity();$('messageZoomReplyHint').textContent=err.message||'Unable to send';}
+    else{const notice=$('timelineNotice');notice.textContent=err.message||'Unable to send';notice.hidden=false;}
+  }finally{zoomReplySending=false;syncMessageZoomReplyHint();}
+}
+$('messageZoomReply').addEventListener('submit',e=>{e.preventDefault();sendMessageZoomReply();});
+// The view fills the visible viewport, so an on-screen keyboard pushes the reply bubble up instead of covering it.
+function syncMessageZoomViewport(){
+  const dialog=$('messageZoomDialog'),viewport=window.visualViewport;
+  if(!dialog.open || !viewport || !viewport.height){dialog.style.removeProperty('top');dialog.style.removeProperty('height');return;}
+  dialog.style.top=`${viewport.offsetTop}px`;dialog.style.height=`${viewport.height}px`;
+  if(zoomReplying)resizeMessageZoomReply();
+}
+window.visualViewport?.addEventListener('resize',syncMessageZoomViewport);
+window.visualViewport?.addEventListener('scroll',syncMessageZoomViewport);
+$('messageZoomReplyInput').addEventListener('focus',()=>setTimeout(syncMessageZoomViewport,0));
+$('messageZoomReplyCancel').onclick=()=>closeMessageZoomReply();
+$('messageZoomReplyInput').addEventListener('input',e=>{
+  e.target.setCustomValidity('');
+  const form=$('messageZoomReply');if(form.dataset.replyKey!==undefined)timelineReplyDrafts.set(form.dataset.replyKey,e.target.value);
+  resizeMessageZoomReply();
+});
+$('messageZoomReplyInput').addEventListener('input',e=>{if(live && !e.isComposing && limitMessageInput(e.target,Number($('messageZoomReply').dataset.destination)))resizeMessageZoomReply();});
+$('messageZoomReplyInput').addEventListener('compositionend',e=>{if(live)limitMessageInput(e.target,Number($('messageZoomReply').dataset.destination));});
+$('messageZoomReplyInput').addEventListener('keydown',e=>{if(e.key!=='Escape' && window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendMessageZoomReply,()=>closeMessageZoomReply());});
 $('messageZoomPrevious').onclick=()=>navigateMessageZoom(-1);
 $('messageZoomNext').onclick=()=>navigateMessageZoom(1);
-$('messageZoomDialog').addEventListener('cancel',e=>{e.preventDefault();if(!$('messageActionsBubble').hidden&&$('messageZoomDialog').contains($('messageActionsBubble')))closeMessageActionsBubble();else closeMessageZoom();});
+// Escape is handled on keydown (so it can be rebound); `cancel` only covers what keydown did not, such as a mobile back gesture.
+let zoomKeyHandled=false;
+$('messageZoomDialog').addEventListener('cancel',e=>{e.preventDefault();if(!zoomKeyHandled)dismissMessageZoom();});
 // The dialog and its stage are transparent and fill the window, so a click on either is a click off the bubble.
-$('messageZoomDialog').addEventListener('click',e=>{if(e.target===$('messageZoomDialog')||e.target.classList.contains('message-zoom-stage'))closeMessageZoom();});
+$('messageZoomDialog').addEventListener('click',e=>{if(e.target===$('messageZoomDialog')||e.target.classList.contains('message-zoom-stage'))(zoomReplying?closeMessageZoomReply():closeMessageZoom());});
+// Previous, next and close use the configurable message shortcuts (Arrow keys and Escape by default).
 $('messageZoomDialog').addEventListener('keydown',e=>{
-  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();navigateMessageZoom(e.key==='ArrowRight'?1:-1);}
+  const handled=window.handleReaderShortcut?window.handleReaderShortcut(e):(e.key==='Escape'?(dismissMessageZoom(),true):false);
+  if(!handled)return;
+  e.preventDefault();e.stopPropagation();
+  zoomKeyHandled=true;setTimeout(()=>{zoomKeyHandled=false;},0);
 });
 $('messageZoomBubble').addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'&&e.button!==0)return;
@@ -2417,7 +2470,7 @@ messageActionReply.onclick=()=>{
   const message=actionBubbleMessage,rect=$('messageActionsBubble').getBoundingClientRect();
   const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   closeMessageActionsBubble();
-  if($('messageZoomDialog').open)closeMessageZoom();
+  if($('messageZoomDialog').open){zoomMessage=message;openMessageZoomReply();return;}
   openTimelineComposer(message[0],{clientX:rect.left-8,clientY:rect.top-8},{text:initial.text,autoPrefix:initial.autoPrefix,draftKey:messageKey(message)});
 };
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
@@ -2829,90 +2882,11 @@ window.addEventListener('resize',()=>{
   else if(mode==='timeline') {const ruler=$('board').querySelector('.row:first-child .lane');if(ruler) renderRulerTicks(ruler);syncCollapseControlPlacement();scheduleAutoEmojiRefit();}
   if(!liveTrack && !Number.isFinite(playheadTime)) updateTimeReadout();
 });
-function syncReaderViewport() {
-  const reader=$('reader'),viewport=window.visualViewport;
-  const mobile=window.matchMedia('(max-width:680px), (max-height:500px) and (orientation:landscape)').matches;
-  const props=['--reader-visible-top','--reader-visible-left','--reader-visible-width','--reader-visible-height'];
-  if(!reader.open || !mobile || !viewport || !viewport.width || !viewport.height) {
-    for(const prop of props) reader.style.removeProperty(prop);
-    reader.classList.remove('reader-keyboard');
-    return;
-  }
-  const values=[viewport.offsetTop,viewport.offsetLeft,viewport.width,viewport.height];
-  props.forEach((prop,i)=>reader.style.setProperty(prop,`${values[i]}px`));
-  reader.classList.toggle('reader-keyboard',document.activeElement===$('draft') && (viewport.height<280 || viewport.height<window.innerHeight*.75));
-}
-$('reply').onclick = () => {
-  if(!readerMessage) return;
-  $('readerComposer').hidden=false;
-  moveComposerTo($('readerComposer'));
-  $('reply').setAttribute('aria-expanded','true');
-  updateReaderReplyDraft();
-  if(!$('draft').disabled) $('draft').focus({preventScroll:true});
-};
-$('copyMessage').onclick = async () => {
-  if(!readerMessage) return;
-  const text=String(readerMessage[3] ?? '');
-  try {
-    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-    else {
-      const area=document.createElement('textarea'); area.value=text; area.setAttribute('readonly',''); area.style.position='fixed'; area.style.opacity='0';
-      document.body.append(area);
-      try { area.select(); if(!document.execCommand('copy')) throw Error('copy failed'); } finally { area.remove(); }
-    }
-    $('copyMessage').textContent='Copied'; setTimeout(()=>{if($('reader').open)$('copyMessage').textContent='Copy';},1200);
-  } catch { $('copyMessage').textContent='Copy unavailable'; }
-};
-$('readerPrevious').onclick=()=>navigateMessageReader(-1);
-$('readerNext').onclick=()=>navigateMessageReader(1);
-function closeReader(restoreFocus=true) {
-  const reader=$('reader');
-  if(!reader.open) return;
-  const message=readerMessage;
-  if(message && readerAutoMention && !readerHasReplyText(drafts[message[0]] || '',readerAutoMention)) {
-    const current=drafts[message[0]] || '';
-    if(current.startsWith(readerAutoMention)) drafts[message[0]]=current.slice(readerAutoMention.length);
-  }
-  reader.close();
-  syncReaderViewport();
-  moveComposerTo($('timelineComposer'));
-  $('timelineComposer').hidden=!showBottomComposer;
-  $('readerComposer').hidden=true;
-  $('reply').setAttribute('aria-expanded','false');
-  readerMessage=null;readerAutoMention='';readerSwipe=null;
-  syncComposer();
-  if(restoreFocus) {
-    const anchor=[...$('board').querySelectorAll('.clip')].find(b=>b.messages.some(m=>m===message || (message && m[0]===message[0] && m[4]!=null && m[4]===message[4])));
-    (anchor || $('board')).focus({preventScroll:true});
-  }
-}
-$('close').onclick=()=>closeReader();
-$('reader').addEventListener('cancel',e=>{e.preventDefault();closeReader();});
-$('readerMessageArea').addEventListener('pointerdown',e=>{
-  if(e.pointerType==='touch') readerSwipe={id:e.pointerId,x:e.clientX,y:e.clientY};
-});
-$('readerMessageArea').addEventListener('pointerup',e=>{
-  if(readerSwipe?.id!==e.pointerId) return;
-  const direction=readerSwipeDirection(e.clientX-readerSwipe.x,e.clientY-readerSwipe.y);
-  readerSwipe=null;
-  if(direction) navigateMessageReader(direction);
-});
-$('readerMessageArea').addEventListener('pointercancel',()=>{readerSwipe=null;});
-window.visualViewport?.addEventListener('resize',syncReaderViewport);
-window.visualViewport?.addEventListener('scroll',syncReaderViewport);
-window.addEventListener('resize',syncReaderViewport);
-$('draft').addEventListener('focus',syncReaderViewport);
-$('draft').addEventListener('blur',syncReaderViewport);
 function keyboardTargetIsTextEntry(target) {
   return target instanceof HTMLElement && (target.matches('input,textarea,select,[contenteditable="true"]') || target.closest('input,textarea,select,[contenteditable="true"]'));
 }
 document.addEventListener('keydown',e=>{
   if($('messageZoomDialog').open) return;
-  if($('reader').open) {
-    const handled=!e.repeat && window.handleReaderShortcut && window.handleReaderShortcut(e);
-    if(!handled && e.key==='Escape' && [...document.querySelectorAll('dialog[open]')].at(-1)===$('reader'))e.preventDefault();
-    return;
-  }
   if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;
   if(mode==='timeline' && window.handleTimelineShortcut && window.handleTimelineShortcut(e)) return;
   if(e.key==='Escape' && !e.defaultPrevented && !$('messageActionsBubble').hidden){closeMessageActionsBubble();e.preventDefault();return;}
@@ -2949,7 +2923,7 @@ async function refresh() {
       }
     } catch(err) { throw abort.signal.aborted ? Error('Radio server not responding; retrying') : err; }
     finally { clearTimeout(timer); }
-    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeReader(false); drafts.fill(''); }
+    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeMessageZoom(); drafts.fill(''); }
     $('liveToggle').disabled=!live;
     const channelNotice=state.connection==='Connected' && state.channelSyncReady===false ? ' · verifying channels; message sync paused' : '';
     setConnectionIndicator(state.connection+channelNotice, state.connection==='Connected' && !channelNotice, channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : '');
@@ -2976,16 +2950,17 @@ async function refresh() {
     $('draft').placeholder='Type a message…';
     syncByteNotice();
     if (next!==signature) {
-      const prior=selected, priorReader=readerMessage;
+      const prior=selected, priorZoom=zoomMessage;
       channels.length=0;
       channelPreferenceIds.clear();
       state.channels.forEach(ch=>{channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
       contacts.clear();contactPreferenceIds.clear(); (state.contacts||[]).forEach(c=>{contacts.set(c.id,c);if(c.preferenceId)contactPreferenceIds.set(c.id,c.preferenceId);});
       data=[...state.channels,...contacts.values()].flatMap(ch=>ch.messages).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
       if (prior) selected=data.find(m=>m[0]===prior[0] && m[4]===prior[4]) || null;
-      if (priorReader) {
-        const refreshedReader=data.find(m=>m[0]===priorReader[0] && m[4]===priorReader[4]);
-        if(refreshedReader) {readerMessage=refreshedReader;renderMessageReader();} else closeReader(false);
+      // The enlarged message follows its refreshed copy; a reply being typed is left alone.
+      if (priorZoom) {
+        const refreshedZoom=data.find(m=>m[0]===priorZoom[0] && m[4]===priorZoom[4]);
+        if(refreshedZoom) {zoomMessage=refreshedZoom;if(!zoomReplying)renderMessageZoom();} else if(!zoomReplying) closeMessageZoom();
       }
       if (!title(activeChannel)) activeChannel=state.channels[0]?.id ?? contacts.keys().next().value ?? 0;
       view(mode);

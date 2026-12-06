@@ -13,7 +13,7 @@ test('theme signatures do not override sticky toolbar positioning', () => {
 });
 
 test('palette surface rules preserve themed toolbar background images', () => {
-  const rules = [...html.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1].includes(':is(.timeline-toolbar,dialog,#radioTabs,.settings-header,#reader,#roomControls)'));
+  const rules = [...html.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1].includes(':is(.timeline-toolbar,dialog,#radioTabs,.settings-header,#roomControls)'));
   assert.ok(rules.length >= 2, 'expected palette and studio surface rules');
   for (const [, selector, declarations] of rules) {
     assert.doesNotMatch(declarations, /(?:^|;)\s*background\s*:/, `${selector.trim()} resets texture`);

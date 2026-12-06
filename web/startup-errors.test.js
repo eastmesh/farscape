@@ -7,7 +7,7 @@ const source=app.slice(app.indexOf("let signature = '', refreshing = false;"),ap
 const connectionIndicator=app.slice(app.indexOf('function setConnectionIndicator('),app.indexOf('const messageActionCopy='));
 function harness(fetchImpl,view) {
  const elements=new Map();const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'Loading…',hidden:false,value:'',dataset:{},querySelector:()=>({textContent:''}),querySelectorAll:()=>[],setAttribute(k,v){this[k]=v}});return elements.get(id)};
- const context={AbortController,setTimeout,clearTimeout,fetch:fetchImpl,view,document:{},$:element,live:false,latest:600,start:0,span:600,selected:null,readerMessage:null,activeChannel:0,drafts:[],radioReady:false,byteLimits:{dm:160,room:151,channel:0},syncByteNotice(){},channels:[],channelPreferenceIds:new Map(),contactPreferenceIds:new Map(),channelAudioDetector:{reset(){}},processChannelNotifications(){},contacts:new Map(),data:[],mode:'timeline',closeReader(){},syncComposer(){},hardwareSettingsPage(){return false},selectSettingsPage(){},title(){return ''}};
+ const context={AbortController,setTimeout,clearTimeout,fetch:fetchImpl,view,document:{},$:element,live:false,latest:600,start:0,span:600,selected:null,zoomMessage:null,zoomReplying:false,closeMessageZoom(){},renderMessageZoom(){},activeChannel:0,drafts:[],radioReady:false,byteLimits:{dm:160,room:151,channel:0},syncByteNotice(){},channels:[],channelPreferenceIds:new Map(),contactPreferenceIds:new Map(),channelAudioDetector:{reset(){}},processChannelNotifications(){},contacts:new Map(),data:[],mode:'timeline',closeReader(){},syncComposer(){},hardwareSettingsPage(){return false},selectSettingsPage(){},title(){return ''}};
  runInNewContext(connectionIndicator+source,context);return {context,element};
 }
 test('initial API failure replaces loading with an actionable status',async()=>{
@@ -15,15 +15,20 @@ test('initial API failure replaces loading with an actionable status',async()=>{
  assert.equal(element('connection')['aria-label'],'Radio server unavailable');assert.equal(element('connection').dataset.state,'disconnected');
  assert.equal(element('connectionDetail').textContent,'Radio server unavailable');
 });
-test('removing an open message lets the reader clean up its draft',async()=>{
- const state={connection:'Connected',radio:null,remembered:false,limit:160,channels:[{id:0,name:'#test',messages:[]}],contacts:[]};
- const {context}=harness(async()=>({ok:true,json:async()=>state}),()=>{});
- const message=[0,100,'Maya','Old message',17];
- context.live=true;context.readerMessage=message;
- let closedMessage=null;context.closeReader=()=>{closedMessage=context.readerMessage;context.readerMessage=null};
+test('a refresh keeps the enlarged message current, closes it once removed, and leaves a reply being typed alone',async()=>{
+ const kept=[0,100,'Maya','Edited',17],state={connection:'Connected',radio:null,remembered:false,limit:160,channels:[{id:0,name:'#test',messages:[kept]}],contacts:[]};
+ let {context}=harness(async()=>({ok:true,json:async()=>state}),()=>{});
+ let closed=0,rendered=0;context.closeMessageZoom=()=>closed++;context.renderMessageZoom=()=>rendered++;
+ context.live=true;context.zoomMessage=[0,100,'Maya','Old',17];
  await context.refresh();
- assert.equal(closedMessage,message,'reader needs the original message when cleaning its draft');
- assert.equal(context.readerMessage,null);
+ assert.equal(context.zoomMessage,kept,'follows the refreshed copy');assert.equal(rendered,1);assert.equal(closed,0);
+ state.channels[0].messages=[];
+ ({context}=harness(async()=>({ok:true,json:async()=>state}),()=>{}));
+ closed=0;context.closeMessageZoom=()=>closed++;context.live=true;context.zoomMessage=kept;
+ await context.refresh();assert.equal(closed,1,'a removed message closes the view');
+ ({context}=harness(async()=>({ok:true,json:async()=>state}),()=>{}));
+ closed=0;context.closeMessageZoom=()=>closed++;context.live=true;context.zoomMessage=kept;context.zoomReplying=true;
+ await context.refresh();assert.equal(closed,0,'a reply in progress is not thrown away');
 });
 test('identical state is retried if its first render throws',async()=>{
  let calls=0;const state={connection:'Connected',radio:null,remembered:false,limit:160,channels:[],contacts:[]};

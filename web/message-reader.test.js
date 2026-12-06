@@ -9,10 +9,16 @@ function load(name,extra={}) {
  assert.ok(match,`${name} must exist`);
  const context={...extra};runInNewContext(match[0],context);return context[name];
 }
-test('message reader is a dialog with scoped navigation and a shared reply host',()=>{
- assert.match(html,/<dialog id="reader"/);
- for(const id of ['readerPrevious','readerNext','readerComposer','readerMessageArea','copyMessage','reply','close']) assert.match(html,new RegExp(`id="${id}"`));
- assert.match(app,/moveComposerTo\(\$\('readerComposer'\)\)/);
+test('the old message reader is gone; global search and the shortcuts use the enlarged message',()=>{
+ assert.doesNotMatch(html,/<dialog id="reader"|#reader\b|--reader-/);
+ assert.doesNotMatch(app,/openMessageReader|closeReader|readerMessage|syncReaderViewport|readerComposer/);
+ const search=readFileSync(new URL('./global-search.js',import.meta.url),'utf8');
+ assert.match(search,/openMessageZoom\(current\)/);assert.doesNotMatch(search,/openMessageReader/);
+ const shortcuts=readFileSync(new URL('./button-shortcuts.js',import.meta.url),'utf8');
+ assert.match(shortcuts,/open\.at\(-1\)!==document\.getElementById\('messageZoomDialog'\)/);
+ assert.match(shortcuts,/'reader:close'\) && \(shortcutMayActivate\(event\)\|\|chord==='Escape'\)\)dismissMessageZoom\(\);/);
+ assert.match(shortcuts,/'reader:previous'\)\)navigateMessageZoom\(-1\);/);
+ assert.match(shortcuts,/'reader:previous':'Enlarged message: previous'/);
  assert.match(app,/longPressTimer/);
  assert.match(app,/navigator\.clipboard/);
  assert.match(app,/touchDoubleTapTimer/);
@@ -32,11 +38,6 @@ test('polling leaves a focused composer in place when its host has not changed',
  const move=load('moveComposerTo',{$:id=>nodes[id]});
  move(host);assert.equal(calls,0);
  const other={append:host.append};move(other);assert.equal(calls,2);
-});
-test('mobile reader follows the visible viewport for on-screen keyboards',()=>{
- assert.match(app,/function syncReaderViewport\(/);
- assert.match(app,/visualViewport/);
- assert.match(html,/--reader-visible-height/);
 });
 test('horizontal swipes navigate without hijacking vertical scrolling',()=>{
  const direction=load('readerSwipeDirection');
@@ -83,13 +84,35 @@ test('enlarged message arrows are a saved option and press-and-hold opens the ac
  const show=app.slice(app.indexOf('function showMessageActionsBubble('),app.indexOf('messageActionFavorite.onclick='));
  assert.match(show,/inZoom=zoom\.open,host=inZoom\?zoom:messageActionsHome/);
  const reply=app.slice(app.indexOf('messageActionReply.onclick='));
- assert.match(reply,/if\(\$\('messageZoomDialog'\)\.open\)closeMessageZoom\(\);\n  openTimelineComposer/);
+ assert.match(reply,/if\(\$\('messageZoomDialog'\)\.open\)\{zoomMessage=message;openMessageZoomReply\(\);return;\}\n  openTimelineComposer/,'Reply inside the enlarged view switches it to reply mode');
 });
 test('the enlarged message has no header, backdrop or hint, and a click off the bubble closes it',()=>{
  const dialog=html.slice(html.indexOf('<dialog id="messageZoomDialog"'),html.indexOf('</dialog>',html.indexOf('<dialog id="messageZoomDialog"')));
  assert.doesNotMatch(dialog,/<header|messageZoomClose|messageZoomChannel|message-zoom-hint/);
  assert.match(html,/\.message-zoom::backdrop\{background:transparent\}/);
  assert.match(html,/#messageZoomDialog\.message-zoom\{background:transparent!important;/,'themes cannot paint a background behind it');
- assert.match(app,/e\.target===\$\('messageZoomDialog'\)\|\|e\.target\.classList\.contains\('message-zoom-stage'\)\)closeMessageZoom\(\)/);
+ assert.match(app,/e\.target===\$\('messageZoomDialog'\)\|\|e\.target\.classList\.contains\('message-zoom-stage'\)\)\(zoomReplying\?closeMessageZoomReply\(\):closeMessageZoom\(\)\)/);
  assert.match(app,/\$\('messageZoomDialog'\)\.setAttribute\('aria-label',/);
+});
+test('reply mode turns the big bubble into a big reply bubble',()=>{
+ const form=html.slice(html.indexOf('<form id="messageZoomReply"'),html.indexOf('</form>',html.indexOf('<form id="messageZoomReply"')));
+ assert.match(form,/class="message-zoom-bubble message-zoom-reply" hidden/);
+ for(const id of ['messageZoomReplyTo','messageZoomReplyQuote','messageZoomReplyInput','messageZoomReplyHint','messageZoomReplyCancel','messageZoomReplySend'])assert.match(form,new RegExp(`id="${id}"`),id);
+ const open=app.slice(app.indexOf('function openMessageZoomReply('),app.indexOf('function closeMessageZoomReply('));
+ assert.match(open,/styleAsOutgoingMessage\(message\[0\],form,/,'the reply bubble takes the outgoing colours');
+ assert.match(open,/\$\('messageZoomBubble'\)\.hidden=true;form\.hidden=false;\$\('messageZoomDialog'\)\.classList\.add\('replying'\);/);
+ assert.match(open,/readerReplyDraft\('','',message\[2\]/,'channel replies start with the @mention');
+ assert.match(open,/timelineReplyDrafts\.has\(key\)/,'drafts are shared with the floating reply composer');
+ assert.match(html,/\.message-zoom\.replying \.message-zoom-stage>button\{display:none\}/);
+ assert.match(app,/dialog\.style\.height=`\$\{viewport\.height\}px`;/,'the view follows the visible viewport above an on-screen keyboard');
+ const send=app.slice(app.indexOf('async function sendMessageZoomReply('),app.indexOf("$('messageZoomReply').addEventListener('submit'"));
+ assert.match(send,/readerHasReplyText\(original,input\.dataset\.replyPrefix\|\|''\)/,'a bare @mention is not sent');
+ assert.match(send,/if\(live\)await action\('send',\{destination,text\}\);/);
+ assert.match(send,/closeMessageZoomReply\(\);/,'after sending, the bubble returns to the message');
+ assert.match(app,/window\.handleComposerShortcut\(e,'reply',sendMessageZoomReply,/);
+ const dismiss=load('dismissMessageZoom',{});assert.ok(dismiss);
+ const calls=[],ctx={zoomReplying:true,$:id=>id==='messageActionsBubble'?{hidden:true}:{contains:()=>false},closeMessageActionsBubble:()=>calls.push('actions'),closeMessageZoomReply:()=>calls.push('reply'),closeMessageZoom:()=>calls.push('zoom')};
+ const layered=runInNewContext('('+app.match(/function dismissMessageZoom\(\)\{[^]*?\n\}/)[0]+')',ctx);
+ layered();ctx.zoomReplying=false;layered();assert.deepEqual(calls,['reply','zoom'],'Escape leaves reply mode before closing');
+ assert.match(app,/function navigateMessageZoom\(direction\)\{\n  if\(zoomReplying\)return;/);
 });

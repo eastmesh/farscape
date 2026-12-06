@@ -60,14 +60,14 @@
     'context:previous':'Previous message / slower playback','context:next':'Next message / faster playback',
     'alternate:playToggle':'Play or pause (alternate)','context:zoomIn':'Zoom in','alternate:zoomIn':'Zoom in (alternate)',
     'context:zoomOut':'Zoom out','alternate:zoomOut':'Zoom out (alternate)',
-    'reader:previous':'Message reader: previous','reader:next':'Message reader: next','reader:close':'Message reader: close',
+    'reader:previous':'Enlarged message: previous','reader:next':'Enlarged message: next','reader:close':'Enlarged message: close',
     'track:up':'Focused track: move up','track:down':'Focused track: move down',
     'compose:send':'Floating composer: send','compose:close':'Floating composer: close','reply:send':'Reply bubble: send','global:search':'Search messages'
   };
   const linked={
     'context:previous':'previousMessage','context:next':'nextMessage','alternate:playToggle':'playToggle',
     'context:zoomIn':null,'alternate:zoomIn':null,'context:zoomOut':null,'alternate:zoomOut':null,
-    'reader:previous':'readerPrevious','reader:next':'readerNext','reader:close':'close',
+    'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,
     'track:up':null,'track:down':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton'
   };
   function toolbarButtons(){return [...document.querySelectorAll('#controls button'),document.getElementById('fullscreenToggle'),document.getElementById('collapseToolbar')].filter(Boolean);}
@@ -84,8 +84,8 @@
     const list=actions(),bindings=toolbarBindings();
     const speed=document.getElementById('playbackSpeed'),speedKeys=['context:previous','context:next'].map(key=>effectiveBinding(bindings,key)).filter(Boolean);
     if(speed)speed.title=speedKeys.length?`Playback speed · ${speedKeys.join(' / ')} adjust while playing`:'Playback speed';
-    const extra=['readerPrevious','readerNext','close','globalSearchButton'].map(id=>document.getElementById(id)).filter(Boolean);
-    for(const [selector,sendKey,closeKey] of [['#timelineComposeInput','compose:send','compose:close'],['.message-reply-compose textarea','reply:send',null]]){
+    const extra=['messageZoomPrevious','messageZoomNext','globalSearchButton'].map(id=>document.getElementById(id)).filter(Boolean);
+    for(const [selector,sendKey,closeKey] of [['#timelineComposeInput','compose:send','compose:close'],['.message-reply-compose textarea','reply:send',null],['#messageZoomReplyInput','reply:send',null]]){
       const input=document.querySelector(selector);if(!input)continue;
       const send=effectiveBinding(bindings,sendKey)||'unassigned',close=closeKey?effectiveBinding(bindings,closeKey):'';
       input.title=`Send: ${send}${close?` · Close: ${close}`:''} · Tap outside to dismiss`;
@@ -137,7 +137,7 @@
     if(!shortcutMayActivate(event))return;
     const chord=shortcutFromKey(event);if(!chord || !Object.values(saved).includes(chord))return;
     const list=actions(),known=new Set([...list.map(item=>item.key),...legacyAliases.map(([oldKey])=>oldKey)]),bindings=toolbarBindings();
-    const open=[...document.querySelectorAll('dialog[open]')],activeDialog=open.at(-1),readerActive=activeDialog===document.getElementById('reader');
+    const open=[...document.querySelectorAll('dialog[open]')],activeDialog=open.at(-1),readerActive=activeDialog===document.getElementById('messageZoomDialog');
     if(list.some(item=>(readerActive?shortcutScope(item.key)==='reader':!activeDialog && mode==='timeline' && ['timeline','track'].includes(shortcutScope(item.key))) && effectiveBinding(bindings,item.key)===chord))return;
     const matchingKeys=Object.keys(saved).filter(key=>!known.has(key) && !key.startsWith('path:') && saved[key]===chord && !validateShortcut({},key,chord,[]));
     if(matchingKeys.length!==1)return;
@@ -163,12 +163,13 @@
     else return false;
     event.preventDefault();return true;
   };
+  // The 'reader:*' keys (kept so saved bindings carry over) now drive the enlarged message view.
   window.handleReaderShortcut=function(event){
-    const open=[...document.querySelectorAll('dialog[open]')];if(open.at(-1)!==document.getElementById('reader'))return false;
+    const open=[...document.querySelectorAll('dialog[open]')];if(open.at(-1)!==document.getElementById('messageZoomDialog'))return false;
     const chord=shortcutFromKey(event),bindings=toolbarBindings();if(!chord)return false;
-    if(chord===effectiveBinding(bindings,'reader:close') && (shortcutMayActivate(event)||chord==='Escape'))closeReader();
-    else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:previous'))navigateMessageReader(-1);
-    else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:next'))navigateMessageReader(1);
+    if(chord===effectiveBinding(bindings,'reader:close') && (shortcutMayActivate(event)||chord==='Escape'))dismissMessageZoom();
+    else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:previous'))navigateMessageZoom(-1);
+    else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:next'))navigateMessageZoom(1);
     else return false;
     event.preventDefault();return true;
   };
@@ -191,17 +192,17 @@
   const tooltipMutationSelector='button,textarea';
   function hasTooltipControl(node){return node.nodeType===1 && (node.matches(tooltipMutationSelector)||node.querySelector(tooltipMutationSelector));}
   function observeTooltipButtons(){
-    for(const button of [...toolbarButtons(),...['readerPrevious','readerNext','close'].map(id=>document.getElementById(id)).filter(Boolean)])tooltipObserver.observe(button,{attributes:true,attributeFilter:['title','aria-label']});
+    for(const button of [...toolbarButtons(),...['messageZoomPrevious','messageZoomNext'].map(id=>document.getElementById(id)).filter(Boolean)])tooltipObserver.observe(button,{attributes:true,attributeFilter:['title','aria-label']});
   }
   let tooltipTimer=0;const tooltipObserver=new MutationObserver(records=>{
     const relevant=records.some(record=>record.type==='attributes' || [...record.addedNodes,...record.removedNodes].some(hasTooltipControl));
     if(relevant && !tooltipTimer)tooltipTimer=setTimeout(()=>{tooltipTimer=0;observeTooltipButtons();refreshTooltips();},0);
   });
   observeTooltipButtons();
-  for(const id of ['board','messageActionsBubble','controls','reader']){
+  for(const id of ['board','messageActionsBubble','controls','messageZoomDialog']){
     const root=document.getElementById(id);if(root)tooltipObserver.observe(root,{childList:true,subtree:true});
   }
-  document.addEventListener('pointerover',event=>{if(event.target.closest?.('#controls button,#fullscreenToggle,#collapseToolbar,#reader button,#timelineComposeInput,.message-reply-compose textarea,#board .track-reorder'))refreshTooltips();},true);
-  document.addEventListener('focusin',event=>{if(event.target.closest?.('#controls button,#fullscreenToggle,#collapseToolbar,#reader button,#timelineComposeInput,.message-reply-compose textarea,#board .track-reorder'))refreshTooltips();},true);
+  document.addEventListener('pointerover',event=>{if(event.target.closest?.('#controls button,#fullscreenToggle,#collapseToolbar,#messageZoomDialog button,#timelineComposeInput,#messageZoomReplyInput,.message-reply-compose textarea,#board .track-reorder'))refreshTooltips();},true);
+  document.addEventListener('focusin',event=>{if(event.target.closest?.('#controls button,#fullscreenToggle,#collapseToolbar,#messageZoomDialog button,#timelineComposeInput,#messageZoomReplyInput,.message-reply-compose textarea,#board .track-reorder'))refreshTooltips();},true);
   refreshTooltips();renderTargets();
 })();

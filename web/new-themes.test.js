@@ -53,7 +53,7 @@ test('each new style gives buttons, inputs, bubbles, chat and dialogs its own sh
     const T=`html\\[data-theme="${t}"\\]`;
     for(const v of ['--style-icon-weight','--style-icon-cap','--style-icon-join','--style-icon-size','--style-control-radius']) assert.match(html,new RegExp(`${T}\\{[^}]*${v}:`),`${t} ${v}`);
     assert.match(html,new RegExp(`html:root\\[data-theme="${t}"\\] #controls \\.icon-button svg\\{[^}]*stroke-width:var\\(--style-icon-weight`),`${t} icon weight`);
-    for(const part of ['button:not(.name)','#board .clip{','.chatlog article{',':is(dialog,#reader){']) assert.ok(new RegExp(`${T} [^{]*${part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`).test(html)||new RegExp(`${T} ${part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`).test(html),`${t}: ${part}`);
+    for(const part of ['button:not(.name)','#board .clip{','.chatlog article{','dialog{']) assert.ok(new RegExp(`${T} [^{]*${part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`).test(html)||new RegExp(`${T} ${part.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}`).test(html),`${t}: ${part}`);
   }
   assert.match(html,/html\[data-theme="capsule"\] [^{]*button:not\(\.name\)\{[^}]*border-radius:999px/);
   assert.match(html,/html\[data-theme="block"\] [^{]*button:not\(\.name\)\{[^}]*box-shadow:3px 3px 0/);
