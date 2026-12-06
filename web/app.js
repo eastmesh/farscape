@@ -2855,6 +2855,14 @@ board.addEventListener('pointermove', e => {
     updateLiveFrame();
     return;
   }
+  // In live mode the view is pinned to now, so dragging the timeline moves the now point with the
+  // time under the pointer instead of panning.
+  if(liveTrack) {
+    drag.liveFraction??=liveMarkerFraction;
+    liveMarkerFraction=Math.max(.05,Math.min(1,drag.liveFraction+delta/drag.width));
+    updateLiveFrame();
+    return;
+  }
   if(followLive)setFollow(false);
   board.classList.add('dragging');
   start = drag.start - delta * span / drag.width;
@@ -2930,6 +2938,8 @@ function endDrag(e) {
     drag.renderFrame=0;
     timeline('pan');
   }
+  // Live frames only move the bubbles already drawn; redraw so ones the drag brought into view appear.
+  if(liveTrack && drag.moved) timeline();
   if (e.type === 'pointerup' && !drag.moved && !drag.liveMarker) {
     if(drag.channel !== undefined) {
       const tap={key:drag.trackKey,x:e.clientX,y:e.clientY,time:performance.now()};
