@@ -12,20 +12,20 @@ fn contact_preference_id(seed: &[u8;32], key: &[u8;32]) -> String {
     crate::util::hex(&crate::util::hmac_sha256(seed,&input))
 }
 fn preference_seed(path:&std::path::Path) -> std::io::Result<[u8;32]> {
-    use std::io::Write;
     match std::fs::read(path) {
-        Ok(bytes)=>return bytes.try_into().map_err(|_|std::io::Error::new(std::io::ErrorKind::InvalidData,"Invalid channel preferences key")),
+        Ok(bytes)=>if let Ok(seed)=<[u8;32]>::try_from(bytes) { return Ok(seed) },
         Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
         Err(e)=>return Err(e),
     }
+    // Missing, or cut short by power loss while it was first written (so no preference can have been
+    // stored under it): make a new one. Written whole and renamed into place, so it is never partial.
     let mut seed=[0u8;32];getrandom::fill(&mut seed).map_err(|e|std::io::Error::other(e.to_string()))?;
-    let mut opts=std::fs::OpenOptions::new();opts.write(true).create_new(true);
+    let tmp=path.with_extension("new");
+    let mut opts=std::fs::OpenOptions::new();opts.write(true).create(true).truncate(true);
     #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt;opts.mode(0o600);}
-    match opts.open(path) {
-        Ok(mut file)=>{file.write_all(&seed)?;file.sync_all()?;Ok(seed)},
-        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>std::fs::read(path)?.try_into().map_err(|_|std::io::Error::new(std::io::ErrorKind::InvalidData,"Invalid channel preferences key")),
-        Err(e)=>Err(e),
-    }
+    let result=(||{ use std::io::Write; let mut f=opts.open(&tmp)?; f.write_all(&seed)?; f.sync_all()?; std::fs::rename(&tmp,path) })();
+    if result.is_err(){let _=std::fs::remove_file(&tmp);}
+    result.map(|_|seed)
 }
 fn message_time(m: &crate::app::Message) -> u64 { if m.ts == 0 { m.recv } else { u64::from(m.ts) } }
 
@@ -97,7 +97,12 @@ fn save_json(path:&std::path::Path, value:&Value) -> std::io::Result<()> {
     let tmp=path.with_extension("new");
     let mut opts=std::fs::OpenOptions::new(); opts.write(true).create_new(true);
     #[cfg(unix)] {use std::os::unix::fs::OpenOptionsExt; opts.mode(0o600);}
-    let mut f=opts.open(&tmp)?;
+    // A save cut short before its rename (power loss) leaves the temporary file behind: clear it,
+    // or every later save would fail. create_new still never writes through an existing file or link.
+    let mut f=match opts.open(&tmp) {
+        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists => { std::fs::remove_file(&tmp)?; opts.open(&tmp)? }
+        other => other?,
+    };
     let result=(||{ f.write_all(value.to_string().as_bytes())?; f.sync_all()?; std::fs::rename(&tmp,path) })();
     if result.is_err(){let _=std::fs::remove_file(tmp);} result
 }
@@ -540,6 +545,12 @@ mod tests {
         }
         #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode()&0o777,0o600);}
         save_target(&path,None).unwrap();assert_eq!(load_target(&path),None);
+        // A save interrupted before its rename (power loss) leaves the temporary file behind;
+        // later saves must still work.
+        std::fs::write(path.with_extension("new"),b"{\"partial").unwrap();
+        let target=Target::Tcp("127.0.0.1:4501".parse().unwrap());
+        save_target(&path,Some(&target)).unwrap();assert_eq!(load_target(&path),Some(target));
+        assert!(!path.with_extension("new").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -569,6 +580,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap(); let path=dir.join("key");
         let first=preference_seed(&path).unwrap(); assert_eq!(first,preference_seed(&path).unwrap());
         #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,0o600);}
+        // A key file cut short while first written (power loss) is replaced, not rejected forever.
+        for partial in [&[][..],&first[..5]] {
+            std::fs::write(&path,partial).unwrap();
+            let fresh=preference_seed(&path).unwrap(); assert_eq!(fresh,preference_seed(&path).unwrap()); assert_ne!(fresh,first);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
