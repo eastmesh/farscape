@@ -130,6 +130,45 @@ fn respond(req: Request, status: u16, mime: &str, data: Vec<u8>) {
 }
 fn reply(req: Request, status: u16, data: Value) { respond(req, status, "application/json", data.to_string().into_bytes()); }
 
+/// A validator for a response body. Tags are only compared against ones this build handed out,
+/// so a fast hash plus the length is enough: it only decides whether to answer 304.
+fn etag(body: &[u8]) -> String {
+    use std::hash::Hasher;
+    let mut h = std::hash::DefaultHasher::new(); h.write(body);
+    format!("\"{:016x}-{:x}\"", h.finish(), body.len())
+}
+fn not_modified(req: &Request, tag: &str) -> bool {
+    req.headers().iter().find(|h| h.field.equiv("If-None-Match"))
+        .is_some_and(|h| h.value.as_str().split(',').any(|t| { let t = t.trim(); t == "*" || t.strip_prefix("W/").unwrap_or(t) == tag }))
+}
+/// Answer with a body the browser may keep, but must revalidate before every use ("no-cache"):
+/// unchanged bodies cost a 304 with no payload instead of a full download.
+fn respond_validated<R: Read>(req: Request, mime: &str, tag: &str, body: R, len: usize) {
+    let headers = [("Cache-Control", "no-cache"), ("ETag", tag), ("X-Content-Type-Options", "nosniff")];
+    let headers = headers.iter().map(|(k, v)| Header::from_bytes(*k, *v).unwrap());
+    let _ = if not_modified(&req, tag) {
+        req.respond(Response::new(StatusCode(304), headers.collect(), std::io::empty(), Some(0), None))
+    } else {
+        req.respond(Response::new(StatusCode(200), headers.chain([Header::from_bytes("Content-Type", mime).unwrap()]).collect(), body, Some(len), None))
+    };
+}
+
+const ASSETS: &[(&str, &str, &[u8])] = &[
+    ("/", "text/html; charset=utf-8", include_bytes!("../web/index.html")),
+    ("/channel-audio.js", "text/javascript; charset=utf-8", include_bytes!("../web/channel-audio.js")),
+    ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../web/app.js")),
+    ("/button-shortcuts.js", "text/javascript; charset=utf-8", include_bytes!("../web/button-shortcuts.js")),
+    ("/global-search.js", "text/javascript; charset=utf-8", include_bytes!("../web/global-search.js")),
+    ("/assets/farscape-wordmark.png", "image/png", include_bytes!("../web/assets/farscape-wordmark.png")),
+    ("/assets/farscape-icon-black.png", "image/png", include_bytes!("../web/assets/farscape-icon-black.png")),
+    ("/assets/farscape-icon-white.png", "image/png", include_bytes!("../web/assets/farscape-icon-white.png")),
+    ("/assets/farscape-app-192.png", "image/png", include_bytes!("../web/assets/farscape-app-192.png")),
+    ("/assets/farscape-app-512.png", "image/png", include_bytes!("../web/assets/farscape-app-512.png")),
+    ("/manifest.webmanifest", "application/manifest+json", include_bytes!("../web/manifest.webmanifest")),
+    ("/fonts/Lora-Variable.ttf", "font/ttf", include_bytes!("../assets/fonts/Lora-Variable.ttf")),
+    ("/fonts/Ubuntu-Light.ttf", "font/ttf", include_bytes!("../assets/fonts/Ubuntu-Light.ttf")),
+];
+
 fn update_config() -> std::path::PathBuf {
     std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(".config/meshcore-timeline")
 }
@@ -178,6 +217,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     let mut room_credentials: serde_json::Map<String,Value> = std::fs::read(&room_file).ok().filter(|b|b.len()<=262144).and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mut room_pending = HashMap::<[u8;32],(String,String)>::new();
     let mut attempted = std::collections::HashSet::new();
+    let mut asset_tags = HashMap::<String, String>::new();
     loop {
         app.tick();
         if let Some(t)=pending.as_ref().filter(|_|app.connected() && app.me.is_some()) {
@@ -214,23 +254,10 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         }
         let path = req.url().split('?').next().unwrap_or("");
         if req.method() == &Method::Get {
-            let asset: Option<(&str, &[u8])> = match path {
-                "/" => Some(("text/html; charset=utf-8", include_bytes!("../web/index.html"))),
-                "/channel-audio.js" => Some(("text/javascript; charset=utf-8", include_bytes!("../web/channel-audio.js"))),
-                "/app.js" => Some(("text/javascript; charset=utf-8", include_bytes!("../web/app.js"))),
-                "/button-shortcuts.js" => Some(("text/javascript; charset=utf-8", include_bytes!("../web/button-shortcuts.js"))),
-                "/global-search.js" => Some(("text/javascript; charset=utf-8", include_bytes!("../web/global-search.js"))),
-                "/assets/farscape-wordmark.png" => Some(("image/png", include_bytes!("../web/assets/farscape-wordmark.png"))),
-                "/assets/farscape-icon-black.png" => Some(("image/png", include_bytes!("../web/assets/farscape-icon-black.png"))),
-                "/assets/farscape-icon-white.png" => Some(("image/png", include_bytes!("../web/assets/farscape-icon-white.png"))),
-                "/assets/farscape-app-192.png" => Some(("image/png", include_bytes!("../web/assets/farscape-app-192.png"))),
-                "/assets/farscape-app-512.png" => Some(("image/png", include_bytes!("../web/assets/farscape-app-512.png"))),
-                "/manifest.webmanifest" => Some(("application/manifest+json", include_bytes!("../web/manifest.webmanifest"))),
-                "/fonts/Lora-Variable.ttf" => Some(("font/ttf", include_bytes!("../assets/fonts/Lora-Variable.ttf"))),
-                "/fonts/Ubuntu-Light.ttf" => Some(("font/ttf", include_bytes!("../assets/fonts/Ubuntu-Light.ttf"))),
-                _ => None,
-            };
-            if let Some((mime, bytes)) = asset { respond(req, 200, mime, bytes.to_vec()); continue; }
+            if let Some(&(_, mime, bytes)) = ASSETS.iter().find(|(p, _, _)| *p == path) {
+                let tag = asset_tags.entry(path.to_owned()).or_insert_with(|| etag(bytes)).clone();
+                respond_validated(req, mime, &tag, bytes, bytes.len()); continue;
+            }
             // Themes made with the standalone Farscape Theme Tool (read fresh so refreshes pick up changes).
             if path == "/kindle" {
                 let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
@@ -241,6 +268,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             let value = match path {
                 "/api/update" => update_status_at(&update_config()),
                 "/api/state" => {
+                    let body = {
                     let channels: Vec<_> = app.channels.iter().map(|ch| {
                         let k = ChatKey::Channel(ch.secret);
                         let next = ids.len(); let id = *ids.entry(k).or_insert(next);
@@ -259,6 +287,9 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     }).collect();
                     let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
                     json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session_id,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
+                    }.to_string();
+                    let tag = etag(body.as_bytes()); let len = body.len();
+                    respond_validated(req, "application/json", &tag, std::io::Cursor::new(body), len); continue;
                 }
                 "/api/settings" if app.connected() => {
                     let device = app.device.as_ref();
@@ -541,6 +572,26 @@ mod tests {
         assert_ne!(id,channel_preference_id(&seed,&[10;16]));
         assert!(!id.contains(&crate::util::hex(&secret)));
         assert_ne!(id,contact_preference_id(&seed,&[9;32]));
+    }
+
+    #[test]
+    fn etags_follow_the_body_and_match_conditional_requests() {
+        let a=etag(b"{\"x\":1}");
+        assert_eq!(a,etag(b"{\"x\":1}"));
+        assert_ne!(a,etag(b"{\"x\":2}"));
+        assert!(a.starts_with('"') && a.ends_with('"'));
+        let req=|value:&str| -> Request { tiny_http::TestRequest::new().with_header(Header::from_bytes("If-None-Match",value).unwrap()).into() };
+        assert!(not_modified(&req(&a),&a));
+        assert!(not_modified(&req(&format!("\"other\", W/{a}")),&a));
+        assert!(not_modified(&req("*"),&a));
+        assert!(!not_modified(&req("\"other\""),&a));
+        assert!(!not_modified(&tiny_http::TestRequest::new().into(),&a));
+    }
+
+    #[test]
+    fn every_embedded_asset_has_a_unique_path() {
+        let mut paths: Vec<_>=ASSETS.iter().map(|(p,_,_)|*p).collect(); paths.sort(); paths.dedup();
+        assert_eq!(paths.len(),ASSETS.len());
     }
 
     #[test]

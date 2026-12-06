@@ -2511,6 +2511,9 @@ async function action(op, fields={}) {
   const result = await response.json(); if (!response.ok) {const err=Error(result.error);err.serverRejected=true;throw err;} return result;
 }
 let signature = '', refreshing = false;
+// The server answers 304 when the state is unchanged since the last poll, so keep that state
+// (and its signature) instead of downloading, parsing and re-serialising it every 1.5 s.
+let stateETag = null, lastState = null, lastStateSignature = '';
 // A state request can stall without ever failing, for example on a connection left half-open
 // by laptop sleep or a Wi-Fi change. Because only one refresh runs at a time, one stalled
 // request would stop every later poll and leave the page in demo mode, so give up and retry.
@@ -2520,11 +2523,16 @@ async function refresh() {
   refreshing = true;
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), STATE_REQUEST_TIMEOUT_MS);
   try {
-    let state;
+    let state, next;
     try {
-      const response = await fetch('/api/state',{cache:'no-store',signal:abort.signal});
-      if (!response.ok) throw Error('Radio server unavailable');
-      state = await response.json();
+      const response = await fetch('/api/state',{cache:'no-store',signal:abort.signal,...(stateETag && lastState ? {headers:{'If-None-Match':stateETag}} : {})});
+      if (response.status===304 && lastState) { state=lastState; next=lastStateSignature; }
+      else {
+        if (!response.ok) throw Error('Radio server unavailable');
+        state = await response.json();
+        next=JSON.stringify([state.channels,state.contacts]);
+        lastState=state; lastStateSignature=next; stateETag=response.headers?.get?.('ETag') || null;
+      }
     } catch(err) { throw abort.signal.aborted ? Error('Radio server not responding; retrying') : err; }
     finally { clearTimeout(timer); }
     if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeReader(false); drafts.fill(''); }
@@ -2553,7 +2561,6 @@ async function refresh() {
     $('composer').querySelector('button').textContent='Send';
     $('draft').placeholder='Type a message…';
     syncByteNotice();
-    const next=JSON.stringify([state.channels,state.contacts]);
     if (next!==signature) {
       const prior=selected, priorReader=readerMessage;
       channels.length=0;
