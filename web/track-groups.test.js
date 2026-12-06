@@ -129,3 +129,18 @@ test('group headers have the same reorder, hide and palette controls as tracks',
  c.hideTrackGroup(items);assert.deepEqual([...c.hiddenTracks].sort(),['channel:1','dm:2','dm:9']);assert.equal(c.trackGroupHidden(items),true);
  c.hideTrackGroup(items);assert.deepEqual([...c.hiddenTracks],['dm:9']);assert.equal(c.trackGroupHidden(items),false);
 });
+
+test('group labels follow the channel label setting and auto emoji sizing',()=>{
+ const fill=app.slice(app.indexOf('function fillTrackGroupLabel('),app.indexOf('function channelTrackLabel('));
+ const el=(tag,text,cls)=>({text,cls});
+ const run=(mode,emoji)=>{const toggle={children:[],classList:{add(){}},replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);}};
+  const c={element:el,channelLabelMode:mode};vm.createContext(c);vm.runInContext(fill,c);c.fillTrackGroupLabel(toggle,{name:'Nets',emoji},false);return toggle.children.map(n=>n.cls);};
+ assert.deepEqual(run('emoji','📡'),['track-group-chevron','track-emoji'],'emoji mode hides the name');
+ assert.deepEqual(run('emoji-name','📡'),['track-group-chevron','track-emoji','track-group-name']);
+ assert.deepEqual(run('name','📡'),['track-group-chevron','track-group-name']);
+ assert.deepEqual(run('emoji',''),['track-group-chevron','track-group-name'],'no emoji falls back to the name');
+ assert.match(app,/fitAutoTrackEmojis\(\[\.\.\.namedTrackRows,\.\.\.\[\.\.\.board\.querySelectorAll\('\.row\[data-track-group-row\] > \.track-group-bar'\)\]/,'auto size fits group emojis');
+ assert.match(app,/querySelectorAll\('\.row\[data-track-key\] > \.lane,\.row\[data-track-group-row\] > \.track-group-bar'\)/,'and refits them on resize');
+ assert.match(app,/label\.querySelector\('\.track-type-icon,\.track-group-chevron'\)/);
+ assert.match(html,/#board :is\(\.row\[data-track-key\],\.row\.track-group-row\):not\(\.compact-track-row\) \.track-header \.name\.has-track-emoji\{height:auto\}/);
+});

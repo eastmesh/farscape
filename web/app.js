@@ -1152,6 +1152,15 @@ function layoutTimelineMessages(placed,bubbleWidth,rowHeight,clipInset,groupMess
   const dense=groupMessages && count>maxReadableStacks;
   return {items:dense?groupDenseTimelineItems(placed,bubbleWidth):placed.map(item=>({...item,messages:[item.message]})),dense,rowHeight,stackCount:dense?1:count};
 }
+// Group labels follow the channel label setting: an emoji alone, the emoji and name, or the name alone.
+function fillTrackGroupLabel(toggle,group,collapsed) {
+  toggle.replaceChildren(element('span',collapsed?'▸':'▾','track-group-chevron'));
+  const emoji=channelLabelMode==='name'?'':group.emoji;
+  if(!emoji){toggle.append(element('span',group.name,'track-group-name'));return;}
+  toggle.classList?.add('has-track-emoji');
+  toggle.append(element('span',emoji,'track-emoji'));
+  if(channelLabelMode==='emoji-name')toggle.append(element('span',group.name,'track-group-name'));
+}
 function channelTrackLabel(kind,id,name) {
   const emoji=channelTrackEmoji(kind,id);
   if(!emoji)return name;
@@ -1192,7 +1201,8 @@ function fitAutoTrackEmojis(trackRows) {
       const othersHeight=others.reduce((sum,child)=>{const cs=getComputedStyle(child);return sum+child.getBoundingClientRect().height+px(cs.marginTop)+px(cs.marginBottom);},0);
       height=header.clientHeight-px(headerStyle.paddingTop)-px(headerStyle.paddingBottom)-othersHeight-px(headerStyle.rowGap)*others.length-labelChrome;
     }
-    const icon=label.querySelector('.track-type-icon'),iconWidth=icon?icon.getBoundingClientRect().width+px(getComputedStyle(icon).marginLeft)+px(getComputedStyle(icon).marginRight):0;
+    // Space taken before the emoji: a DM/room icon, or a group's chevron and the gap after it.
+    const icon=label.querySelector('.track-type-icon,.track-group-chevron'),iconWidth=icon?icon.getBoundingClientRect().width+px(getComputedStyle(icon).marginLeft)+px(getComputedStyle(icon).marginRight)+(icon.nextSibling?px(labelStyle.columnGap):0):0;
     const contentWidth=label.clientWidth-px(labelStyle.paddingLeft)-px(labelStyle.paddingRight)-iconWidth;
     let nameWidth=0;
     if(mark.nextSibling) {const range=document.createRange();range.setStartAfter(mark);range.setEndAfter(label.lastChild);nameWidth=range.getBoundingClientRect().width;}
@@ -1215,7 +1225,7 @@ function fitAutoTrackEmojis(trackRows) {
 function refitAutoTrackEmojis() {
   if(channelEmojiSize!=='auto' || mode!=='timeline')return;
   const board=$('board');if(!board)return;
-  fitAutoTrackEmojis([...board.querySelectorAll('.row[data-track-key] > .lane')].map(lane=>({lane})));
+  fitAutoTrackEmojis([...board.querySelectorAll('.row[data-track-key] > .lane,.row[data-track-group-row] > .track-group-bar')].map(lane=>({lane})));
 }
 let autoEmojiRefitFrame=0;
 function scheduleAutoEmojiRefit(){if(autoEmojiRefitFrame)return;autoEmojiRefitFrame=requestAnimationFrame(()=>{autoEmojiRefitFrame=0;refitAutoTrackEmojis();});}
@@ -1444,9 +1454,7 @@ function timeline() {
     const count=`${items.length} track${items.length===1?'':'s'}`;
     toggle.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
     toggle.setAttribute('aria-label',`Group: ${group.name}, ${count}; ${collapsed?'collapsed':'expanded'}`);
-    toggle.append(element('span',collapsed?'▸':'▾','track-group-chevron'));
-    if(group.emoji)toggle.append(element('span',group.emoji,'track-emoji'));
-    toggle.append(element('span',group.name,'track-group-name'));
+    fillTrackGroupLabel(toggle,group,collapsed);
     toggle.onclick=()=>toggleTrackGroupCollapsed(id);
     // Reorder, hide and palette sit in the same action strip, in the same order, as a track's.
     const reorder=element('button','⠿','track-reorder');
@@ -1579,7 +1587,8 @@ function timeline() {
     const normalWidth=10*(parseFloat(getComputedStyle(document.documentElement).fontSize)||16);
     board.style.setProperty('--compact-track-width',`${compactTrackColumnWidth(labelWidths,controlsWidth,normalWidth)}px`);
   }
-  fitAutoTrackEmojis(namedTrackRows);
+  // Group bars sit after their headers just as lanes do, so auto emoji sizing fits group emojis too.
+  fitAutoTrackEmojis([...namedTrackRows,...[...board.querySelectorAll('.row[data-track-group-row] > .track-group-bar')].map(lane=>({lane}))]);
   syncRulerTicks(ruler);
   const laneWidths=trackRows.map(({lane})=>lane.clientWidth);
   const renderer=createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets});
@@ -2141,6 +2150,17 @@ function syncCollapseControlPlacement() {
 let rulerPlayheadClock=false;
 try{rulerPlayheadClock=localStorage.getItem('rulerPlayheadClock')==='on';}catch{}
 const playheadClockButton=$('playheadClock'),playheadClockHome=$('previousMessage');
+// In the toolbar the clock sits beside the transport buttons, on the left or the right (Display settings),
+// with the speed selector on its outer side: [speed][clock] ◀◀ ■ ▶ ▶▶ ⏭  or  ◀◀ ■ ▶ ▶▶ ⏭ [clock][speed].
+let playheadClockSide='left';
+try{if(localStorage.getItem('playheadClockSide')==='right')playheadClockSide='right';}catch{}
+function placePlayheadClockHome(){
+  const group=playheadClockHome.parentElement,speed=$('playbackSpeed');
+  if(!group)return;
+  if(playheadClockSide==='right'){if(group.lastElementChild!==speed || speed.previousElementSibling!==playheadClockButton)group.append(playheadClockButton,speed);}
+  else if(group.firstElementChild!==speed || speed.nextElementSibling!==playheadClockButton)group.prepend(speed,playheadClockButton);
+  group.dataset.clockSide=playheadClockSide;
+}
 let rulerClockSlot=null;
 function syncRulerPlayheadClock(host){
   const onRuler=rulerPlayheadClock && document.body.classList.contains('toolbar-collapsed') && !!host;
@@ -2149,7 +2169,7 @@ function syncRulerPlayheadClock(host){
     if(playheadClockButton.parentElement!==rulerClockSlot)rulerClockSlot.append(playheadClockButton);
     positionRulerClock(host);
   } else {
-    if(playheadClockHome.nextElementSibling!==playheadClockButton)playheadClockHome.after(playheadClockButton);
+    placePlayheadClockHome();
     rulerClockSlot?.remove();rulerClockSlot=null;
   }
   document.body.classList.toggle('ruler-playhead-clock',onRuler);
@@ -3332,6 +3352,9 @@ $('compactTrackColumn').checked=compactTrackColumn;
 $('compactTrackColumn').onchange=()=>{compactTrackColumn=$('compactTrackColumn').checked;document.body.classList.toggle('compact-track-column',compactTrackColumn);try{localStorage.setItem('compactTrackColumn',compactTrackColumn?'on':'off');}catch{}timeline();};
 $('timelineGridLines').checked=timelineGridLines;
 $('timelineGridLines').onchange=()=>{timelineGridLines=$('timelineGridLines').checked;document.documentElement.dataset.gridLines=timelineGridLines?'on':'off';try{localStorage.setItem('timelineGridLines',timelineGridLines?'on':'off');}catch{}};
+$('playheadClockSide').value=playheadClockSide;
+$('playheadClockSide').onchange=()=>{playheadClockSide=$('playheadClockSide').value==='right'?'right':'left';try{localStorage.setItem('playheadClockSide',playheadClockSide);}catch{}placePlayheadClockHome();};
+placePlayheadClockHome();
 $('rulerPlayheadClock').checked=rulerPlayheadClock;
 $('rulerPlayheadClock').onchange=()=>{rulerPlayheadClock=$('rulerPlayheadClock').checked;try{localStorage.setItem('rulerPlayheadClock',rulerPlayheadClock?'on':'off');}catch{}syncCollapseControlPlacement();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
