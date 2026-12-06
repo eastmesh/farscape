@@ -199,17 +199,37 @@
   function applyMixes(style,results){
     for(const [name,value] of results){if(value)setProp.call(style,name,value);else removeProp.call(style,name);}
   }
-  // Theme colours live on the root: recompute every mix there when the theme changes.
+  const mixDeps=name=>registry&&typeof name==='string'&&name.startsWith('--')&&!name.startsWith('--cm-')?registry.dependents.get(name):null;
+  // Recomputes, on one element's own style, the mixes that depend on the given custom properties,
+  // against its own values and the root's for the rest. A mix none of whose inputs is set on the
+  // element itself is removed instead, so it inherits the one computed where those inputs are set.
+  function refreshElementMixes(style,names){
+    const wanted=new Set();
+    for(const n of names){const deps=mixDeps(n);if(deps)deps.forEach(m=>wanted.add(m));}
+    if(!wanted.size)return;
+    const list=registry.mixes.filter(m=>wanted.has(m)),own=n=>style.getPropertyValue(n).trim();
+    const results=registry.compute(list,n=>own(n)||rootValues.get(n)||'',toRgb);
+    applyMixes(style,results.map(([name,value],i)=>[name,[...list[i].deps].some(d=>!d.startsWith('--cm-')&&own(d))?value:null]));
+  }
+  // Theme colours live on the root: recompute every mix there when the theme changes, then the
+  // mixes on every element that sets its own colours, since those also read the theme's values.
   // rootValues snapshots the root's values of every property a mix uses, so per-element updates
   // never force a style recalculation.
   let rootTimer=0,rootValues=new Map();
   function refreshRootMixes(){
+    if(rootTimer)clearTimeout(rootTimer);
     rootTimer=0;if(!registry||!registry.mixes.length)return;
     const computed=root.getComputedStyle(html);
     rootValues=new Map([...registry.dependents.keys()].map(n=>[n,computed.getPropertyValue(n).trim()]));
     const results=registry.compute(registry.mixes,n=>rootValues.get(n)||'',toRgb);
     applyMixes(html.style,results);
     for(const [name,value] of results)rootValues.set(name,value||'');
+    const inputs=[...registry.dependents.keys()].filter(n=>!n.startsWith('--cm-'));
+    for(const el of doc.querySelectorAll('[style*="--"]')){
+      if(el===html||!el.style)continue;
+      const names=inputs.filter(n=>el.style.getPropertyValue(n));
+      if(names.length)refreshElementMixes(el.style,names);
+    }
   }
   const scheduleRootMixes=()=>{if(!rootTimer)rootTimer=setTimeout(refreshRootMixes,0);};
   api.refreshColorMixes=refreshRootMixes;
@@ -231,27 +251,25 @@
   }
   if(registry&&registry.mixes.length){
     refreshRootMixes();
-    new MutationObserver(scheduleRootMixes).observe(html,{attributes:true,attributeFilter:['data-theme','data-color-scheme','class']});
+    const themeObserver=new MutationObserver(scheduleRootMixes);
+    themeObserver.observe(html,{attributes:true,attributeFilter:['data-theme','data-color-scheme','class']});
     root.addEventListener('load',scheduleRootMixes);
     // Colours the page sets from script (a track's --track, a sender's --bubble-color, ...) get
     // their mixes computed on the same element, against the root's values for everything else.
-    const rootLookup=n=>rootValues.get(n)||'';
+    // A theme change not yet applied to rootValues is applied first, so they use the new theme.
+    const updateElement=(style,name)=>{
+      if(style===html.style){scheduleRootMixes();return;}
+      if(themeObserver.takeRecords().length||rootTimer)refreshRootMixes();
+      refreshElementMixes(style,[name]);
+    };
     CSSStyleDeclaration.prototype.setProperty=function(name,value,priority){
       const result=setProp.apply(this,arguments);
-      const deps=typeof name==='string'&&name.startsWith('--')&&!name.startsWith('--cm-')?registry.dependents.get(name):null;
-      if(deps){
-        if(this===html.style){scheduleRootMixes();}
-        else{
-          const own=new Map([[name,String(value)]]);
-          applyMixes(this,registry.compute(deps,n=>own.has(n)?own.get(n):(this.getPropertyValue(n).trim()||rootLookup(n)),toRgb));
-        }
-      }
+      if(mixDeps(name))updateElement(this,name);
       return result;
     };
     CSSStyleDeclaration.prototype.removeProperty=function(name){
       const result=removeProp.apply(this,arguments);
-      const deps=typeof name==='string'&&registry.dependents.get(name);
-      if(deps){if(this===html.style)scheduleRootMixes();else for(const d of deps)removeProp.call(this,d.name);}
+      if(mixDeps(name))updateElement(this,name);
       return result;
     };
   }
@@ -324,7 +342,9 @@
     // Keep focus inside the top modal, as the rest of the page would be inert.
     doc.addEventListener('focusin',e=>{const top=stack[stack.length-1];if(top&&!top.contains(e.target))focusInside(top);});
     // form method="dialog" closes its dialog instead of navigating.
-    doc.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit]');if(b&&b.form)lastSubmitter=b;},true);
+    // Only submit buttons count: a type="button" clicked earlier must not lend its value to a later
+    // Enter-key submission.
+    doc.addEventListener('click',e=>{const b=e.target&&e.target.closest&&e.target.closest('button,input[type=submit],input[type=image]');if(b&&b.form&&(b.type==='submit'||b.type==='image'))lastSubmitter=b;},true);
     root.addEventListener('submit',e=>{
       const form=e.target,submitter=e.submitter||(lastSubmitter&&lastSubmitter.form===form?lastSubmitter:null);lastSubmitter=null;
       const method=((submitter&&submitter.getAttribute('formmethod'))||form.getAttribute('method')||'').toLowerCase();
