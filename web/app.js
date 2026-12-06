@@ -452,8 +452,8 @@ function updateTimeReadout(now=Date.now()/1000) {
   if(playbackClockStyle==='classic') delete output.dataset.clockSignature;
   renderStyledPlayhead(output,clockText,clockLayout==='milliseconds');
   const description=isMidpoint?'visible time-range midpoint; no playhead set':'playhead';
-  $('playheadClock').title=`${description}, ${clockLayout}; click to change precision`;
-  $('playheadClock').setAttribute('aria-label',`${description} clock, ${clockText}, ${clockLayout}; activate to change precision`);
+  $('playheadClock').title=`${description}, ${clockLayout}; click to change precision; press and hold (or right-click) to jump to a time`;
+  $('playheadClock').setAttribute('aria-label',`${description} clock, ${clockText}, ${clockLayout}; activate to change precision; open the context menu to jump to a time`);
 }
 function updatePlaybackMarkers() {
   const board=$('board'),hasCue=Number.isFinite(cueTime),hasPlayhead=Number.isFinite(playheadTime);
@@ -1294,7 +1294,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
         b.style.left=`${previous!==undefined?previous:(m[1]-previousStart)/previousSpan*laneWidth}px`;
         followTargets.push([b,`${(m[1]-start)/span*100}%`]);
       }
-      b.title=group.length>1?`${group.length} messages — open and use Previous/Next` : m[3];b.setAttribute('aria-current',String(group.includes(selected)));
+      b.dataset.tip=group.length>1?`${group.length} messages — open and use Previous/Next` : m[3];b.setAttribute('aria-current',String(group.includes(selected)));
       if(!b.timelineHandlersInstalled) {
       b.timelineHandlersInstalled=true;
       let longPressTimer=0, touchDoubleTapTimer=0, lastTouchAt=0, clickTimer=0, pressPointer=null, pressX=0, pressY=0;
@@ -1714,7 +1714,7 @@ function updateLiveFrame() {
         clip.classList.toggle('dm-failed',message[7]===true && message[5]==='Failed');
       }
       const title=visible.length>1?`${visible.length} messages — open and use Previous/Next`:message[3];
-      if(clip.title!==title) clip.title=title;
+      if(clip.dataset.tip!==title) clip.dataset.tip=title;
     }
   }
   if(clockLayout==='milliseconds') updateTimeReadout(now);
@@ -1880,7 +1880,7 @@ $('composer').onsubmit = async e => {
   if (atLatest) start = latest + span * .18 - span; drafts[channel()] = '';
   if (mode === 'chat') chat(); else { syncComposer(); timeline(); }
 };
-$('playheadClock').onclick=()=>{ const layouts=['seconds','milliseconds','minutes']; clockLayout=layouts[(layouts.indexOf(clockLayout)+1)%layouts.length]; try {localStorage.setItem('meshcore.timeline.clock-layout.v1',clockLayout);} catch {} updateTimeReadout(); };
+$('playheadClock').onclick=()=>{ if(clockHoldFired){clockHoldFired=false;return;} const layouts=['seconds','milliseconds','minutes']; clockLayout=layouts[(layouts.indexOf(clockLayout)+1)%layouts.length]; try {localStorage.setItem('meshcore.timeline.clock-layout.v1',clockLayout);} catch {} updateTimeReadout(); };
 $('followToggle').onclick=()=>setFollow(!followLive);
 $('liveToggle').onclick=()=>setLiveTrack(!liveTrack);
 $('previousMessage').onclick=()=>seekPlayback(-1);
@@ -3536,3 +3536,88 @@ for (const [id,op] of [['roomJoin','room-login'],['roomLeave','room-logout'],['r
   try { await action(op,{destination,password}); if(channel()===destination) $('roomStatus').textContent=op==='room-logout'?'Logged out':'Login requested'; await refresh(); }
   catch(e){if(channel()===destination) $('roomStatus').textContent=e.message;}
 };
+// Pressing and holding the playhead clock (or right-clicking it, or its context-menu key) opens a box to type a
+// date and time; Go centres the timeline there and puts the cue and playhead on it. A plain click still cycles precision.
+let clockHoldTimer=0,clockHoldFired=false;
+// Times are local when connected; demo timestamps count from 14:00 UTC on 1 Jan 2000, as the clock shows them.
+const DEMO_CLOCK_BASE=Date.UTC(2000,0,1,14,0,0);
+function clockJumpValue(seconds,connected=live){
+  const d=new Date(connected?seconds*1000:DEMO_CLOCK_BASE+seconds*1000),pad=n=>String(n).padStart(2,'0');
+  const [y,mo,da,h,mi,se]=connected?[d.getFullYear(),d.getMonth(),d.getDate(),d.getHours(),d.getMinutes(),d.getSeconds()]:[d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate(),d.getUTCHours(),d.getUTCMinutes(),d.getUTCSeconds()];
+  return `${y}-${pad(mo+1)}-${pad(da)}T${pad(h)}:${pad(mi)}:${pad(se)}`;
+}
+function parseClockJumpValue(value,connected=live){
+  const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(value||'');
+  if(!m)return NaN;
+  const parts=[Number(m[1]),Number(m[2])-1,Number(m[3]),Number(m[4]),Number(m[5]),Number(m[6]||0)];
+  return connected?new Date(...parts).getTime()/1000:(Date.UTC(...parts)-DEMO_CLOCK_BASE)/1000;
+}
+function openClockJump(){
+  const form=$('clockJump'),input=$('clockJumpInput'),clock=$('playheadClock');
+  const current=liveTrack?Date.now()/1000:Number.isFinite(playheadTime)?playheadTime:visibleTimeMidpoint();
+  input.value=clockJumpValue(Number.isFinite(current)?current:Date.now()/1000);
+  $('clockJumpStatus').textContent='';form.hidden=false;
+  const rect=clock.getBoundingClientRect(),width=form.offsetWidth,height=form.offsetHeight;
+  form.style.left=`${Math.max(8,Math.min(window.innerWidth-width-8,rect.left+rect.width/2-width/2))}px`;
+  form.style.top=`${rect.bottom+8+height>window.innerHeight-8?Math.max(8,rect.top-height-8):rect.bottom+8}px`;
+  input.focus();
+}
+function closeClockJump(restoreFocus=true){
+  if($('clockJump').hidden)return;
+  $('clockJump').hidden=true;
+  if(restoreFocus)$('playheadClock').focus({preventScroll:true});
+}
+function jumpToTime(time){
+  if(!Number.isFinite(time))return;
+  if(playbackRunning)pausePlayback();
+  start=time-span/2;
+  setRulerPosition(time);
+}
+$('playheadClock').addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse' && e.button!==0)return;
+  clockHoldFired=false;clearTimeout(clockHoldTimer);
+  clockHoldTimer=setTimeout(()=>{clockHoldTimer=0;clockHoldFired=true;openClockJump();},500);
+});
+for(const type of ['pointerup','pointerleave','pointercancel'])$('playheadClock').addEventListener(type,()=>{clearTimeout(clockHoldTimer);clockHoldTimer=0;});
+$('playheadClock').addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(clockHoldTimer);clockHoldTimer=0;if($('clockJump').hidden)openClockJump();});
+$('clockJump').addEventListener('submit',e=>{
+  e.preventDefault();
+  const time=parseClockJumpValue($('clockJumpInput').value);
+  if(!Number.isFinite(time)){$('clockJumpStatus').textContent='Enter a date and time.';$('clockJumpInput').focus();return;}
+  closeClockJump();jumpToTime(time);
+});
+$('clockJumpCancel').onclick=()=>closeClockJump();
+$('clockJump').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeClockJump();}});
+document.addEventListener('pointerdown',e=>{if(!$('clockJump').hidden && !e.target.closest?.('#clockJump,#playheadClock'))closeClockJump(false);},true);
+// Message tooltips are drawn by the page, in larger type than the browser's own `title` tooltips. They appear
+// after a short hover with a mouse and follow the clip's text if it changes (live and playback updates).
+let messageTooltipClip=null,messageTooltipTimer=0,messageTooltipPoint={x:0,y:0};
+// Live and playback updates rewrite a clip's text in place; an open tooltip follows it.
+const messageTooltipObserver=new MutationObserver(()=>{if(messageTooltipClip)showMessageTooltip(messageTooltipClip);});
+function showMessageTooltip(clip){
+  const tip=$('messageTooltip'),text=clip?.dataset.tip;
+  if(!clip?.isConnected || !text){hideMessageTooltip();return;}
+  if(messageTooltipClip!==clip){messageTooltipObserver.disconnect();messageTooltipObserver.observe(clip,{attributes:true,attributeFilter:['data-tip']});}
+  messageTooltipClip=clip;tip.textContent=text;tip.hidden=false;
+  const width=tip.offsetWidth,height=tip.offsetHeight,{x,y}=messageTooltipPoint;
+  tip.style.left=`${Math.max(8,Math.min(window.innerWidth-width-8,x+12))}px`;
+  tip.style.top=`${y+20+height>window.innerHeight-8?Math.max(8,y-height-12):y+20}px`;
+}
+function hideMessageTooltip(){
+  clearTimeout(messageTooltipTimer);messageTooltipTimer=0;messageTooltipClip=null;messageTooltipObserver.disconnect();
+  $('messageTooltip').hidden=true;
+}
+$('board').addEventListener('pointerover',e=>{
+  if(e.pointerType!=='mouse')return;
+  const clip=e.target.closest?.('.clip');
+  if(!clip || clip===messageTooltipClip)return;
+  hideMessageTooltip();messageTooltipPoint={x:e.clientX,y:e.clientY};
+  messageTooltipTimer=setTimeout(()=>{messageTooltipTimer=0;showMessageTooltip(clip);},450);
+});
+$('board').addEventListener('pointermove',e=>{if(messageTooltipTimer)messageTooltipPoint={x:e.clientX,y:e.clientY};});
+$('board').addEventListener('pointerout',e=>{
+  const clip=e.target.closest?.('.clip');
+  if(clip && !clip.contains(e.relatedTarget))hideMessageTooltip();
+});
+for(const type of ['pointerdown','wheel','keydown'])document.addEventListener(type,hideMessageTooltip,{capture:true,passive:true});
+document.addEventListener('scroll',hideMessageTooltip,{capture:true,passive:true});
