@@ -2878,7 +2878,7 @@ $('rulerPlayheadClock').checked=rulerPlayheadClock;
 $('rulerPlayheadClock').onchange=()=>{rulerPlayheadClock=$('rulerPlayheadClock').checked;try{localStorage.setItem('rulerPlayheadClock',rulerPlayheadClock?'on':'off');}catch{}syncCollapseControlPlacement();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
 // Track layout export/import: the saved track order, visibility, colours, heights and groups,
-// plus the channel-column display options, as a JSON file. Importing replaces those settings
+// plus the channel-column display options and track-name emojis (not sounds), as a JSON file. Importing replaces those settings
 // (anything the file leaves out returns to its default) and reloads, so every value passes
 // through the same validation as when it is read at start-up.
 const TRACK_LAYOUT_FORMAT='farscape-track-layout';
@@ -2886,10 +2886,18 @@ const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_S
   TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE,COLLAPSED_GROUP_MESSAGES_STORAGE,
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 let trackLayoutImportReloading=false;
-function trackLayoutExport(storage=localStorage){
+function trackLayoutExport(storage=localStorage,emojis={}){
   const settings={};
   for(const key of TRACK_LAYOUT_KEYS){const value=storage.getItem(key);if(value!==null)settings[key]=value;}
-  return {format:TRACK_LAYOUT_FORMAT,version:1,exported:new Date().toISOString(),settings};
+  return {format:TRACK_LAYOUT_FORMAT,version:1,exported:new Date().toISOString(),settings,emojis:sanitizeTrackLayoutEmojis(emojis)};
+}
+// Emojis are keyed by a conversation's stable preference id, so they follow the conversation
+// rather than its position in the list. Blank emojis are left out.
+function sanitizeTrackLayoutEmojis(value){
+  const emojis={};
+  if(!value || typeof value!=='object' || Array.isArray(value))return emojis;
+  for(const [key,emoji] of Object.entries(value))if(key.length && key.length<=200 && typeof emoji==='string' && emoji.trim() && emoji.trim().length<=24)emojis[key]=emoji.trim();
+  return emojis;
 }
 function parseTrackLayout(text){
   let parsed;try{parsed=JSON.parse(text);}catch{throw new Error('The file is not valid JSON.');}
@@ -2897,14 +2905,33 @@ function parseTrackLayout(text){
     throw new Error('The file is not a Farscape track layout.');
   const settings={};
   for(const key of TRACK_LAYOUT_KEYS)if(typeof parsed.settings[key]==='string' && parsed.settings[key].length<=1000000)settings[key]=parsed.settings[key];
-  return settings;
+  // Files exported before emojis were included leave the current emojis alone.
+  return {settings,emojis:Object.hasOwn(parsed,'emojis')?sanitizeTrackLayoutEmojis(parsed.emojis):null};
+}
+// Current emojis: the conversation records (which also hold sounds) win over the older localStorage map.
+async function currentTrackEmojis(){
+  const emojis={...channelEmojis};
+  for(const [key,record] of await channelAudioStore.getAllRecords())emojis[key]=record?.emoji||'';
+  return sanitizeTrackLayoutEmojis(emojis);
+}
+// Sets every conversation's emoji to the imported one (blank where the file has none), keeping its sound.
+async function applyTrackLayoutEmojis(emojis){
+  const keys=new Set([...Object.keys(channelEmojis),...Object.keys(emojis)]);
+  for(const [key] of await channelAudioStore.getAllRecords())keys.add(key);
+  for(const key of keys){
+    const wanted=emojis[key]||'',record=await readConversationRecord(key);
+    if((record.emoji||'')===wanted)continue;
+    await channelAudioStore.saveRecord(key,record.revision,{blob:record.blob||null,mode:record.mode,emoji:wanted},record.legacyKey);
+  }
+  localStorage.setItem('farscape.channel-emojis.v1',JSON.stringify(emojis));
+  try{localStorage.setItem('farscape.conversation-records.changed.v1',String(Date.now())+Math.random());}catch{}
 }
 function applyTrackLayout(settings,storage=localStorage){
   for(const key of TRACK_LAYOUT_KEYS){if(Object.hasOwn(settings,key))storage.setItem(key,settings[key]);else storage.removeItem(key);}
 }
-$('trackLayoutExport').onclick=()=>{
+$('trackLayoutExport').onclick=async()=>{
   persistTrackOrder();persistTrackGroups();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}
-  let layout;try{layout=trackLayoutExport();}catch{$('trackLayoutStatus').textContent='The layout could not be read from this browser’s storage.';return;}
+  let layout;try{layout=trackLayoutExport(localStorage,await currentTrackEmojis().catch(()=>channelEmojis));}catch{$('trackLayoutStatus').textContent='The layout could not be read from this browser’s storage.';return;}
   const url=URL.createObjectURL(new Blob([JSON.stringify(layout,null,2)],{type:'application/json'}));
   const link=document.createElement('a');link.href=url;link.download=`farscape-track-layout-${new Date().toISOString().slice(0,10)}.json`;
   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -2913,10 +2940,11 @@ $('trackLayoutExport').onclick=()=>{
 $('trackLayoutImport').onclick=()=>$('trackLayoutFile').click();
 $('trackLayoutFile').onchange=async()=>{
   const file=$('trackLayoutFile').files[0];$('trackLayoutFile').value='';if(!file)return;
-  let settings;
-  try{settings=parseTrackLayout(await file.text());}catch(err){$('trackLayoutStatus').textContent=`Import failed: ${err.message}`;return;}
-  if(!confirm('Replace the current track order, colours, heights, hidden tracks and groups with this layout? The page will reload.'))return;
-  try{applyTrackLayout(settings);}catch{$('trackLayoutStatus').textContent='Import failed: the layout could not be saved in this browser.';return;}
+  let layout;
+  try{layout=parseTrackLayout(await file.text());}catch(err){$('trackLayoutStatus').textContent=`Import failed: ${err.message}`;return;}
+  if(!confirm(`Replace the current track order, colours, heights, hidden tracks${layout.emojis?', emojis':''} and groups with this layout? The page will reload.`))return;
+  try{if(layout.emojis)await applyTrackLayoutEmojis(layout.emojis);}catch(err){$('trackLayoutStatus').textContent=`Import failed while saving emojis: ${err.message||err}`;return;}
+  try{applyTrackLayout(layout.settings);}catch{$('trackLayoutStatus').textContent='Import failed: the layout could not be saved in this browser.';return;}
   trackLayoutImportReloading=true;location.reload();
 };
 $('showCollapsedGroupMessages').checked=showCollapsedGroupMessages;
