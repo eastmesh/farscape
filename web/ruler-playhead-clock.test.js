@@ -39,16 +39,16 @@ test('ruler clock option is in Display settings and keeps clock styles on the ru
 
 test('the toolbar clock sits left or right of the transport buttons, and the choice is saved',()=>{
  const code=app.slice(app.indexOf('let rulerPlayheadClock=false;'),app.indexOf('function syncRulerPlayheadClock('));
- const transport=tree('transport'),speed=tree('playbackSpeed'),clock=tree('playheadClock'),keys=['previousMessage','stopPlayback','playToggle','nextMessage','latest'].map(tree);
+ const transport=tree('transport'),speed=tree('playbackSpeed'),clock=tree('playheadClock'),keys=['previousMessage','nextMessage','stopPlayback','latest','playToggle'].map(tree);
  transport.append(clock,...keys,speed);
  const values=new Map([['playheadClockSide','right']]);
  const ctx={localStorage:{getItem:k=>values.get(k)??null},$:id=>({playheadClock:clock,previousMessage:keys[0],playbackSpeed:speed})[id]};
  vm.createContext(ctx);vm.runInContext(code+';this.side=v=>playheadClockSide=v;',ctx);
  assert.equal(vm.runInContext('playheadClockSide',ctx),'right','restores the saved side');
  ctx.placePlayheadClockHome();
- assert.deepEqual(transport.children.map(c=>c.id),['previousMessage','stopPlayback','playToggle','nextMessage','latest','playheadClock','playbackSpeed']);
+ assert.deepEqual(transport.children.map(c=>c.id),['previousMessage','nextMessage','stopPlayback','latest','playToggle','playheadClock','playbackSpeed']);
  ctx.side('left');ctx.placePlayheadClockHome();
- assert.deepEqual(transport.children.map(c=>c.id),['playheadClock','previousMessage','stopPlayback','playToggle','nextMessage','latest','playbackSpeed'],'speed stays on the right');
+ assert.deepEqual(transport.children.map(c=>c.id),['playheadClock','previousMessage','nextMessage','stopPlayback','latest','playToggle','playbackSpeed'],'speed stays on the right');
  assert.equal(transport.dataset.clockSide,'left');
  assert.match(html,/data-settings-page="display"[\s\S]*?<select id="playheadClockSide"><option value="left">Left of the transport buttons<\/option><option value="right">Right of the transport buttons<\/option><\/select>/);
  assert.match(app,/localStorage\.setItem\('playheadClockSide',playheadClockSide\)/);

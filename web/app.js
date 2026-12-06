@@ -2151,7 +2151,7 @@ let rulerPlayheadClock=false;
 try{rulerPlayheadClock=localStorage.getItem('rulerPlayheadClock')==='on';}catch{}
 const playheadClockButton=$('playheadClock'),playheadClockHome=$('previousMessage');
 // In the toolbar the clock sits beside the transport buttons, on the left or the right (Display settings),
-// and the speed selector always on the far right: [clock] ◀◀ ■ ▶ ▶▶ ⏭ [speed]  or  ◀◀ ■ ▶ ▶▶ ⏭ [clock][speed].
+// and the speed selector always on the far right: [clock] ⏪ ⏩ ■ ⏭ ⏯ [speed]  or  ⏪ ⏩ ■ ⏭ ⏯ [clock][speed].
 let playheadClockSide='left';
 try{if(localStorage.getItem('playheadClockSide')==='right')playheadClockSide='right';}catch{}
 function placePlayheadClockHome(){
