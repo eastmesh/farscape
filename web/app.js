@@ -294,13 +294,24 @@ function splitMessage(text,limit){
 // A long message goes out as several, five seconds apart, so the mesh carries each before the next.
 const SPLIT_PART_GAP_MS=5000;
 const splitPartGap=()=>new Promise(resolve=>setTimeout(resolve,SPLIT_PART_GAP_MS));
-async function sendMessageParts(destination,text) {
+// `onPart(part,total)` is told before each part goes out, and with part>total once all have.
+async function sendMessageParts(destination,text,onPart) {
   const parts=splitMessage(text,messageByteLimit(destination));
   for(let i=0;i<parts.length;i++){
-    try{if(i)await splitPartGap();await action('send',{destination,text:parts[i]});}
-    catch(err){if(i)err.unsent=parts.slice(i).join(' ');throw err;}
+    try{if(i)await splitPartGap();if(onPart)onPart(i+1,parts.length);await action('send',{destination,text:parts[i]});}
+    catch(err){if(i)err.unsent=parts.slice(i).join(' ');if(onPart)onPart(parts.length+1,parts.length);throw err;}
   }
+  if(onPart)onPart(parts.length+1,parts.length);
   return parts.length;
+}
+// While a long message goes out in parts (seconds apart), the timeline notice says how far it has got.
+function sendProgress(destination){
+  return (part,total)=>{
+    if(total<2)return;
+    const notice=$('timelineNotice');
+    if(part<=total){notice.textContent=`Sending part ${part} of ${total} to ${title(destination)||'this conversation'}…`;notice.hidden=false;}
+    else if(notice.textContent.startsWith('Sending part '))notice.hidden=true;
+  };
 }
 const appearanceThemes=['modern','original','logic','logic-vivid','mixer','studio80','capsule','block','leaf','wire','ticket'];
 const colorSchemes=['standard-dark','standard-light','aurora-dark','aurora-light','field-dark','field-light','amber-dark','amber-light','ember-dark','ember-light','tidepool-dark','tidepool-light','topo-dark','topo-light','paper-dark','paper-light','blueprint-dark','blueprint-light','contrast-dark','contrast-light'];
@@ -1946,11 +1957,13 @@ $('composer').onsubmit = async e => {
   if (live) {
     const ch = channel();
     if (!splitMessage(text,messageByteLimit(ch)).length) return;
-    // The draft is only cleared once the server answers, so a second Enter or tap meanwhile would send it twice.
+    // A second Enter or tap while a send is in flight must not send it twice.
     if (composerSending) return;
     composerSending = true;
-    try { await sendMessageParts(ch,text); if (drafts[ch]?.trim() === text) drafts[ch]=''; syncComposer(); await refresh(); }
-    catch (err) { if (err.unsent && drafts[ch]?.trim() === text) { drafts[ch]=err.unsent; syncComposer(); } $('demoNotice').textContent = err.message; }
+    // A long message takes seconds to go out in parts, so the box empties at once; anything unsent comes back.
+    if (drafts[ch]?.trim() === text) { drafts[ch]=''; syncComposer(); }
+    try { await sendMessageParts(ch,text,sendProgress(ch)); await refresh(); }
+    catch (err) { if (!drafts[ch]?.trim()) { drafts[ch]=err.unsent || draftText; syncComposer(); } $('demoNotice').textContent = err.message; }
     finally { composerSending = false; }
     return;
   }
@@ -2558,7 +2571,7 @@ async function sendMessageZoomReply(){
   if(live && !splitMessage(text,messageByteLimit(destination)).length)return;
   zoomReplySending=true;syncMessageZoomReplyHint();
   try{
-    if(live)await sendMessageParts(destination,text);
+    if(live)await sendMessageParts(destination,text,sendProgress(destination));
     else{const atLatest=start+span>=latest-1 && start<=latest;data.push([destination,latest++,'You',text]);if(atLatest)start=latest+span*.18-span;timeline();}
     if(drafts.get(key)===original)drafts.delete(key);
     if(same()){input.value='';drafts.delete(key);closeMessageZoomReply();}
@@ -2674,7 +2687,7 @@ async function sendTimelineComposer(){
   if(!splitMessage(text,messageByteLimit(Number(destination))).length)return;
   saveTimelineComposerDraft();
   input.dataset.sending='1';
-  try{await sendMessageParts(Number(destination),text);const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.delete(key);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
+  try{await sendMessageParts(Number(destination),text,sendProgress(Number(destination)));const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.delete(key);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
   catch(err){const error=err.message||'Unable to send';if(err.unsent){const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.set(key,err.unsent);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){input.value=err.unsent;resizeMessageBubble(input);}}if(!bubble.hidden && bubble.dataset.destination===destination){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}
   finally{delete input.dataset.sending;}
 }

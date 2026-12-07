@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- Sending a long message empties the message box straight away and shows which part is going out (Sending part 2 of 3…), instead of leaving the text in the box for the several seconds the parts take; anything not sent comes back.
 - Settings → Contacts manages the radio's contacts: every type is listed with its route and when it was last heard, with favourites, route reset, removal and a shortcut to the conversation's timeline track.
 - Nodes the radio hears advertising but does not save (because of its auto-add settings, hop limit or a full list) are listed under Heard, not added, and can be added with the route they were heard on. Before, they were only noted by the service and never shown.
 - Reloading contacts from the radio now also drops contacts the radio no longer has.

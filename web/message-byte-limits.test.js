@@ -55,6 +55,8 @@ test('parts are sent in order, and a failure reports what was not sent',async()=
   assert.equal(await ctx.sendParts(5,'one two three four five'),3);
   assert.deepEqual(sent,[['send',5,'one two'],['send',5,'three four'],['send',5,'five']]);
   assert.deepEqual([...ctx.gaps],[5000,5000],'five seconds between parts, none before the first');
+  const progress=[];sent.length=0;await ctx.sendParts(5,'one two three four five',(part,total)=>progress.push(`${part}/${total}`));
+  assert.deepEqual(progress,['1/3','2/3','3/3','4/3'],'told before each part, then once all are sent');
   sent.length=0;ctx.action=async(op,body)=>{if(sent.length===1)throw Error('Radio busy');sent.push(body.text);};
   await assert.rejects(ctx.sendParts(5,'one two three four'),err=>err.message==='Radio busy' && err.unsent==='three four');
   ctx.action=async()=>{throw Error('down');};
@@ -62,9 +64,9 @@ test('parts are sent in order, and a failure reports what was not sent',async()=
 });
 test('composers split long messages instead of cutting what was typed',()=>{
   assert.doesNotMatch(js,/limitMessageInput/);
-  assert.match(js,/await sendMessageParts\(ch,text\)/);
-  assert.match(js,/await sendMessageParts\(Number\(destination\),text\)/);
-  assert.match(js,/await sendMessageParts\(destination,text\)/);
+  assert.match(js,/await sendMessageParts\(ch,text,sendProgress\(ch\)\)/);
+  assert.match(js,/await sendMessageParts\(Number\(destination\),text,sendProgress\(Number\(destination\)\)\)/);
+  assert.match(js,/await sendMessageParts\(destination,text,sendProgress\(destination\)\)/);
   assert.doesNotMatch(html,/byte-count/);
 });
 test('host limits from the state replace the defaults',()=>{
