@@ -5,7 +5,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const js=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
 function limits(contacts={}) {
   const code=js.slice(js.indexOf('let byteLimits ='),js.indexOf('const appearanceThemes='));
-  const ctx={TextEncoder,trackKind:id=>contacts[id]||'channel'};vm.createContext(ctx);
+  const gaps=[];const ctx={TextEncoder,gaps,setTimeout:(fn,ms)=>{gaps.push(ms);fn();},trackKind:id=>contacts[id]||'channel'};vm.createContext(ctx);
   vm.runInContext(code+';this.set=v=>byteLimits=v;this.messageBytes=messageBytes;this.messageByteLimit=messageByteLimit;this.split=splitMessage;this.sendParts=sendMessageParts;',ctx);
   return ctx;
 }
@@ -54,6 +54,7 @@ test('parts are sent in order, and a failure reports what was not sent',async()=
   ctx.action=async(op,body)=>{sent.push([op,body.destination,body.text]);};
   assert.equal(await ctx.sendParts(5,'one two three four five'),3);
   assert.deepEqual(sent,[['send',5,'one two'],['send',5,'three four'],['send',5,'five']]);
+  assert.deepEqual([...ctx.gaps],[5000,5000],'five seconds between parts, none before the first');
   sent.length=0;ctx.action=async(op,body)=>{if(sent.length===1)throw Error('Radio busy');sent.push(body.text);};
   await assert.rejects(ctx.sendParts(5,'one two three four'),err=>err.message==='Radio busy' && err.unsent==='three four');
   ctx.action=async()=>{throw Error('down');};

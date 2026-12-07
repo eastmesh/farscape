@@ -33,13 +33,13 @@ test('message hover tooltips are drawn by the page in readable type',()=>{
 });
 
 test('button tooltips use the large page tooltip instead of the browser one',()=>{
- assert.match(html,/<div id="titleTooltip" class="message-tooltip" role="tooltip" hidden><\/div>/);
+ assert.match(html,/<div id="titleTooltip" class="message-tooltip title-tooltip" role="tooltip" hidden><\/div>/);
  const sandbox=(attrs)=>{
   const tip={hidden:true,style:{},offsetWidth:100,offsetHeight:30,parentNode:null,textContent:''};
   const body={appendChild(n){n.parentNode=body;}};
   const el={attrs:{...attrs},isConnected:true,hasAttribute(n){return n in this.attrs},getAttribute(n){return this.attrs[n]??null},setAttribute(n,v){this.attrs[n]=String(v)},removeAttribute(n){delete this.attrs[n]},closest(sel){return sel==='[title]'&&this.hasAttribute('title')||sel==='[data-tooltip-title]'&&this.hasAttribute('data-tooltip-title')?this:null},contains(n){return n===this},getBoundingClientRect:()=>({left:50,top:50,width:20,bottom:70})};
   const handlers={},timers=[],observed=[];
-  const ctx={TOOLTIP_MOVE_SLOP:4,$:id=>id==='titleTooltip'?tip:null,window:{innerWidth:800,innerHeight:600},document:{body,addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
+  const ctx={tooltipsEnabled:true,TOOLTIP_MOVE_SLOP:4,$:id=>id==='titleTooltip'?tip:null,window:{innerWidth:800,innerHeight:600},document:{body,addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
    setTimeout:f=>{timers.push(f);return timers.length},clearTimeout(){},
    MutationObserver:class{constructor(f){this.f=f}observe(n){observed.push(this)}disconnect(){}}};
   vm.createContext(ctx);
@@ -59,5 +59,7 @@ test('button tooltips use the large page tooltip instead of the browser one',()=
  t.timers.at(-1)();assert.equal(t.tip.hidden,false,'resting again shows it');
  t.handlers.pointerout[0]({target:t.el,relatedTarget:null});
  assert.equal(t.tip.hidden,true);assert.equal(t.el.getAttribute('title'),'Pause · Space','the title is put back');assert.equal(t.el.hasAttribute('data-tooltip-title'),false);
+ const off=sandbox({title:'Play'});off.ctx.tooltipsEnabled=false;off.handlers.pointerover[0]({pointerType:'mouse',target:off.el,clientX:0,clientY:0});off.timers[0]();
+ assert.equal(off.tip.hidden,true,'turned off, no tooltip');assert.equal(off.el.hasAttribute('title'),false,'nor the browser one');
  const touch=sandbox({title:'Play'});touch.handlers.pointerover[0]({pointerType:'touch',target:touch.el});assert.equal(touch.el.getAttribute('title'),'Play','touch is left alone');
 });

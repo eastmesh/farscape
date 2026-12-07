@@ -278,10 +278,13 @@ function splitMessage(text,limit){
   return parts;
 }
 // Send `text` to `destination`, split to fit the radio's limit. If a part fails, the error says what was not sent.
+// A long message goes out as several, five seconds apart, so the mesh carries each before the next.
+const SPLIT_PART_GAP_MS=5000;
+const splitPartGap=()=>new Promise(resolve=>setTimeout(resolve,SPLIT_PART_GAP_MS));
 async function sendMessageParts(destination,text) {
   const parts=splitMessage(text,messageByteLimit(destination));
   for(let i=0;i<parts.length;i++){
-    try{await action('send',{destination,text:parts[i]});}
+    try{if(i)await splitPartGap();await action('send',{destination,text:parts[i]});}
     catch(err){if(i)err.unsent=parts.slice(i).join(' ');throw err;}
   }
   return parts.length;
@@ -308,12 +311,13 @@ function storedAppearance(savedTheme,savedScheme,legacyChoice) {
   return {theme:appearanceThemes.includes(savedTheme)||customAppearance(savedTheme)?savedTheme:legacy.theme,scheme:colorSchemes.includes(savedScheme)||customAppearance(savedScheme)?savedScheme:legacy.scheme};
 }
 let themeStyle='leaf', colorScheme='field-dark';
-let showBottomComposer=true, messageGestures='standard', trackClickAction='select', zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
+let showBottomComposer=true, tooltipsEnabled=true, messageGestures='standard', trackClickAction='select', zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
 try {
   showBottomComposer=localStorage.getItem('showBottomComposer')!=='off';
   showTrackHeightButtons=localStorage.getItem('showTrackHeightButtons')==='on';
   messageStacking=localStorage.getItem('messageStacking')==='grouped'?'grouped':'individual';
   messageGestures=localStorage.getItem('messageGestures')==='swap'?'swap':'standard';
+  tooltipsEnabled=localStorage.getItem('tooltipsEnabled')!=='off';
   trackClickAction=localStorage.getItem('trackClickAction')==='compose'?'compose':'select';
   zoomArrowsEnabled=localStorage.getItem('zoomArrowsEnabled')!=='off';
   hideChannelNamesMobile=localStorage.getItem('hideChannelNamesMobile')==='on';
@@ -3521,7 +3525,7 @@ const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_S
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock',
-  'showBottomComposer','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
+  'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
@@ -3681,6 +3685,8 @@ $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHei
 $('zoomArrowsEnabled').checked=zoomArrowsEnabled;
 $('zoomArrowsEnabled').onchange=()=>{zoomArrowsEnabled=$('zoomArrowsEnabled').checked;$('messageZoomDialog').classList.toggle('no-arrows',!zoomArrowsEnabled);try{localStorage.setItem('zoomArrowsEnabled',zoomArrowsEnabled?'on':'off');}catch{}};
 $('swapMessageGestures').checked=messageGestures==='swap';
+$('tooltipsEnabled').checked=tooltipsEnabled;
+$('tooltipsEnabled').onchange=()=>{tooltipsEnabled=$('tooltipsEnabled').checked;if(!tooltipsEnabled){hideMessageTooltip();$('titleTooltip').hidden=true;}try{localStorage.setItem('tooltipsEnabled',tooltipsEnabled?'on':'off');}catch{}};
 $('trackClickAction').value=trackClickAction;
 $('trackClickAction').onchange=()=>{trackClickAction=$('trackClickAction').value==='compose'?'compose':'select';try{localStorage.setItem('trackClickAction',trackClickAction);}catch{}};
 $('swapMessageGestures').onchange=()=>{messageGestures=$('swapMessageGestures').checked?'swap':'standard';try{localStorage.setItem('messageGestures',messageGestures);}catch{}};
@@ -3845,9 +3851,13 @@ let messageTooltipClip=null,messageTooltipTimer=0,messageTooltipPoint={x:0,y:0};
 const messageTooltipObserver=new MutationObserver(()=>{if(messageTooltipClip)showMessageTooltip(messageTooltipClip);});
 function showMessageTooltip(clip){
   const tip=$('messageTooltip'),text=clip?.dataset.tip;
-  if(!clip?.isConnected || !text){hideMessageTooltip();return;}
+  if(!tooltipsEnabled || !clip?.isConnected || !text){hideMessageTooltip();return;}
   if(messageTooltipClip!==clip){messageTooltipObserver.disconnect();messageTooltipObserver.observe(clip,{attributes:true,attributeFilter:['data-tip']});}
-  messageTooltipClip=clip;tip.textContent=text;tip.hidden=false;
+  messageTooltipClip=clip;tip.textContent=text;
+  // Dressed like the message it previews: its colours, edges and text margin, in the tooltip's larger type.
+  const look=getComputedStyle(clip);tip.style.cssText='';
+  for(const property of ['background','color','border-top','border-right','border-bottom','border-left','padding-top','padding-right','padding-bottom','padding-left','font-family'])tip.style.setProperty(property,look.getPropertyValue(property));
+  tip.hidden=false;
   const width=tip.offsetWidth,height=tip.offsetHeight,{x,y}=messageTooltipPoint;
   tip.style.left=`${Math.max(8,Math.min(window.innerWidth-width-8,x+12))}px`;
   tip.style.top=`${y+20+height>window.innerHeight-8?Math.max(8,y-height-12):y+20}px`;
@@ -3889,7 +3899,7 @@ const titleTooltipObserver=new MutationObserver(()=>{
 });
 function showTitleTooltip(){
   const el=titleTooltipElement,tip=$('titleTooltip'),text=el?.getAttribute('data-tooltip-title');
-  if(!el?.isConnected || !text){tip.hidden=true;return;}
+  if(!tooltipsEnabled || !el?.isConnected || !text){tip.hidden=true;return;}
   // A modal dialog sits above the page, so the tooltip goes inside it to be seen.
   const host=el.closest('dialog[open]')||document.body;if(tip.parentNode!==host)host.appendChild(tip);
   tip.textContent=text;tip.hidden=false;
