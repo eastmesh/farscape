@@ -3511,75 +3511,137 @@ placePlayheadClockHome();
 $('rulerPlayheadClock').checked=rulerPlayheadClock;
 $('rulerPlayheadClock').onchange=()=>{rulerPlayheadClock=$('rulerPlayheadClock').checked;try{localStorage.setItem('rulerPlayheadClock',rulerPlayheadClock?'on':'off');}catch{}syncCollapseControlPlacement();};
 $('showTrackHeightButtons').checked=showTrackHeightButtons;
-// Track layout export/import: the saved track order, visibility, colours, heights and groups,
-// plus the channel-column display options and track-name emojis (not sounds), as a JSON file. Importing replaces those settings
-// (anything the file leaves out returns to its default) and reloads, so every value passes
-// through the same validation as when it is read at start-up.
-const TRACK_LAYOUT_FORMAT='farscape-track-layout';
+// Profile export/import: every browser setting (appearance, behaviour, clock, gestures, shortcuts, the track layout and
+// groups) and each conversation's emoji and notification sound, custom sound files included, as a JSON file. Favourite
+// messages are not settings and stay as they are. Importing replaces all of it (anything the file leaves out returns
+// to its default) and reloads, so every value passes through the same validation as at start-up. Older track-layout
+// files still import, replacing only the layout. Resetting returns everything to its default the same way.
+const TRACK_LAYOUT_FORMAT='farscape-track-layout',PROFILE_FORMAT='farscape-profile';
 const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_STORAGE,TRACK_HEIGHT_LINES_STORAGE,TRACK_HEIGHT_OVERRIDES_STORAGE,ADDED_TRACKS_STORAGE,
   TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE,COLLAPSED_GROUP_MESSAGES_STORAGE,
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
-let trackLayoutImportReloading=false;
-function trackLayoutExport(storage=localStorage,emojis={}){
+const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
+  'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock',
+  'showBottomComposer','singleClickEnabled','doubleClickEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
+  'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1'];
+// Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
+// what the conversation records hold.
+const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
+let profileReloading=false;
+function profileExport(storage=localStorage,conversations={}){
   const settings={};
-  for(const key of TRACK_LAYOUT_KEYS){const value=storage.getItem(key);if(value!==null)settings[key]=value;}
-  return {format:TRACK_LAYOUT_FORMAT,version:1,exported:new Date().toISOString(),settings,emojis:sanitizeTrackLayoutEmojis(emojis)};
+  for(const key of PROFILE_KEYS){const value=storage.getItem(key);if(value!==null)settings[key]=value;}
+  return {format:PROFILE_FORMAT,version:1,exported:new Date().toISOString(),settings,conversations:sanitizeProfileConversations(conversations)};
 }
 // Emojis are keyed by a conversation's stable preference id, so they follow the conversation
 // rather than its position in the list. Blank emojis are left out.
+const cleanProfileEmoji=emoji=>typeof emoji==='string' && emoji.trim().length<=24 ? emoji.trim() : '';
 function sanitizeTrackLayoutEmojis(value){
   const emojis={};
   if(!value || typeof value!=='object' || Array.isArray(value))return emojis;
-  for(const [key,emoji] of Object.entries(value))if(key.length && key.length<=200 && typeof emoji==='string' && emoji.trim() && emoji.trim().length<=24)emojis[key]=emoji.trim();
+  for(const [key,emoji] of Object.entries(value))if(key.length && key.length<=200 && cleanProfileEmoji(emoji))emojis[key]=cleanProfileEmoji(emoji);
   return emojis;
 }
-function parseTrackLayout(text){
+// A conversation's emoji and sound: {emoji, mode, sound:{type,data}} with the custom sound file in base64. Only
+// conversations that differ from the default are kept; a custom sound without its file falls back to the default.
+const PROFILE_SOUND_MODES=['default','ping','double','bell','custom','silent'];
+function sanitizeProfileConversations(value){
+  const conversations={};
+  if(!value || typeof value!=='object' || Array.isArray(value))return conversations;
+  for(const [key,entry] of Object.entries(value)){
+    if(!key.length || key.length>200 || !entry || typeof entry!=='object')continue;
+    const sound=entry.sound && typeof entry.sound.type==='string' && /^audio\/[\w.+-]{1,60}$/.test(entry.sound.type) && typeof entry.sound.data==='string' && entry.sound.data.length<=1500000 && /^[A-Za-z0-9+/]*={0,2}$/.test(entry.sound.data) ? {type:entry.sound.type,data:entry.sound.data} : null;
+    let mode=PROFILE_SOUND_MODES.includes(entry.mode)?entry.mode:'default';
+    if(mode==='custom' && !sound)mode='default';
+    const emoji=cleanProfileEmoji(entry.emoji);
+    if(!emoji && mode==='default')continue;
+    conversations[key]={emoji,mode,...(mode==='custom'?{sound}:{})};
+  }
+  return conversations;
+}
+function parseProfile(text){
   let parsed;try{parsed=JSON.parse(text);}catch{throw new Error('The file is not valid JSON.');}
-  if(!parsed || parsed.format!==TRACK_LAYOUT_FORMAT || parsed.version!==1 || !parsed.settings || typeof parsed.settings!=='object' || Array.isArray(parsed.settings))
-    throw new Error('The file is not a Farscape track layout.');
-  const settings={};
-  for(const key of TRACK_LAYOUT_KEYS)if(typeof parsed.settings[key]==='string' && parsed.settings[key].length<=1000000)settings[key]=parsed.settings[key];
-  // Files exported before emojis were included leave the current emojis alone.
-  return {settings,emojis:Object.hasOwn(parsed,'emojis')?sanitizeTrackLayoutEmojis(parsed.emojis):null};
+  const layout=parsed?.format===TRACK_LAYOUT_FORMAT,profile=parsed?.format===PROFILE_FORMAT;
+  if((!layout && !profile) || parsed.version!==1 || !parsed.settings || typeof parsed.settings!=='object' || Array.isArray(parsed.settings))
+    throw new Error('The file is not a Farscape profile or track layout.');
+  const keys=profile?PROFILE_KEYS:TRACK_LAYOUT_KEYS,settings={};
+  for(const key of keys)if(typeof parsed.settings[key]==='string' && parsed.settings[key].length<=1000000)settings[key]=parsed.settings[key];
+  if(profile)return {kind:'profile',keys,settings,conversations:sanitizeProfileConversations(parsed.conversations)};
+  // Layout files exported before emojis were included leave the current emojis alone.
+  const emojis=Object.hasOwn(parsed,'emojis')?sanitizeTrackLayoutEmojis(parsed.emojis):null;
+  return {kind:'layout',keys,settings,conversations:emojis&&Object.fromEntries(Object.entries(emojis).map(([key,emoji])=>[key,{emoji}]))};
 }
-// Current emojis: the conversation records (which also hold sounds) win over the older localStorage map.
-async function currentTrackEmojis(){
-  const emojis={...channelEmojis};
-  for(const [key,record] of await channelAudioStore.getAllRecords())emojis[key]=record?.emoji||'';
-  return sanitizeTrackLayoutEmojis(emojis);
+function applyProfileSettings(settings,keys=PROFILE_KEYS,storage=localStorage){
+  for(const key of keys){if(Object.hasOwn(settings,key))storage.setItem(key,settings[key]);else storage.removeItem(key);}
 }
-// Sets every conversation's emoji to the imported one (blank where the file has none), keeping its sound.
-async function applyTrackLayoutEmojis(emojis){
-  const keys=new Set([...Object.keys(channelEmojis),...Object.keys(emojis)]);
+function blobToBase64(blob){
+  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).slice(String(reader.result).indexOf(',')+1));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
+}
+function base64ToBlob(data,type){
+  const bytes=atob(data),out=new Uint8Array(bytes.length);
+  for(let i=0;i<bytes.length;i++)out[i]=bytes.charCodeAt(i);
+  return new Blob([out],{type});
+}
+// Every conversation with a record, an emoji or a sound, old-style ones included.
+async function profileConversationKeys(){
+  const keys=new Set([...Object.keys(channelEmojis),...Object.keys(channelSoundKeys),...Object.keys(channelSoundModes)]);
   for(const [key] of await channelAudioStore.getAllRecords())keys.add(key);
+  return keys;
+}
+async function currentProfileConversations(){
+  const conversations={};
+  for(const key of await profileConversationKeys()){
+    const record=await readConversationRecord(key),mode=window.ChannelAudio.soundMode(record.mode,!!record.blob);
+    conversations[key]={emoji:record.emoji||'',mode,...(mode==='custom'&&record.blob?{sound:{type:record.blob.type,data:await blobToBase64(record.blob)}}:{})};
+  }
+  return sanitizeProfileConversations(conversations);
+}
+// Sets every conversation's emoji to the given one (blank where there is none). With `withSounds` its sound is set
+// too (the default where there is none); otherwise it keeps its sound.
+async function applyProfileConversations(conversations,withSounds){
+  const keys=await profileConversationKeys();for(const key of Object.keys(conversations))keys.add(key);
+  const emojis={};
   for(const key of keys){
-    const wanted=emojis[key]||'',record=await readConversationRecord(key);
-    if((record.emoji||'')===wanted)continue;
-    await channelAudioStore.saveRecord(key,record.revision,{blob:record.blob||null,mode:record.mode,emoji:wanted},record.legacyKey);
+    const wanted=conversations[key]||{},record=await readConversationRecord(key),emoji=wanted.emoji||'';
+    if(emoji)emojis[key]=emoji;
+    const mode=withSounds?(wanted.mode||'default'):record.mode;
+    const blob=withSounds?(mode==='custom'?base64ToBlob(wanted.sound.data,wanted.sound.type):null):(record.blob||null);
+    if((record.emoji||'')===emoji && record.mode===mode && (record.blob||null)===blob)continue;
+    await channelAudioStore.saveRecord(key,record.revision,{blob,mode,emoji},record.legacyKey);
   }
   localStorage.setItem('farscape.channel-emojis.v1',JSON.stringify(emojis));
   try{localStorage.setItem('farscape.conversation-records.changed.v1',String(Date.now())+Math.random());}catch{}
 }
-function applyTrackLayout(settings,storage=localStorage){
-  for(const key of TRACK_LAYOUT_KEYS){if(Object.hasOwn(settings,key))storage.setItem(key,settings[key]);else storage.removeItem(key);}
-}
-$('trackLayoutExport').onclick=async()=>{
-  persistTrackOrder();persistTrackGroups();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}
-  let layout;try{layout=trackLayoutExport(localStorage,await currentTrackEmojis().catch(()=>channelEmojis));}catch{$('trackLayoutStatus').textContent='The layout could not be read from this browser’s storage.';return;}
-  const url=URL.createObjectURL(new Blob([JSON.stringify(layout,null,2)],{type:'application/json'}));
-  const link=document.createElement('a');link.href=url;link.download=`farscape-track-layout-${new Date().toISOString().slice(0,10)}.json`;
+function saveProfileState(){persistTrackOrder();persistTrackGroups();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}}
+$('profileExport').onclick=async()=>{
+  saveProfileState();
+  let profile;
+  try{profile=profileExport(localStorage,await currentProfileConversations());}
+  catch{$('profileStatus').textContent='The settings could not be read from this browser’s storage.';return;}
+  const url=URL.createObjectURL(new Blob([JSON.stringify(profile,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=url;link.download=`farscape-profile-${new Date().toISOString().slice(0,10)}.json`;
   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
-  $('trackLayoutStatus').textContent='Layout exported.';
+  $('profileStatus').textContent='Profile exported.';
 };
-$('trackLayoutImport').onclick=()=>$('trackLayoutFile').click();
-$('trackLayoutFile').onchange=async()=>{
-  const file=$('trackLayoutFile').files[0];$('trackLayoutFile').value='';if(!file)return;
-  let layout;
-  try{layout=parseTrackLayout(await file.text());}catch(err){$('trackLayoutStatus').textContent=`Import failed: ${err.message}`;return;}
-  if(!confirm(`Replace the current track order, colours, heights, hidden tracks${layout.emojis?', emojis':''} and groups with this layout? The page will reload.`))return;
-  try{if(layout.emojis)await applyTrackLayoutEmojis(layout.emojis);}catch(err){$('trackLayoutStatus').textContent=`Import failed while saving emojis: ${err.message||err}`;return;}
-  try{applyTrackLayout(layout.settings);}catch{$('trackLayoutStatus').textContent='Import failed: the layout could not be saved in this browser.';return;}
-  trackLayoutImportReloading=true;location.reload();
+$('profileImport').onclick=()=>$('profileFile').click();
+$('profileFile').onchange=async()=>{
+  const file=$('profileFile').files[0];$('profileFile').value='';if(!file)return;
+  let profile;
+  try{profile=parseProfile(await file.text());}catch(err){$('profileStatus').textContent=`Import failed: ${err.message}`;return;}
+  const question=profile.kind==='profile'
+    ?'Replace all of this browser’s settings, track layout, groups, emojis and sounds with this profile? The page will reload.'
+    :`Replace the current track order, colours, heights, hidden tracks${profile.conversations?', emojis':''} and groups with this layout? The page will reload.`;
+  if(!confirm(question))return;
+  try{if(profile.conversations)await applyProfileConversations(profile.conversations,profile.kind==='profile');}
+  catch(err){$('profileStatus').textContent=`Import failed while saving emojis and sounds: ${err.message||err}`;return;}
+  try{applyProfileSettings(profile.settings,profile.keys);}catch{$('profileStatus').textContent='Import failed: the settings could not be saved in this browser.';return;}
+  profileReloading=true;location.reload();
+};
+$('profileReset').onclick=async()=>{
+  if(!confirm('Reset every setting to its default: theme, display, clock, gestures, shortcuts, track layout, groups, emojis and sounds? Favourite messages are kept. Export a profile first if you may want them back. The page will reload.'))return;
+  try{await applyProfileConversations({},true);}catch(err){$('profileStatus').textContent=`Reset failed while clearing emojis and sounds: ${err.message||err}`;return;}
+  try{applyProfileSettings({});}catch{$('profileStatus').textContent='Reset failed: the settings could not be cleared in this browser.';return;}
+  profileReloading=true;location.reload();
 };
 $('showCollapsedGroupMessages').checked=showCollapsedGroupMessages;
 $('showCollapsedGroupMessages').onchange=()=>{setShowCollapsedGroupMessages($('showCollapsedGroupMessages').checked);timeline();refreshPlaybackQueue();};
@@ -3603,7 +3665,7 @@ $('timeFormat').value=timeFormat;
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };
 $('transport').onchange=transport;
 window.addEventListener('storage',refreshConversationPreferences);
-window.addEventListener('beforeunload',()=>{if(trackLayoutImportReloading)return;persistTrackOrder();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}});
+window.addEventListener('beforeunload',()=>{if(profileReloading)return;persistTrackOrder();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}});
 $('settingsClose').onclick=()=> $('radio').close();
 $('radioButton').onclick=()=>{ for (const el of $('radio').querySelectorAll('[data-edited]')) delete el.dataset.edited; $('radio').showModal(); transport(); refresh(); selectSettingsPage($('radio').dataset.page && !hardwareSettingsPage($('radio').dataset.page)?$('radio').dataset.page:(radioReady?($('radio').dataset.page||'radio'):'connection')); };
 function command(id,op,fields=()=>({})) {
