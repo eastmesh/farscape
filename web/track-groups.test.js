@@ -164,7 +164,7 @@ test('double-clicking a group bar focuses the group: one bar of all its messages
  assert.match(groupRow,/collapsed=focused\|\|collapsedTrackGroups\.has\(id\)/,'a focused group shows as one bar, open or closed');
  assert.match(groupRow,/if\(focused\)heightControls\.hidden=true;/);
  // The tap timing itself: two taps on one group bar focus it; taps on different bars or far apart do not.
- const c={lastTrackTap:null,focused:[],performance:{now:()=>c.now},now:0,board:{classList:{remove(){}}},drag:null,toggleTrackFocus:k=>c.focused.push(k),handleTimelineBackgroundClick(){}};
+ const c={lastTrackTap:null,focused:[],performance:{now:()=>c.now},tapTime:e=>e&&e.timeStamp>0?e.timeStamp:c.now,now:0,board:{classList:{remove(){}}},drag:null,toggleTrackFocus:k=>c.focused.push(k),handleTimelineBackgroundClick(){}};
  const branch=end.slice(end.indexOf('const groupId='),end.indexOf('handleTimelineBackgroundClick(drag.lane,e);'));
  vm.createContext(c);vm.runInContext(`function tapAt(drag,e){${branch}}`,c);
  const bar=id=>({classList:{contains:c=>c==='track-group-bar'},closest:()=>({dataset:{trackGroupRow:id}})});
@@ -173,4 +173,10 @@ test('double-clicking a group bar focuses the group: one bar of all its messages
  c.now=1000;c.tapAt({lane:bar('a'),hasClip:false},{clientX:10,clientY:10});c.now=1200;c.tapAt({lane:bar('b'),hasClip:false},{clientX:10,clientY:10});
  c.now=2000;c.tapAt({lane:bar('b'),hasClip:false},{clientX:10,clientY:10});
  assert.deepEqual([...c.focused],['group:a'],'another bar, or too slow, is not a double tap');
+ // On a slow device the first tap's redraw delays the second handler; the taps' own times still count.
+ c.focused.length=0;c.lastTrackTap=null;
+ c.now=5000;c.tapAt({lane:bar('a'),hasClip:false},{clientX:10,clientY:10,timeStamp:5000});
+ c.now=5900;c.tapAt({lane:bar('a'),hasClip:false},{clientX:10,clientY:10,timeStamp:5250});
+ assert.deepEqual([...c.focused],['group:a'],'timed by the events, not by when they were handled');
+ assert.match(app,/const tapTime=e=>e&&e\.timeStamp>0\?e\.timeStamp:performance\.now\(\);/);
 });

@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- Double-clicking or double-tapping empty space in a track or group bar now works on slower devices. The first click moves the cue and redraws the timeline, and on a slow phone or tablet that redraw could delay the second click past the double-click window, so the group bar (for example a collapsed group showing its messages) didn't fill the timeline. Clicks are now timed from when they happened, not from when they were handled.
 - Keyboard shortcuts change track heights a line at a time: Shift+Down / Shift+Up for every track (tracks and groups with their own height keep the difference), and Alt+Shift+Down / Alt+Shift+Up for the selected track. They can be changed in Settings → Shortcuts.
 - The /eink page is now its own page, separate from /kindle, and can reply: every message has a Reply button that opens a simple form, with the message quoted and @[name] filled in for channels and rooms. If a reply can't be sent, the form says why and keeps the text. A Back to timeline link returns to the main page's timeline.
 - The page opens on the timeline the first time, and after that on whichever of Chat and Timeline was used last, so a refresh keeps you where you were.

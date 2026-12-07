@@ -2792,6 +2792,9 @@ function dismissFloatingBoxes(event,{scrolling=false}={}){
 }
 document.addEventListener('pointerdown',e=>dismissFloatingBoxes(e),true);
 for(const type of ['wheel','touchmove'])document.addEventListener(type,e=>dismissFloatingBoxes(e,{scrolling:true}),{capture:true,passive:true});
+// When a tap happened, from the event rather than the clock: the first tap of a double tap can redraw the timeline,
+// and on a slow device that redraw delays the second tap's handler past the double-tap window.
+const tapTime=e=>e&&e.timeStamp>0?e.timeStamp:performance.now();
 function handleTimelineBackgroundClick(lane,event) {
   const time=start+Math.max(0,Math.min(1,(event.clientX-lane.getBoundingClientRect().left)/lane.clientWidth))*span;
   setRulerPosition(time);
@@ -3115,7 +3118,7 @@ function endDrag(e) {
   if(liveTrack && drag.moved) timeline();
   if (e.type === 'pointerup' && !drag.moved && !drag.liveMarker) {
     if(drag.channel !== undefined) {
-      const tap={key:drag.trackKey,x:e.clientX,y:e.clientY,time:performance.now()};
+      const tap={key:drag.trackKey,x:e.clientX,y:e.clientY,time:tapTime(e)};
       const same=lastTrackTap && tap.key && lastTrackTap.key===tap.key && tap.time-lastTrackTap.time<500 && Math.hypot(tap.x-lastTrackTap.x,tap.y-lastTrackTap.y)<20;
       if(!same && trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
       tap.count=same?lastTrackTap.count+1:1;
@@ -3145,7 +3148,7 @@ function endDrag(e) {
       // A double click or double tap on a group bar (timed here: touch browsers do not count taps) focuses the
       // group, filling the timeline with all its messages as a focused track does; doing it again leaves.
       const groupId=drag.lane?.classList.contains('track-group-bar') && !drag.hasClip ? drag.lane.closest('.row[data-track-group-row]')?.dataset.trackGroupRow : null;
-      const tap=groupId?{key:`group:${groupId}`,x:e.clientX,y:e.clientY,time:performance.now()}:null;
+      const tap=groupId?{key:`group:${groupId}`,x:e.clientX,y:e.clientY,time:tapTime(e)}:null;
       if(tap && lastTrackTap?.key===tap.key && tap.time-lastTrackTap.time<500 && Math.hypot(tap.x-lastTrackTap.x,tap.y-lastTrackTap.y)<20) {
         lastTrackTap=null;drag=undefined;board.classList.remove('dragging');toggleTrackFocus(tap.key);return;
       }
