@@ -48,7 +48,7 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 - **Customisable keyboard shortcuts** in Settings → Shortcuts.
 - Companion settings for RF, node preferences, channels, diagnostics, and firmware-supported advanced controls.
 - Saved companion profiles with reconnect after service restart; saved room login after the room confirms authentication.
-- **Updates** for installer-managed Linux services can be checked and installed from Settings → Updates.
+- **Updates** for installer-managed Linux services can be checked and installed from Settings → Updates, which lists what changed between your version and the newest one from [CHANGELOG.md](CHANGELOG.md).
 
 ## Timeline controls
 

@@ -1,0 +1,110 @@
+# Changelog
+
+What changed in Farscape, newest first. Settings → Updates shows the entries that are new since the version you have
+installed, so add new entries at the top of the newest section (or start a new dated section) and leave older lines as
+they are: a reworded line shows up as new.
+
+Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
+`- ` line.
+
+## 2026-12-07
+
+- Settings → Updates lists what changed between your version and the newest one, from this changelog.
+- Compose boxes are green while there is room and turn red as the text nears the next split point of a long message; once a new part begins they are green again.
+- Profiles can be saved to the server under a name, then loaded or deleted from any browser using it. Export and Import still make backup files.
+- Settings → Show tooltips turns off message previews and button hints.
+- Message previews take the colours, edges and text margin of the message they show; button hints take the colour scheme's accent.
+- Tooltips are slightly smaller and disappear as soon as the mouse moves; resting again brings them back.
+- Long messages split into parts are sent five seconds apart.
+- Enlarging, or replying to, a message shown in a collapsed group bar keeps its colours.
+- One setting, Swap click and hold with double click on messages, replaces the separate single-click and double-click settings, which are always on now.
+- Export profile saves every setting (theme, display, clock, gestures, shortcuts, track layout, groups, emojis and sounds, custom sound files included), Import profile loads one, and Reset all settings returns everything to its default.
+- An option makes a click on an empty part of a track write a message there, and a double click open the large message bubble.
+- Collapsed group bars work the timeline like channel lanes: drag, wheel, pinch and taps.
+- Failed outgoing messages can be retried from their actions.
+- Messages longer than one packet are split between words and sent in parts instead of being refused.
+- Reply mode drops its buttons and hint line, and tooltips are larger.
+
+## 2026-12-06
+
+- Track groups: draw the live edge, cue point and playhead over group bars; an open group's bar shrinks to a single line; bars have no edge lines; groups follow the height slider and can take bar styles and track-style controls.
+- Moving the timeline in live mode moves the live now point with it.
+- Double-click (or double-tap) a track's or a group's emoji to open its settings, timed by the page so touch and older browsers work.
+- Channels, DMs and rooms can be removed from the radio in track settings, after a confirmation box.
+- Timeline bubbles stay in place as earlier ones scroll off.
+- Transport controls in tape-deck order: play, rewind, fast-forward, stop and skip to the end, with the playback clock to either side. Playback starts at 1x, speed labels are plain and the speed sits on the right.
+- Reverse playback at speeds up to 128x.
+- Hold the playhead clock to jump to a time.
+- An enlarged message view: a large, swipeable bubble with optional arrow buttons and a big reply mode. It replaces the message reader; hold a message to enlarge it and double-click for its actions.
+- Pinch to zoom the timeline's time scale.
+- An E-reader (Kindle) view beside Chat and Timeline, updating as messages arrive.
+- Sending is protected against a double Enter or tap sending a message twice.
+- The service recovers from saves and key files left half-written by a power cut, keeps message history readable after a cut-short write, and no longer freezes for everyone when one browser stalls.
+- MeshCore invites written in brackets or before punctuation become links.
+- Overlong pastes into the composer are cut without freezing the page.
+- Compatibility with iOS and iPadOS 15: missing browser features are detected and filled in, colour mixes stay right after theme changes.
+- Emoji family autofill gives every track without an emoji one from a chosen family, rooms and DMs included; auto emoji sizing works in older browsers.
+- Vivid selection shading and a movable cue point.
+- Group headers have hide and colour buttons, and the ruler has a live-edge button.
+- Export and import of the track layout, track-name emojis included.
+- Collapsed group bars can show their tracks' messages, and be resized.
+- The minimised channel name column is narrower, and the ruler zoom cell tighter.
+- Lines between channel tracks hide with the grid lines.
+- State polls and static files are revalidated instead of sent again, so the page uses less data.
+
+## 2026-12-05
+
+- Built-in Ping, Two-tone and Bell notification sounds; sounds fall back to an audio element when Web Audio stalls, and the saved sound is shown.
+- Track groups have a colour picker.
+- An Auto channel emoji size fills the track height, beside a channel emoji size option.
+- A setting hides the timeline grid lines.
+- The state poll retries when a request stalls.
+- Live and Follow keep running when the timescale changes, playback keeps running when tracks are hidden or shown, and previous/next message jumps stay in the selected track.
+- Collapsible track groups on the timeline.
+- When the tracks don't fill the timeline, or the header is hidden, a small Farscape wordmark floats under the bubbles.
+- An option shows the playhead clock, centred, on the ruler when the toolbar is collapsed.
+- Floating message boxes close on a click elsewhere or a scroll.
+- Advanced settings lays channel slots out in tidy rows, and removing a channel from the radio shows its progress.
+- Message action icons are inked to stay readable on the colour behind them.
+- Reply uses the normal message box.
+- Builds of the Farscape service for Windows and macOS.
+
+## 2026-12-05 · 0.9-beta
+
+- Fullscreen: E toggles it and Escape leaves it.
+- The Timeline header icon is a director's clapperboard.
+- Message input is limited to the sizes MeshCore firmware accepts.
+- A colour pass keeps text readable on every scheme and track colour.
+- Messages without an author name drop the empty sender chip.
+- The reply box takes the colour the message will have once sent, grows as you type, and the browser's long-press menu no longer opens on the timeline.
+- Outgoing messages are marked only when they fail, and contacts can be added by public key.
+- Pending sends are kept separately, so none are lost.
+- Bug fixes for stuck states, the Host check, the favourite label and settings rebuilds.
+- The message actions bubble is the same on mobile as on desktop, without a close button or padding, and the reply box likewise.
+- The Updates page no longer shows the trusted-LAN notice.
+- The minimised channel name column keeps room for about eight letters.
+- Track heights stay fixed: bubbles stack while there is room and overlap when there is not; bubbles size to their text.
+- Replying from the message actions bubble prefills @[User].
+- Header controls sit to the right of the logo.
+- Vivid channel names are darker and sender shading is stronger.
+- An LED clock face (a 5x7 matrix of round LED lenses), a playback clock colour setting, and toolbar controls of one height.
+- The connection indicator stays a circle in short landscape layouts.
+- A smaller header logo, no doubled scrollbar on desktop, and timeline bubbles sized to their content without a track height cap.
+- Per-conversation colours and notification sounds, with custom colours for DM and room tracks.
+- A searchable conversation picker in Chat.
+- Customisable channel labels and playback clock.
+- Better theme contrast and appearance fallbacks.
+- Timeline tracks are kept while scrolling, so scrolling is smoother.
+- MeshCore links and timeline display refinements; the expanded mobile ruler lines up.
+
+## 2026-12-04 · 0.3.4
+
+- First Farscape release.
+- Timeline gestures and message display improvements.
+- A channel's colour applies and saves as soon as it is picked, and the message action popup and its reply box take the channel's colour.
+- Updates work from a checkout ahead of the installed revision.
+- Connection shown as a status dot, and icon-only message actions.
+- The track height slider and vivid track divider are back, and the ruler controls line up.
+- The mobile header fits on a single row, with an adjusted logo and controls.
+- Ruler controls stay clear, and fullscreen stays reachable.
+- Notes on moving from the earlier timeline repository.

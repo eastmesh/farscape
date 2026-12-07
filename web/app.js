@@ -3200,11 +3200,27 @@ async function updatePoll() {
     $('updateStatus').textContent=[data.state,data.message].filter(Boolean).join(': ') || 'Update status unavailable';
     $('updateCheck').disabled=busy;
     $('updateInstall').disabled=busy || !updateAvailable;
+    renderUpdateChanges(data);
   } catch(error) {
     updateAvailable=false;
     $('updateCheck').disabled=!!updateStarting && Date.now()<updateStarting.deadline;$('updateInstall').disabled=true;
     $('updateStatus').textContent=updateRestarting?'Service restarting or unavailable; reconnecting automatically…':`Update status unavailable: ${error.message || error}`;
   } finally { updateBusy=false; }
+}
+// The changelog entries the update worker found between the installed version and the newest one. Before installing
+// they are what the update brings; after, what it brought, until the next check finds nothing new.
+function renderUpdateChanges(data){
+  const sections=Array.isArray(data.changes)?data.changes.filter(s=>s && typeof s.title==='string' && Array.isArray(s.items) && s.items.length):[];
+  $('updateChanges').hidden=!sections.length;
+  if(!sections.length){$('updateChangesList').replaceChildren();return;}
+  const installedNow=data.changesFrom && data.installed && data.changesFrom!==data.installed;
+  $('updateChangesTitle').textContent=installedNow?'What changed in the update you installed':'What’s new since your version';
+  $('updateChangesList').replaceChildren(...sections.flatMap(section=>{
+    const heading=document.createElement('h4'),list=document.createElement('ul');
+    heading.textContent=section.title;
+    for(const item of section.items){const li=document.createElement('li');li.textContent=String(item);list.append(li);}
+    return [heading,list];
+  }));
 }
 async function updateAction(op) {
   if(updateBusy)return;
