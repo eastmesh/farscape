@@ -6,7 +6,7 @@ const js=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirn
 function limits(contacts={}) {
   const code=js.slice(js.indexOf('let byteLimits ='),js.indexOf('const appearanceThemes='));
   const gaps=[];const ctx={TextEncoder,gaps,setTimeout:(fn,ms)=>{gaps.push(ms);fn();},trackKind:id=>contacts[id]||'channel'};vm.createContext(ctx);
-  vm.runInContext(code+';this.set=v=>byteLimits=v;this.messageBytes=messageBytes;this.messageByteLimit=messageByteLimit;this.split=splitMessage;this.sendParts=sendMessageParts;',ctx);
+  vm.runInContext(code+';this.set=v=>byteLimits=v;this.messageBytes=messageBytes;this.messageByteLimit=messageByteLimit;this.split=splitMessage;this.sendParts=sendMessageParts;this.messageLengthState=messageLengthState;',ctx);
   return ctx;
 }
 const bytes=t=>new TextEncoder().encode(t).length;
@@ -69,4 +69,15 @@ test('composers split long messages instead of cutting what was typed',()=>{
 });
 test('host limits from the state replace the defaults',()=>{
   assert.match(js,/if\(state\.limits\) byteLimits=\{\.\.\.byteLimits,\.\.\.state\.limits\}/);
+});
+test('compose boxes turn red near the one-message limit, and deeper red once it will be split',()=>{
+  const ctx=limits({5:'dm'});ctx.set({dm:160,room:151,channel:149});
+  assert.equal(ctx.messageLengthState(5,''),'');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(135)),'','well within the limit');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(136)),'near','the last 24 bytes of 160');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(160)),'near','exactly full still fits');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(161)),'over');
+  assert.equal(ctx.messageLengthState(5,'🚲'.repeat(35)),'near','counted in bytes, as sent');
+  ctx.set({dm:160,room:151,channel:0});assert.equal(ctx.messageLengthState(0,'a'.repeat(200)),'','no limit known, no warning');
+  ctx.set({dm:60,room:151,channel:149});assert.equal(ctx.messageLengthState(5,'a'.repeat(40)),'near','at least 20 bytes of warning');
 });

@@ -258,6 +258,17 @@ const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
 function messageByteLimit(destination) { const kind=trackKind(destination); return kind==='room' ? byteLimits.room : kind==='channel' ? byteLimits.channel : byteLimits.dm; }
 // What is sent is the trimmed text, so that is what counts toward the limit.
 function messageBytes(destination,text) { const used=utf8Length(String(text ?? '').trim()), limit=messageByteLimit(destination); return {used,limit,left:limit-used,over:used>limit}; }
+// A compose box turns red as its text nears what one message can carry (the last 15%, at least 20 bytes), and
+// deeper red once it is over and will be sent in parts.
+function messageLengthState(destination,text){
+  const {used,limit,over}=messageBytes(destination,text);
+  if(!(limit>0))return ''; // no limit known (demo mode, or before the radio reports one)
+  return over?'over':used && used>=limit-Math.max(20,Math.round(limit*.15))?'near':'';
+}
+function markMessageLength(box,destination,text){
+  const state=messageLengthState(destination,text);
+  if(state)box.dataset.length=state;else delete box.dataset.length;
+}
 // A message longer than the destination's byte limit is sent as several messages, in order. Each part breaks after
 // the last space or line break that fits (a word too long for one part is cut between characters), and is trimmed.
 const charBytes=ch=>{const code=ch.codePointAt(0);return code<0x80?1:code<0x800?2:code<0x10000?3:4;};
@@ -765,6 +776,7 @@ function syncComposer() {
   $('destination').textContent = title(channel()) || 'No conversation';
   const draftValue=drafts[channel()] || '';
   if($('draft').value!==draftValue) $('draft').value=draftValue;
+  markMessageLength($('draft'),channel(),draftValue);
   $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && (c?.kind!=='room' || c.joined));
   syncMessageZoomReplyHint();
   syncByteNotice();
@@ -1913,7 +1925,7 @@ $('addContactForm').onsubmit = async e => {
   finally { addingContact=false; $('addContactSubmit').disabled=false; }
 };
 $('search').oninput = sidebar;
-$('draft').oninput = () => { drafts[channel()] = $('draft').value; };
+$('draft').oninput = () => { drafts[channel()] = $('draft').value; markMessageLength($('draft'),channel(),$('draft').value); };
 function syncByteNotice() {
   if(!live) return;
   $('demoNotice').textContent=radioReady ? `Messages over ${messageByteLimit(channel())} UTF-8 bytes are sent in parts` : 'Connect a companion to send and receive.';
@@ -2528,7 +2540,8 @@ function closeMessageZoomReply(restore=true){
   else if(restore && zoomMessage){renderMessageZoom();$('messageZoomBubble').focus({preventScroll:true});}
 }
 function resizeMessageZoomReply(){
-  const input=$('messageZoomReplyInput');
+  const input=$('messageZoomReplyInput'),form=$('messageZoomReply');
+  markMessageLength(form,Number(form.dataset.destination),input.value);
   input.style.height='auto';
   const limit=Math.max(60,(window.visualViewport?.height||window.innerHeight)-220);
   input.style.height=`${Math.min(input.scrollHeight,limit)}px`;input.style.overflowY=input.scrollHeight>limit?'auto':'hidden';
@@ -2615,6 +2628,7 @@ function keepActionsBubbleOnScreen(bubble){
   const dx=over(rect.left,rect.right,width),dy=over(rect.top,rect.bottom,height);
   if(dx)bubble.style.left=`${left+dx}px`;if(dy)bubble.style.top=`${top+dy}px`;
 }
+function markTimelineComposerLength(){const box=$('timelineComposeBubble');markMessageLength(box,Number(box.dataset.destination),$('timelineComposeInput').value);}
 function resizeMessageBubble(input){
   input.style.height='auto';
   const borders=input.offsetHeight-input.clientHeight,limit=Math.max(32,(window.innerHeight||0)-16),height=input.scrollHeight+borders;
@@ -2671,7 +2685,7 @@ function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
     input.placeholder=reply?'Reply…':'Message…';input.setAttribute('aria-label',reply?'Reply message':'Timeline message');
     styleTimelineComposer(activeChannel,bubble);
     bubble.hidden=false;
-    input.value=reply?(timelineReplyDrafts.has(reply.draftKey)?timelineReplyDrafts.get(reply.draftKey):reply.text):(timelineComposerDrafts.get(bubble.dataset.destination)||'');input.setCustomValidity('');resizeMessageBubble(input);
+    input.value=reply?(timelineReplyDrafts.has(reply.draftKey)?timelineReplyDrafts.get(reply.draftKey):reply.text):(timelineComposerDrafts.get(bubble.dataset.destination)||'');input.setCustomValidity('');markTimelineComposerLength();resizeMessageBubble(input);
     bubble.style.left=`${Math.max(8,Math.min(window.innerWidth-(bubble.offsetWidth||300)-8,point.clientX+8))}px`;
     bubble.style.top=`${Math.max(8,Math.min(window.innerHeight-(bubble.offsetHeight||70)-8,point.clientY+8))}px`;
     input.focus();input.setSelectionRange(input.value.length,input.value.length);
@@ -2682,7 +2696,7 @@ function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
   syncComposer();
   $('draft').focus();
 }
-$('timelineComposeInput').addEventListener('input',e=>{saveTimelineComposerDraft();e.target.setCustomValidity('');resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
+$('timelineComposeInput').addEventListener('input',e=>{saveTimelineComposerDraft();e.target.setCustomValidity('');markTimelineComposerLength();resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
 $('timelineComposeInput').addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
 // The floating actions, message and reply boxes close when the user presses anywhere else or scrolls.
 // Pointer-down (in the capture phase) is used rather than click: the timeline's own pointer

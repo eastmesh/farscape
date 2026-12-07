@@ -775,6 +775,10 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 /* Message and button hover tooltips: larger than the browser's own, which pages cannot resize. */
 .message-tooltip{position:fixed;z-index:1100;max-width:min(520px,calc(100vw - 16px));max-height:min(60vh,22em);overflow:hidden;box-sizing:border-box;padding:6px 10px;border:1px solid var(--theme-border,#4b5259);border-radius:7px;background:var(--theme-surface,#202326);color:var(--theme-ink,#eee);box-shadow:0 6px 18px #0008;font-size:18px;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;pointer-events:none}
 .message-tooltip[hidden]{display:none}
+/* A compose box nearing what one message carries turns red; past it (the message will go in parts) a deeper red. */
+:is(#draft,#timelineComposeBubble,#messageZoomReply)[data-length]{border-color:#e5484d!important;box-shadow:0 0 0 2px #e5484d99!important;color:var(--theme-ink,#eee)!important}
+:is(#draft,#timelineComposeBubble,#messageZoomReply)[data-length=near]{background:color-mix(in srgb,#e5484d 22%,var(--theme-input,#262e33))!important}
+:is(#draft,#timelineComposeBubble,#messageZoomReply)[data-length=over]{background:color-mix(in srgb,#e5484d 45%,var(--theme-input,#262e33))!important}
 /* Button tooltips take the scheme's accent, so they read as part of the theme rather than plain grey. */
 .title-tooltip{background:color-mix(in srgb,var(--scene-accent,#7cdbc2) 20%,var(--theme-surface,#202326));border-color:color-mix(in srgb,var(--scene-accent,#7cdbc2) 60%,var(--theme-border,#4b5259));border-left:4px solid var(--scene-accent,#7cdbc2);color:var(--theme-ink,#eee)}
 /* Colour schemes and themes paint every dialog; the enlarged message floats over the page with nothing behind it. */
