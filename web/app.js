@@ -3799,7 +3799,9 @@ $('clockJumpCancel').onclick=()=>closeClockJump();
 $('clockJump').addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeClockJump();}});
 document.addEventListener('pointerdown',e=>{if(!$('clockJump').hidden && !e.target.closest?.('#clockJump,#playheadClock'))closeClockJump(false);},true);
 // Message tooltips are drawn by the page, in larger type than the browser's own `title` tooltips. They appear
-// after a short hover with a mouse and follow the clip's text if it changes (live and playback updates).
+// once the mouse rests on a clip, follow the clip's text if it changes (live and playback updates), and go away as
+// soon as the mouse moves; resting again shows them again.
+const TOOLTIP_MOVE_SLOP=4;
 let messageTooltipClip=null,messageTooltipTimer=0,messageTooltipPoint={x:0,y:0};
 // Live and playback updates rewrite a clip's text in place; an open tooltip follows it.
 const messageTooltipObserver=new MutationObserver(()=>{if(messageTooltipClip)showMessageTooltip(messageTooltipClip);});
@@ -3823,7 +3825,14 @@ $('board').addEventListener('pointerover',e=>{
   hideMessageTooltip();messageTooltipPoint={x:e.clientX,y:e.clientY};
   messageTooltipTimer=setTimeout(()=>{messageTooltipTimer=0;showMessageTooltip(clip);},450);
 });
-$('board').addEventListener('pointermove',e=>{if(messageTooltipTimer)messageTooltipPoint={x:e.clientX,y:e.clientY};});
+$('board').addEventListener('pointermove',e=>{
+  if(e.pointerType!=='mouse')return;
+  if(messageTooltipClip && Math.hypot(e.clientX-messageTooltipPoint.x,e.clientY-messageTooltipPoint.y)<=TOOLTIP_MOVE_SLOP)return;
+  hideMessageTooltip();
+  const clip=e.target.closest?.('.clip');if(!clip)return;
+  messageTooltipPoint={x:e.clientX,y:e.clientY};
+  messageTooltipTimer=setTimeout(()=>{messageTooltipTimer=0;showMessageTooltip(clip);},450);
+});
 $('board').addEventListener('pointerout',e=>{
   const clip=e.target.closest?.('.clip');
   if(clip && !clip.contains(e.relatedTarget))hideMessageTooltip();
@@ -3832,8 +3841,9 @@ for(const type of ['pointerdown','wheel','keydown'])document.addEventListener(ty
 document.addEventListener('scroll',hideMessageTooltip,{capture:true,passive:true});
 // Button and control tooltips (`title`) are drawn the same way, because the browser's own cannot be made larger. While
 // the mouse is over an element its title is held in data-tooltip-title, so the browser does not show its small one
-// as well; it is put back when the mouse leaves. Text written to `title` meanwhile is moved there too.
-let titleTooltipElement=null,titleTooltipTimer=0;
+// as well; it is put back when the mouse leaves. Text written to `title` meanwhile is moved there too. Like message
+// tooltips, they hide when the mouse moves and come back once it rests.
+let titleTooltipElement=null,titleTooltipTimer=0,titleTooltipPoint={x:0,y:0};
 const titleTooltipObserver=new MutationObserver(()=>{
   const el=titleTooltipElement;if(!el)return;
   if(el.hasAttribute('title')){el.setAttribute('data-tooltip-title',el.getAttribute('title'));el.removeAttribute('title');}
@@ -3858,11 +3868,19 @@ document.addEventListener('pointerover',e=>{
   if(e.pointerType!=='mouse')return;
   const el=e.target.closest?.('[title]');
   if(!el || el===titleTooltipElement || el.closest('.clip'))return;
-  hideTitleTooltip();titleTooltipElement=el;
+  hideTitleTooltip();titleTooltipElement=el;titleTooltipPoint={x:e.clientX,y:e.clientY};
   el.setAttribute('data-tooltip-title',el.getAttribute('title'));el.removeAttribute('title');
   titleTooltipObserver.observe(el,{attributes:true,attributeFilter:['title']});
   titleTooltipTimer=setTimeout(()=>{titleTooltipTimer=0;showTitleTooltip();},450);
 },true);
 document.addEventListener('pointerout',e=>{const el=titleTooltipElement;if(el && e.target.closest?.('[data-tooltip-title]')===el && !el.contains(e.relatedTarget))hideTitleTooltip();},true);
-document.addEventListener('pointermove',()=>{if(titleTooltipElement && !titleTooltipElement.isConnected)hideTitleTooltip();},{capture:true,passive:true});
+document.addEventListener('pointermove',e=>{
+  const el=titleTooltipElement;if(!el)return;
+  if(!el.isConnected){hideTitleTooltip();return;}
+  if(e.pointerType!=='mouse')return;
+  const tip=$('titleTooltip');
+  if(!tip.hidden && Math.hypot(e.clientX-titleTooltipPoint.x,e.clientY-titleTooltipPoint.y)<=TOOLTIP_MOVE_SLOP)return;
+  tip.hidden=true;clearTimeout(titleTooltipTimer);titleTooltipPoint={x:e.clientX,y:e.clientY};
+  titleTooltipTimer=setTimeout(()=>{titleTooltipTimer=0;showTitleTooltip();},450);
+},{capture:true,passive:true});
 for(const type of ['pointerdown','wheel','keydown','scroll'])document.addEventListener(type,()=>{if(!$('titleTooltip').hidden || titleTooltipTimer)hideTitleTooltip();},{capture:true,passive:true});
