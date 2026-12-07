@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- A selected channel, DM or room track is now outlined in its colour, as a selected group is, in every colour scheme, instead of having its lane shaded. With vivid tracks on, the outline takes the track's text colour so it shows against the coloured lane. The track's name stays highlighted as before.
 - The timeline redraws much faster. Tracks and their messages are kept between redraws rather than built again, so new messages arriving, hiding a track or changing a favourite no longer restyle every bubble, and zooming no longer restyles the whole timeline to move the grid lines. On a busy day view a redraw takes about a seventh of the time and a zoom step under half.
 - The service answers the page's regular update checks about four times faster, as it keeps each conversation's messages ready to send until they change.
 - Settings → Advanced no longer clears the output of Read diagnostics, or a private key just exported, when the radio's readings change (the battery is read every minute). An exported key that arrived while the page was being redrawn could also go missing; it now always appears.
