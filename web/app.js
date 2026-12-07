@@ -1826,6 +1826,8 @@ function moveComposerTo(host) {
   if(notice.parentElement!==host) host.append(notice);
 }
 let timelineHeaderCollapsed=false;
+const VIEW_KEY='farscape.view.v1';
+function savedView(storage){try{return storage.getItem(VIEW_KEY)==='chat'?'chat':'timeline';}catch{return 'timeline';}}
 function view(next) {
   if(next==='chat' && mode==='timeline') {
     timelineHeaderCollapsed=document.body.classList.contains('header-collapsed');
@@ -1834,6 +1836,8 @@ function view(next) {
   if(next==='timeline' && mode==='chat') setHeaderCollapsed(timelineHeaderCollapsed);
   if(next!=='timeline') closeMessageZoom();
   mode = next;
+  // A refresh returns to the view last used; the first visit opens on the timeline.
+  try{localStorage.setItem(VIEW_KEY,mode);}catch{}
   $('collapseHeader').disabled=mode==='chat';
   if(mode==='chat') $('messages').before($('roomControls'));
   if(mode==='timeline') $('timelineComposer').prepend($('roomControls'));
@@ -1847,8 +1851,9 @@ function view(next) {
 }
 $('chatTab').onclick = () => view('chat');
 $('timelineTab').onclick = () => view('timeline');
-// The e-reader view is its own server-rendered page (/kindle), for e-ink readers and other simple browsers.
-$('kindleTab').onclick = () => { location.href = '/kindle'; };
+// The e-reader view is its own server-rendered page, for e-ink readers and other simple browsers. The button opens the
+// copy at /eink; /kindle stays for bookmarks made before.
+$('kindleTab').onclick = () => { location.href = '/eink'; };
 const headerCollapseIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M8 12l4 4 4-4"/></svg>';
 const headerExpandIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M8 16l4-4 4 4"/></svg>';
 const toolbarCollapseIcon='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="11" cy="18" r="2"/></svg>';
@@ -3149,7 +3154,7 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape' && !e.defaultPrevented && !$('messageActionsBubble').hidden){closeMessageActionsBubble();e.preventDefault();return;}
   if(e.key==='Escape' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && exitFullscreenFromKeyboard()) e.preventDefault();
 });
-view('timeline');
+view(savedView(localStorage));
 
 async function action(op, fields={}) {
   const response = await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields})});

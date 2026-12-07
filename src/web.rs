@@ -424,12 +424,14 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 respond_validated(req, mime, &tag, bytes, bytes.len()); continue;
             }
             // Themes made with the standalone Farscape Theme Tool (read fresh so refreshes pick up changes).
-            if path == "/kindle" {
+            // The e-reader page, at /kindle and at its copy /eink (the page's own button opens /eink); each keeps
+            // its links and update checks under its own address.
+            if let Some(base) = ["/kindle", "/eink"].into_iter().find(|b| path == *b) {
                 let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
-                let page = crate::kindle::render(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
+                let page = crate::kindle::render_at(base, &kindle_snapshot(&app, &mut ids), &query, crate::util::now());
                 respond(req, 200, "text/html; charset=utf-8", page.into_bytes()); continue;
             }
-            if path == "/kindle/stamp" {
+            if path == "/kindle/stamp" || path == "/eink/stamp" {
                 let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
                 let stamp = crate::kindle::stamp(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
                 respond(req, 200, "text/plain; charset=utf-8", stamp.into_bytes()); continue;

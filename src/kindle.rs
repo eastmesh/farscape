@@ -87,11 +87,11 @@ fn parse_query(q: &str) -> Query {
 }
 
 /// Page address, escaped for an HTML attribute.
-fn link(track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> String {
-    raw_link(track, page, auto).replace('&', "&amp;")
+fn link(base: &str, track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> String {
+    raw_link(base, track, page, auto).replace('&', "&amp;")
 }
 
-fn raw_link(track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> String {
+fn raw_link(base: &str, track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> String {
     let mut parts = Vec::new();
     if let Some(t) = track {
         parts.push(format!("track={t}"));
@@ -102,7 +102,7 @@ fn raw_link(track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> S
     if !auto {
         parts.push("auto=0".into());
     }
-    if parts.is_empty() { "/kindle".into() } else { format!("/kindle?{}", parts.join("&")) }
+    if parts.is_empty() { base.into() } else { format!("{base}?{}", parts.join("&")) }
 }
 
 fn esc(s: &str) -> String {
@@ -244,6 +244,11 @@ pub fn stamp(snap: &Snapshot, query: &str, now: u64) -> String {
 }
 
 pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
+    render_at("/kindle", snap, query, now)
+}
+
+/// The page served at `base` (/kindle, or its copy at /eink): its own links and update checks stay under `base`.
+pub fn render_at(base: &str, snap: &Snapshot, query: &str, now: u64) -> String {
     let q = parse_query(query);
     let track = known_track(snap, q.track);
     let list = shown(snap, track);
@@ -271,12 +276,12 @@ pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
     if q.auto && latest {
         // Plain ES3 for old e-reader browsers. Reload only when the stamp changes; any error just waits
         // for the next check. The time parameter keeps the browser from answering from its cache.
-        let stamp_url = format!("/kindle/stamp{}", track.map_or(String::new(), |t| format!("?track={t}")));
+        let stamp_url = format!("{base}/stamp{}", track.map_or(String::new(), |t| format!("?track={t}")));
         let _ = write!(h, "<script>(function(){{var s=\"{}\";function check(){{var x;try{{x=new XMLHttpRequest();}}catch(e){{return;}}\
 x.onreadystatechange=function(){{if(x.readyState!==4)return;if(x.status===200&&x.responseText&&x.responseText!==s){{location.replace(\"{}\");return;}}setTimeout(check,{});}};\
 x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"t=\"+new Date().getTime(),true);x.send(null);}}setTimeout(check,{});}})();</script>",
-            stamp_of(snap, &list, now), raw_link(track, None, true), WATCH_SECS * 1000, WATCH_SECS * 1000);
-        let _ = write!(h, "<noscript><meta http-equiv=\"refresh\" content=\"{AUTO_REFRESH_SECS}; url={}\"></noscript>", link(track, None, true));
+            stamp_of(snap, &list, now), raw_link(base, track, None, true), WATCH_SECS * 1000, WATCH_SECS * 1000);
+        let _ = write!(h, "<noscript><meta http-equiv=\"refresh\" content=\"{AUTO_REFRESH_SECS}; url={}\"></noscript>", link(base, track, None, true));
     }
     let _ = write!(h, "<style>{STYLE}</style></head><body>");
 
@@ -292,17 +297,17 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
         h.push_str("<nav class=\"pager\" aria-label=\"Pages\">");
         match page.first() {
             Some(first) if from > 0 => {
-                let _ = write!(h, "<a href=\"{}\">◀ Earlier</a>", link(track, Some(("before", key(first))), q.auto));
+                let _ = write!(h, "<a href=\"{}\">◀ Earlier</a>", link(base, track, Some(("before", key(first))), q.auto));
             }
             _ => h.push_str("<span aria-disabled=\"true\">◀ Earlier</span>"),
         }
         match page.last() {
             Some(last) if !latest => {
-                let _ = write!(h, "<a href=\"{}\">Later ▶</a>", link(track, Some(("after", key(last))), q.auto));
-                let _ = write!(h, "<a href=\"{}\">Latest ▶▶</a>", link(track, None, q.auto));
+                let _ = write!(h, "<a href=\"{}\">Later ▶</a>", link(base, track, Some(("after", key(last))), q.auto));
+                let _ = write!(h, "<a href=\"{}\">Latest ▶▶</a>", link(base, track, None, q.auto));
             }
             _ => {
-                let _ = write!(h, "<a href=\"{}\">Refresh</a>", link(track, None, q.auto));
+                let _ = write!(h, "<a href=\"{}\">Refresh</a>", link(base, track, None, q.auto));
             }
         }
         h.push_str("</nav>");
@@ -310,7 +315,7 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
     pager(&mut h);
 
     if let Some(t) = track.and_then(|t| snap.tracks.iter().find(|x| x.id == t)) {
-        let _ = write!(h, "<p class=\"filter-note\">Showing only <b>{}</b> · <a href=\"{}\">show all</a></p>", esc(&track_label(t)), link(None, None, q.auto));
+        let _ = write!(h, "<p class=\"filter-note\">Showing only <b>{}</b> · <a href=\"{}\">show all</a></p>", esc(&track_label(t)), link(base, None, None, q.auto));
     }
 
     if page.is_empty() {
@@ -352,10 +357,10 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
     let shown: Vec<&Track> = snap.tracks.iter().filter(|t| t.kind == Kind::Channel || snap.entries.iter().any(|e| e.track == t.id)).collect();
     if !shown.is_empty() {
         h.push_str("<section class=\"tracks\"><h2>Conversations</h2><ul>");
-        let _ = write!(h, "<li><a href=\"{}\"{}>All</a></li>", link(None, None, q.auto), if track.is_none() { " aria-current=\"page\"" } else { "" });
+        let _ = write!(h, "<li><a href=\"{}\"{}>All</a></li>", link(base, None, None, q.auto), if track.is_none() { " aria-current=\"page\"" } else { "" });
         for t in shown {
             let current = if track == Some(t.id) { " aria-current=\"page\"" } else { "" };
-            let _ = write!(h, "<li><a href=\"{}\"{current}>{}</a></li>", link(Some(t.id), None, q.auto), esc(&track_label(t)));
+            let _ = write!(h, "<li><a href=\"{}\"{current}>{}</a></li>", link(base, Some(t.id), None, q.auto), esc(&track_label(t)));
         }
         h.push_str("</ul></section>");
     }
@@ -363,7 +368,7 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
     let _ = write!(
         h,
         "<footer>Read-only view. Auto-update: <a href=\"{}\">{}</a>. Send messages from the <a href=\"/\">main page</a>.</footer></body></html>",
-        link(track, q.before.map(|c| ("before", c)).or_else(|| q.after.map(|c| ("after", c))), !q.auto),
+        link(base, track, q.before.map(|c| ("before", c)).or_else(|| q.after.map(|c| ("after", c))), !q.auto),
         if q.auto { "on (latest page shows new messages as they arrive) · turn off" } else { "off · turn on" }
     );
     h
@@ -530,4 +535,15 @@ mod tests {
         assert_eq!(weekday(2026, 12, 2), 3);
         assert_eq!(weekday(2024, 2, 29), 4);
     }
+
+    #[test]
+    fn the_eink_copy_keeps_its_links_and_update_checks_under_eink() {
+        let snap = Snapshot { connection: "Connected", tracks: vec![], entries: vec![] };
+        let html = render_at("/eink", &snap, "", 1000);
+        assert!(html.contains("\"/eink/stamp\""), "{html}");
+        assert!(html.contains("location.replace(\"/eink\")"));
+        assert!(!html.contains("/kindle"), "nothing points back at /kindle");
+        assert_eq!(render_at("/kindle", &snap, "", 1000), render(&snap, "", 1000));
+    }
+
 }
