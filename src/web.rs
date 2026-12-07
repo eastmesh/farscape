@@ -286,6 +286,36 @@ fn respond(req: Request, status: u16, mime: &str, data: Vec<u8>) {
         .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
         .with_header(Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap()));
 }
+/// Send the browser on to `to` with a GET (after a form post, so a refresh does not post it again).
+fn see_other(req: Request, to: &str) {
+    send(req, Response::empty(StatusCode(303)).with_header(Header::from_bytes("Location", to).unwrap())
+        .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()));
+}
+
+/// The largest form the e-ink page posts: a reply of a few hundred bytes, percent-encoded.
+const MAX_FORM_BYTES: usize = 8192;
+
+/// The fields of an `application/x-www-form-urlencoded` body (`+` is a space, `%XX` a byte, read as UTF-8).
+fn form_fields(body: &[u8]) -> HashMap<String, String> {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let decode = |s: &[u8]| {
+        let mut out = Vec::with_capacity(s.len());
+        let mut i = 0;
+        while i < s.len() {
+            match (s[i], s.get(i + 1).copied().and_then(hex), s.get(i + 2).copied().and_then(hex)) {
+                (b'%', Some(hi), Some(lo)) => { out.push(hi << 4 | lo); i += 3; }
+                (b'+', ..) => { out.push(b' '); i += 1; }
+                (b, ..) => { out.push(b); i += 1; }
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    body.split(|&b| b == b'&').filter_map(|pair| {
+        let mut it = pair.splitn(2, |&b| b == b'=');
+        Some((decode(it.next()?), decode(it.next().unwrap_or(b""))))
+    }).collect()
+}
+
 fn reply(req: Request, status: u16, data: Value) { respond(req, status, "application/json", data.to_string().into_bytes()); }
 
 /// A validator for a response body. Tags are only compared against ones this build handed out,
@@ -424,17 +454,29 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 respond_validated(req, mime, &tag, bytes, bytes.len()); continue;
             }
             // Themes made with the standalone Farscape Theme Tool (read fresh so refreshes pick up changes).
-            // The e-reader page, at /kindle and at its copy /eink (the page's own button opens /eink); each keeps
-            // its links and update checks under its own address.
-            if let Some(base) = ["/kindle", "/eink"].into_iter().find(|b| path == *b) {
+            if path == "/kindle" {
                 let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
-                let page = crate::kindle::render_at(base, &kindle_snapshot(&app, &mut ids), &query, crate::util::now());
+                let page = crate::kindle::render(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
                 respond(req, 200, "text/html; charset=utf-8", page.into_bytes()); continue;
             }
-            if path == "/kindle/stamp" || path == "/eink/stamp" {
+            if path == "/kindle/stamp" {
                 let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
                 let stamp = crate::kindle::stamp(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
                 respond(req, 200, "text/plain; charset=utf-8", stamp.into_bytes()); continue;
+            }
+            // The e-ink page (the main page's e-reader button opens it): /kindle's own copy, with replies.
+            if path == "/eink" || path == "/eink/stamp" || path == "/eink/reply" {
+                let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
+                let snap = kindle_snapshot(&app, &mut ids);
+                match path {
+                    "/eink" => respond(req, 200, "text/html; charset=utf-8", crate::eink::render(&snap, &query, crate::util::now()).into_bytes()),
+                    "/eink/stamp" => respond(req, 200, "text/plain; charset=utf-8", crate::eink::stamp(&snap, &query, crate::util::now()).into_bytes()),
+                    _ => match crate::eink::reply_page(&snap, &query, None, None) {
+                        Some(page) => respond(req, 200, "text/html; charset=utf-8", page.into_bytes()),
+                        None => see_other(req, "/eink"),
+                    },
+                }
+                continue;
             }
             if path == "/api/profiles" { reply(req, 200, json!(list_profiles(&profile_dir))); continue; }
             if path == "/api/profile" {
@@ -501,14 +543,35 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             continue;
         }
-        if req.method() != &Method::Post || path != "/api/action" {
+        // A reply from the e-ink page is an ordinary form post; it is sent through the same checks as the main page's.
+        let eink_send = req.method() == &Method::Post && path == "/eink/send";
+        if req.method() != &Method::Post || (path != "/api/action" && !eink_send) {
             reply(req,404,json!({"error":"Not found"})); continue;
         }
-        if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
-            reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
-        }
-        let mut body = Vec::new();
-        let value = req.as_reader().take(MAX_ACTION_BYTES as u64).read_to_end(&mut body).ok().and_then(|_| serde_json::from_slice::<Value>(&body).ok()).unwrap_or(Value::Null);
+        // For a form, the reply page's address (to show it again if sending fails) and the text typed.
+        let mut eink_form: Option<(String, String)> = None;
+        let value = if eink_send {
+            let own = format!("http://{host}");
+            // Same-origin by the Origin header, or by the Referer for e-reader browsers that send no Origin.
+            let same_origin = match header("Origin") { Some(o) => o == own, None => header("Referer").is_some_and(|r| r.starts_with(&format!("{own}/eink"))) };
+            let form_type = header("Content-Type").is_some_and(|t| t.starts_with("application/x-www-form-urlencoded"));
+            if !same_origin || !form_type || !matches!(req.body_length(), Some(1..=MAX_FORM_BYTES)) {
+                respond(req,403,"text/plain; charset=utf-8",b"Send replies from the e-ink page.".to_vec()); continue;
+            }
+            let mut body = Vec::new();
+            let _ = req.as_reader().take(MAX_FORM_BYTES as u64).read_to_end(&mut body);
+            let form = form_fields(&body);
+            let field = |k: &str| form.get(k).map_or("", String::as_str);
+            let (track, msg) = (field("track").parse::<u64>().ok(), field("msg").parse::<u64>().ok());
+            eink_form = Some((format!("track={}&msg={}", track.unwrap_or(u64::MAX), msg.unwrap_or(0)), field("text").to_string()));
+            json!({"op":"send","destination":track,"text":field("text")})
+        } else {
+            if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
+                reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
+            }
+            let mut body = Vec::new();
+            req.as_reader().take(MAX_ACTION_BYTES as u64).read_to_end(&mut body).ok().and_then(|_| serde_json::from_slice::<Value>(&body).ok()).unwrap_or(Value::Null)
+        };
         let text = |k: &str| value[k].as_str().unwrap_or("");
         let result = match text("op") {
             "check-update" | "install-update" => start_update(text("op")),
@@ -719,6 +782,18 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             "name" if !text("name").trim().is_empty() && text("name").len()<=31 && !text("name").contains('\0') => {app.save_name(text("name"));Ok(())}
             _ => Err("Unsupported or invalid action"),
         };
+        if let Some((reply_query, typed)) = eink_form {
+            // Sent: back to the latest page, where the reply appears. Not sent: the reply page again, with the reason
+            // and the text kept.
+            match result {
+                Ok(()) => see_other(req, "/eink"),
+                Err(e) => match crate::eink::reply_page(&kindle_snapshot(&app, &mut ids), &reply_query, Some(&typed), Some(e)) {
+                    Some(page) => respond(req, 400, "text/html; charset=utf-8", page.into_bytes()),
+                    None => see_other(req, "/eink"),
+                },
+            }
+            continue;
+        }
         if let Err(e)=result {reply(req,400,json!({"error":e}));} else {reply(req,202,json!({"accepted":true}));}
     }
 }
@@ -792,6 +867,14 @@ mod tests {
         assert_eq!(link["status"],"Connected");assert_eq!(link["autoReconnect"],true);
         assert_eq!(link_json(&app,Some(&ble),true)["autoReconnect"],false,"a manual disconnect pauses reconnection");
         assert_eq!(link_json(&app,None,false)["saved"],Value::Null);
+    }
+
+    #[test]
+    fn eink_reply_forms_are_decoded() {
+        let f = form_fields(b"track=3&msg=12&text=%40%5BSam%5D+hi+%F0%9F%93%A1+50%25&empty=&bad=%zz%4");
+        assert_eq!(f["track"], "3"); assert_eq!(f["msg"], "12");
+        assert_eq!(f["text"], "@[Sam] hi \u{1F4E1} 50%");
+        assert_eq!(f["empty"], ""); assert_eq!(f["bad"], "%zz%4", "broken escapes are kept as typed");
     }
 
     #[test]

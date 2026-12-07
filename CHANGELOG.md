@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- The /eink page is now its own page, separate from /kindle, and can reply: every message has a Reply button that opens a simple form, with the message quoted and @[name] filled in for channels and rooms. If a reply can't be sent, the form says why and keeps the text. A Back to timeline link returns to the main page's timeline.
 - The page opens on the timeline the first time, and after that on whichever of Chat and Timeline was used last, so a refresh keeps you where you were.
 - The e-reader page has a copy at /eink, which the e-reader button now opens; /kindle still works for existing bookmarks.
 - Settings → Connection shows what the service is connected to: the companion's name, how it is reached (USB port, TCP address or Bluetooth device), its public key, hardware, firmware, radio settings and battery, and how long it has been connected. When it is not connected the page says which companion it last used, why the link closed and whether it is reconnecting by itself; when the service itself stops answering, it says that. The connect form opens on the companion in use, and the saved companion can be reconnected after Disconnect even when a scan no longer lists it.

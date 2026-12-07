@@ -1828,6 +1828,8 @@ function moveComposerTo(host) {
 let timelineHeaderCollapsed=false;
 const VIEW_KEY='farscape.view.v1';
 function savedView(storage){try{return storage.getItem(VIEW_KEY)==='chat'?'chat':'timeline';}catch{return 'timeline';}}
+// A link can ask for a view (the e-ink page's Back to timeline opens /?view=timeline); otherwise the remembered one.
+function startView(search,storage){const asked=new URLSearchParams(search).get('view');return asked==='chat'||asked==='timeline'?asked:savedView(storage);}
 function view(next) {
   if(next==='chat' && mode==='timeline') {
     timelineHeaderCollapsed=document.body.classList.contains('header-collapsed');
@@ -3154,7 +3156,9 @@ document.addEventListener('keydown',e=>{
   if(e.key==='Escape' && !e.defaultPrevented && !$('messageActionsBubble').hidden){closeMessageActionsBubble();e.preventDefault();return;}
   if(e.key==='Escape' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && exitFullscreenFromKeyboard()) e.preventDefault();
 });
-view(savedView(localStorage));
+view(startView(location.search,localStorage));
+// Drop ?view= from the address once used, so a later refresh returns to whichever view is in use then.
+if(new URLSearchParams(location.search).has('view')){const params=new URLSearchParams(location.search);params.delete('view');const rest=params.toString();try{history.replaceState(null,'',location.pathname+(rest?`?${rest}`:'')+location.hash);}catch{}}
 
 async function action(op, fields={}) {
   const response = await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields})});
