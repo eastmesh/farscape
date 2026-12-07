@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- Settings → Connection shows what the service is connected to: the companion's name, how it is reached (USB port, TCP address or Bluetooth device), its public key, hardware, firmware, radio settings and battery, and how long it has been connected. When it is not connected the page says which companion it last used, why the link closed and whether it is reconnecting by itself; when the service itself stops answering, it says that. The connect form opens on the companion in use, and the saved companion can be reconnected after Disconnect even when a scan no longer lists it.
 - Double-clicking or double-tapping a group bar fills the timeline with that group, showing every message from its tracks in one bar, as a focused channel does. Doing it again, tapping the group's name or Show all tracks brings the other tracks back.
 - Settings → Contacts can change many contacts at once: tick them (or select every contact the filters show) to favourite, unfavourite, reset routes, delete their messages or remove them; heard nodes can be added or dismissed in bulk too. A Favourites filter joins the type filter.
 - Removing a channel, room or contact offers to delete its message history as well. History kept from removed conversations is listed, under its name, in Settings → Contacts to delete later, and a track's settings can delete its messages. Deleted messages are removed from the history file on disk, not just hidden.

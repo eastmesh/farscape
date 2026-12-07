@@ -141,6 +141,9 @@ pub struct App {
     wake: Arc<dyn Fn() + Send + Sync>,
     pub conn: Conn,
     pub target: Option<Target>,
+    /// When the current link came up (Unix seconds), and why the last one closed, for the Connection page.
+    pub connected_since: Option<u64>,
+    pub last_error: Option<String>,
     queue: VecDeque<Cmd>,
     inflight: Option<(Expect, Instant)>,
     syncing: bool,
@@ -216,6 +219,8 @@ impl App {
             wake,
             conn: Conn::Disconnected,
             target: None,
+            connected_since: None,
+            last_error: None,
             queue: VecDeque::new(),
             inflight: None,
             syncing: false,
@@ -278,6 +283,7 @@ impl App {
             self.note("Disconnected".into());
         }
         self.conn = Conn::Disconnected;
+        self.connected_since = None;
         self.channel_cache_identity = None;
         self.confirmed_channels.clear();
         self.abandon_commands();
@@ -302,6 +308,8 @@ impl App {
 
     fn on_connected(&mut self) {
         self.conn = Conn::Connected;
+        self.connected_since = Some(now());
+        self.last_error = None;
         self.note("Link up, querying device".into());
         self.contacts.clear();
         self.channels.clear();
@@ -398,9 +406,11 @@ impl App {
                     self.link_gen = self.link_gen.wrapping_add(1);
                     self.link = None;
                     self.conn = Conn::Disconnected;
+                    self.connected_since = None;
                     self.channel_cache_identity = None;
                     self.confirmed_channels.clear();
                     self.abandon_commands();
+                    self.last_error = err.clone();
                     match err {
                         Some(e) => {
                             self.note(format!("Connection closed: {e}"));

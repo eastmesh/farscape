@@ -3185,6 +3185,7 @@ async function refresh() {
     const channelNotice=state.connection==='Connected' && state.channelSyncReady===false ? ' · verifying channels; message sync paused' : '';
     setConnectionIndicator(state.connection+channelNotice, state.connection==='Connected' && !channelNotice, channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : '');
     $('connectionDetail').textContent=state.connection+channelNotice;
+    renderConnectionNow(state);
     $('forget').hidden=!state.remembered;
     radioReady=state.connection==='Connected' && !!state.radio;
     if(state.limits) byteLimits={...byteLimits,...state.limits}; else if(Number.isFinite(state.limit)) byteLimits.channel=state.limit;
@@ -3224,17 +3225,69 @@ async function refresh() {
       signature=next;
     } else syncComposer();
     processChannelNotifications(state);
-  } catch(err) { channelAudioDetector.reset();radioReady=false; syncComposer(); setConnectionIndicator(err.message,false); $('connectionDetail').textContent=err.message; }
+  } catch(err) { channelAudioDetector.reset();radioReady=false; syncComposer(); setConnectionIndicator(err.message,false); $('connectionDetail').textContent=err.message; renderConnectionNow(null); }
   finally { refreshing=false; }
 }
 async function devices() {
   const response=await fetch('/api/devices'); if (!response.ok) return;
   const list=await response.json(), kind=$('transport').value, select=$('devices'), current=select.value;
   const rows=kind==='ble'?(list.ble||[]):list.serial;
-  select.replaceChildren(...rows.map(([id,name])=>{const o=element('option',name||id);o.value=id;return o;}));
-  if (rows.some(([id])=>id===current)) select.value=current;
+  const known=connectionFormDevice?.kind===kind?connectionFormDevice:null;
+  const options=known && !rows.some(([id])=>id===known.endpoint)?[...rows,[known.endpoint,`${known.name||known.endpoint} (${known.note})`]]:rows;
+  select.replaceChildren(...options.map(([id,name])=>{const o=element('option',name||id);o.value=id;return o;}));
+  if (known && !current) select.value=known.endpoint;
+  else if (options.some(([id])=>id===current)) select.value=current;
   if(kind==='ble' && list.scanError) $('radioError').textContent=list.scanError;
 }
+// Settings → Connection opens with what the service is connected to: the companion, how it is reached, its hardware,
+// radio and battery while connected, and otherwise why it is not and whether it will reconnect by itself.
+const LINK_KINDS={tcp:'Wi-Fi (TCP)',serial:'USB serial',ble:'Bluetooth LE'};
+function linkRoute(t){return t?`${LINK_KINDS[t.kind]||t.kind} · ${t.kind==='ble'&&t.name?`${t.name} (${t.endpoint})`:t.endpoint}`:'';}
+function linkName(t){return t?(t.kind==='ble'&&t.name)||t.endpoint:'';}
+function linkDuration(seconds){
+  const s=Math.max(0,Math.floor(seconds)),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);
+  return d?`${d} d ${h} h`:h?`${h} h ${m} min`:m?`${m} min`:`${s} s`;
+}
+const sameLink=(a,b)=>!!a&&!!b&&a.kind===b.kind&&a.endpoint===b.endpoint;
+// Rows of [label, value, class]: only what is known.
+function linkDetails(link,radio,now=Date.now()/1000){
+  const rows=[];if(link.status!=='Connected')return rows;
+  if(link.node)rows.push(['Public key',`${link.node.key.slice(0,16)}…`,'key',link.node.key]);
+  if(link.device){
+    if(link.device.model)rows.push(['Hardware',link.device.model]);
+    rows.push(['Firmware',[link.device.version,link.device.build&&`built ${link.device.build}`,`protocol ${link.device.protocol}`].filter(Boolean).join(' · ')]);
+  }
+  if(radio&&radio.frequency)rows.push(['Radio',`${(radio.frequency/1000).toFixed(3)} MHz · ${radio.bandwidth/1000} kHz · SF${radio.sf} · CR${radio.cr} · ${radio.power} dBm`]);
+  if(link.battery){const b=link.battery;rows.push(['Battery',`${(b.mv/1000).toFixed(2)} V${b.totalKb?` · storage ${b.usedKb} of ${b.totalKb} KB used`:''}`]);}
+  if(link.since)rows.push(['Connected for',linkDuration(now-link.since)]);
+  return rows;
+}
+function linkSummary(link){
+  const target=link.target,saved=link.saved;
+  if(link.status==='Connected')return {title:`Connected to ${link.node?.name||linkName(target)||'a companion'}`,route:linkRoute(target),
+    note:sameLink(target,saved)?'Saved: this service reconnects to it when it starts or the link drops.':'Not saved yet: it is saved once the companion has answered.'};
+  if(link.status==='Connecting')return {title:`Connecting to ${linkName(target)||'a companion'}…`,route:[linkRoute(target),link.detail].filter(Boolean).join(' · '),note:''};
+  const why=link.lastError?`The last connection closed: ${link.lastError}.`:'';
+  const next=saved?(link.autoReconnect?`Reconnecting to the saved companion (${linkName(saved)}) automatically every 10 seconds.`:`Saved companion: ${linkName(saved)}. Automatic reconnection is off until you press Connect.`):'No companion is saved. Choose one below and press Connect.';
+  return {title:'Not connected',route:target?`Last companion: ${linkRoute(target)}`:'',note:[why,next].filter(Boolean).join(' ')};
+}
+function renderConnectionNow(state){
+  const box=$('connectionNow');if(!box)return;
+  if(!state){box.dataset.status='Unavailable';$('connectionNowTitle').textContent='The Farscape service is not responding';$('connectionNowRoute').textContent='';$('connectionNowDetails').replaceChildren();$('connectionNowNote').textContent='Check that the service is running; this page retries every few seconds.';return;}
+  const link=state.link||{status:state.connection};const summary=linkSummary(link);
+  box.dataset.status=link.status;$('connectionNowTitle').textContent=summary.title;$('connectionNowRoute').textContent=summary.route;$('connectionNowNote').textContent=summary.note;
+  $('connectionNowDetails').replaceChildren(...linkDetails(link,state.radio).flatMap(([label,value,cls,title])=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;if(cls)dd.className=cls;if(title)dd.title=title;return [dt,dd];}));
+}
+// Opening settings shows the current (or last) companion in the connect form too.
+function prefillConnectionForm(link){
+  const t=link?.target||link?.saved;if(!t||!LINK_KINDS[t.kind])return;
+  $('transport').value=t.kind;
+  if(t.kind==='tcp'){$('endpoint').value=t.endpoint;return;}
+  connectionFormDevice={...t,note:link.status==='Connected'&&link.target?'in use':'last used'};
+  if([...$('devices').options].some(o=>o.value===t.endpoint))$('devices').value=t.endpoint;
+}
+// The serial port or Bluetooth device in use, kept in the device list even when a scan does not report it.
+let connectionFormDevice=null;
 function transport() {
   const type=$('transport').value;
   $('endpointLabel').hidden=type!=='tcp'; $('devices').hidden=type==='tcp'; $('pinLabel').hidden=$('scan').hidden=type!=='ble';
@@ -3993,7 +4046,7 @@ $('transport').onchange=transport;
 window.addEventListener('storage',refreshConversationPreferences);
 window.addEventListener('beforeunload',()=>{if(profileReloading)return;persistTrackOrder();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}});
 $('settingsClose').onclick=()=> $('radio').close();
-$('radioButton').onclick=()=>{ for (const el of $('radio').querySelectorAll('[data-edited]')) delete el.dataset.edited; $('radio').showModal(); transport(); refresh(); selectSettingsPage($('radio').dataset.page && !hardwareSettingsPage($('radio').dataset.page)?$('radio').dataset.page:(radioReady?($('radio').dataset.page||'radio'):'connection')); };
+$('radioButton').onclick=()=>{ for (const el of $('radio').querySelectorAll('[data-edited]')) delete el.dataset.edited; $('radio').showModal(); prefillConnectionForm(lastState?.link); transport(); refresh(); selectSettingsPage($('radio').dataset.page && !hardwareSettingsPage($('radio').dataset.page)?$('radio').dataset.page:(radioReady?($('radio').dataset.page||'radio'):'connection')); };
 function command(id,op,fields=()=>({})) {
   $(id).onclick=async()=>{try{await action(op,fields());$('radioError').textContent='Request queued';await refresh();}catch(err){$('radioError').textContent=err.message;}};
 }

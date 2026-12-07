@@ -161,6 +161,27 @@ fn encode_target(t: &Target) -> Value {
         Target::Ble{id,name,pin} => json!({"kind":"ble","endpoint":id,"name":name,"pin":pin}),
     }
 }
+/// A companion for the Connection page: how it is reached, without its Bluetooth PIN.
+fn describe_target(t: &Target) -> Value {
+    match t {
+        Target::Tcp(a) => json!({"kind":"tcp","endpoint":a.to_string()}),
+        Target::Serial(p) => json!({"kind":"serial","endpoint":p}),
+        Target::Ble{id,name,..} => json!({"kind":"ble","endpoint":id,"name":name}),
+    }
+}
+
+/// What the Connection page shows about the link: its state, the companion it reaches (or last reached), the saved
+/// companion this service reconnects to, and the connected radio's identity, hardware and battery.
+fn link_json(app: &App, saved: Option<&Target>, paused: bool) -> Value {
+    let (status, detail) = match &app.conn { Conn::Connected => ("Connected", None), Conn::Connecting(s) => ("Connecting", Some(s.as_str())), Conn::Disconnected => ("Disconnected", None) };
+    let device = app.device.as_ref().map(|d| json!({"model":d.model,"version":d.version,"build":d.build_date,"protocol":d.fw_ver,"maxContacts":d.max_contacts,"maxChannels":d.max_channels}));
+    let battery = app.batt.filter(|_| app.connected()).map(|(mv, used, total)| json!({"mv":mv,"usedKb":used,"totalKb":total}));
+    json!({"status":status,"detail":detail,"target":app.target.as_ref().map(describe_target),"since":app.connected_since,"lastError":app.last_error,
+           "saved":saved.map(describe_target),"autoReconnect":saved.is_some() && !paused,
+           "node":app.me.as_ref().filter(|_| app.connected()).map(|m| json!({"name":m.name,"key":crate::util::hex(&m.pubkey)})),
+           "device":device.filter(|_| app.connected()),"battery":battery})
+}
+
 fn decode_target(v: &Value) -> Option<Target> {
     let e=v["endpoint"].as_str().filter(|s| !s.is_empty() && !s.contains('\0'))?;
     match v["kind"].as_str()? {
@@ -446,7 +467,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                         Some(json!({"id":id,"preferenceId":preference_seed.as_ref().map(|seed|contact_preference_id(seed,&c.pubkey)),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())}))
                     }).collect();
                     let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
-                    json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session_id,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
+                    json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session_id,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(&app,saved.as_ref(),paused),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
                     }.to_string();
                     let tag = etag(body.as_bytes()); let len = body.len();
                     respond_validated(req, "application/json", &tag, std::io::Cursor::new(body), len); continue;
@@ -492,12 +513,17 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             "scan" => { if scan.as_ref().is_none_or(|(_,t)|t.elapsed()>Duration::from_secs(12)) { scan = Some((Scanner::start(Arc::new(||{})),std::time::Instant::now())); } Ok(()) }
             "connect" => {
                 let endpoint = text("endpoint");
-                let target = match text("transport") {
+                // The saved or current companion was checked when it first connected, so it can be chosen again even
+                // when a scan no longer reports it (a Bluetooth device not advertising, a port the scan misses).
+                let known = [saved.as_ref(),app.target.as_ref()].into_iter().flatten().find(|t| match (t,text("transport")) {
+                    (Target::Serial(p),"serial") => p==endpoint, (Target::Ble{id,..},"ble") => id==endpoint, _ => false }).cloned()
+                    .map(|t| match t { Target::Ble{id,name,pin} => Target::Ble{id,name,pin:value["pin"].as_u64().filter(|p|*p>0 && *p<=999999).map_or(pin,|p|p as u32)}, t => t });
+                let target = known.or_else(|| match text("transport") {
                     "tcp" => endpoint.parse::<SocketAddr>().ok().filter(|a| a.port()!=0 && !a.ip().is_unspecified()).map(Target::Tcp),
                     "serial" => link::serial::list_ports().into_iter().find(|(p,_)| p==endpoint).map(|(p,_)|Target::Serial(p)),
                     "ble" => scan.as_ref().and_then(|(s,_)|s.results.lock().unwrap().iter().find(|f|f.id==endpoint).cloned()).map(|f|Target::Ble{id:f.id,name:f.name,pin:value["pin"].as_u64().filter(|p|*p<=999999).unwrap_or(0) as u32}),
                     _ => None,
-                };
+                });
                 if let Some(t)=target { pending=Some(t.clone()); paused=false; retry=std::time::Instant::now()+Duration::from_secs(10); app.me=None; app.remotes.clear(); room_pending.clear(); attempted.clear(); app.connect(t); Ok(()) } else { Err("Select a discovered device or enter a TCP IP:port") }
             }
             "disconnect" => { paused=true;pending=None;app.disconnect(); Ok(()) }
@@ -751,6 +777,19 @@ mod tests {
         let removals = crate::app::tests::queued_commands(&app).len();
         assert_eq!(bulk(&mut app, json!({"change":"remove","confirm":"REMOVE","keys":[hex(&ann),hex(&ben)]})), Ok(2));
         assert_eq!(crate::app::tests::queued_commands(&app)[removals..].iter().filter(|&&c| c == crate::proto::CMD_REMOVE_CONTACT).count(), 2);
+    }
+
+    #[test]
+    fn the_connection_page_never_shows_the_bluetooth_pin() {
+        let ble=Target::Ble{id:"AA:BB".into(),name:"MeshPod".into(),pin:123456};
+        let shown=describe_target(&ble);
+        assert_eq!(shown,json!({"kind":"ble","endpoint":"AA:BB","name":"MeshPod"}));
+        let app=crate::app::tests::app_with_contacts(&[],&[]);
+        let link=link_json(&app,Some(&ble),false);
+        assert!(!link.to_string().contains("123456"));
+        assert_eq!(link["status"],"Connected");assert_eq!(link["autoReconnect"],true);
+        assert_eq!(link_json(&app,Some(&ble),true)["autoReconnect"],false,"a manual disconnect pauses reconnection");
+        assert_eq!(link_json(&app,None,false)["saved"],Value::Null);
     }
 
     #[test]
