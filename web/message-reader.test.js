@@ -60,8 +60,8 @@ test('channel reply mentions the sender without losing draft; DM reply stays pri
 });
 test('pressing and holding a timeline message enlarges it into a large swipeable bubble scoped to its channel',()=>{
  for(const id of ['messageZoomDialog','messageZoomBubble','messageZoomBody','messageZoomPrevious','messageZoomNext']) assert.match(html,new RegExp(`id="${id}"`));
- assert.match(app,/b\.longPressTriggered=true;window\.getSelection\?\.\(\)\?\.removeAllRanges\(\);openMessageZoom\(b\.renderedMessage\);\},550\);/,'a hold enlarges the message');
- assert.equal((app.match(/if\(doubleClickEnabled\)\{[^\n]*?showMessageActionsBubble\(b\.renderedMessage,b\);/g)||[]).length,2,'dblclick and the second click open Copy/Reply/Favourite');
+ assert.match(app,/b\.longPressTriggered=true;window\.getSelection\?\.\(\)\?\.removeAllRanges\(\);holdAction\(\);\},550\);/,'a hold enlarges the message');
+ assert.equal((app.match(/if\(doubleClickEnabled\)\{[^\n]*?doubleAction\(\);/g)||[]).length,2,'dblclick and the second click open Copy/Reply/Favourite');
  assert.match(app,/\$\('messageZoomBubble'\)\.addEventListener\('dblclick',[^\n]*showMessageZoomActions\(\);\}\);/,'inside the enlarged view, double-click opens the actions');
  assert.match(html,/\.message-zoom-bubble\{[^}]*padding:8px 14px/,'tighter padding');
  assert.doesNotMatch(html+app,/messageActionEnlarge/,'the actions bubble has no Enlarge button');

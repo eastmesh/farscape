@@ -308,13 +308,14 @@ function storedAppearance(savedTheme,savedScheme,legacyChoice) {
   return {theme:appearanceThemes.includes(savedTheme)||customAppearance(savedTheme)?savedTheme:legacy.theme,scheme:colorSchemes.includes(savedScheme)||customAppearance(savedScheme)?savedScheme:legacy.scheme};
 }
 let themeStyle='leaf', colorScheme='field-dark';
-let showBottomComposer=true, singleClickEnabled=true, doubleClickEnabled=true, zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
+let showBottomComposer=true, singleClickEnabled=true, doubleClickEnabled=true, messageGestures='standard', zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
 try {
   showBottomComposer=localStorage.getItem('showBottomComposer')!=='off';
   showTrackHeightButtons=localStorage.getItem('showTrackHeightButtons')==='on';
   messageStacking=localStorage.getItem('messageStacking')==='grouped'?'grouped':'individual';
   singleClickEnabled=localStorage.getItem('singleClickEnabled')!=='off';
   doubleClickEnabled=localStorage.getItem('doubleClickEnabled')!=='off';
+  messageGestures=localStorage.getItem('messageGestures')==='swap'?'swap':'standard';
   zoomArrowsEnabled=localStorage.getItem('zoomArrowsEnabled')!=='off';
   hideChannelNamesMobile=localStorage.getItem('hideChannelNamesMobile')==='on';
 } catch {}
@@ -1350,22 +1351,26 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       b.timelineHandlersInstalled=true;
       let longPressTimer=0, touchDoubleTapTimer=0, lastTouchAt=0, clickTimer=0, pressPointer=null, pressX=0, pressY=0;
       const cancelLongPress=()=>{if(longPressTimer){clearTimeout(longPressTimer);longPressTimer=0;}pressPointer=null;};
+      // A hold enlarges the message and a double click opens its actions, unless Settings swaps them. A double click
+      // reaches here twice (the timed second click, then dblclick), so the enlarged view only opens once.
+      const enlarge=(byHold=false)=>{if(!$('messageZoomDialog').open){openMessageZoom(b.renderedMessage);zoomOpenedByHold=byHold;}},actions=()=>showMessageActionsBubble(b.renderedMessage,b);
+      const holdAction=()=>messageGestures==='swap'?actions():enlarge(true),doubleAction=()=>messageGestures==='swap'?enlarge():actions();
       b.addEventListener('pointerdown',e=>{
         if(e.button!==0 && e.pointerType!=='touch') return;
         cancelLongPress();b.longPressTriggered=false;
         pressPointer=e.pointerId;pressX=e.clientX;pressY=e.clientY;
-        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;window.getSelection?.()?.removeAllRanges();openMessageZoom(b.renderedMessage);},550);
+        longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;window.getSelection?.()?.removeAllRanges();holdAction();},550);
       });
       b.addEventListener('pointermove',e=>{if(e.pointerId===pressPointer && Math.hypot(e.clientX-pressX,e.clientY-pressY)>8) cancelLongPress();});
       b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointercancel',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointerleave',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
-      b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;showMessageActionsBubble(b.renderedMessage,b);}});
+      b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;doubleAction();}});
       b.onclick=()=>{
         if(b.longPressTriggered){b.longPressTriggered=false;return;}
         if(!singleClickEnabled && !doubleClickEnabled) return;
         const select=()=>selectTimelineMessage(b.renderedMessage);
-        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;if(doubleClickEnabled){showMessageActionsBubble(b.renderedMessage,b);return;}}
+        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;if(doubleClickEnabled){doubleAction();return;}}
         if(doubleClickEnabled) clickTimer=window.setTimeout(()=>{clickTimer=0;if(singleClickEnabled) selectTimelineMessage(b.renderedMessage);},280);
         else if(singleClickEnabled) select();
       };
@@ -2361,6 +2366,10 @@ messageActionFavorite.onclick=()=>{
 // Pressing and holding a timeline message shows it as one big bubble in large type over the page; swiping (or the arrows)
 // steps through the same channel, and clicking anywhere off the bubble (or Escape) closes it.
 let zoomMessage=null,zoomSwipe=null,zoomHoldTimer=0,zoomReplying=false,zoomReplySending=false;
+// When a hold opens the view, lifting the finger can still fire a click, which lands on the backdrop now covering the
+// page; that click must not close it. The next real press clears the flag (iOS fires no such click).
+let zoomOpenedByHold=false;
+document.addEventListener('pointerdown',()=>{zoomOpenedByHold=false;},true);
 // Double-clicking (or pressing and holding) the enlarged message opens Copy/Reply/Favourite for it.
 function showMessageZoomActions(){if(zoomMessage)showMessageActionsBubble(zoomMessage,$('messageZoomBubble'));}
 function messageZoomPosition(messages,current){
@@ -2527,7 +2536,7 @@ $('messageZoomNext').onclick=()=>navigateMessageZoom(1);
 let zoomKeyHandled=false;
 $('messageZoomDialog').addEventListener('cancel',e=>{e.preventDefault();if(!zoomKeyHandled)dismissMessageZoom();});
 // The dialog and its stage are transparent and fill the window, so a click on either is a click off the bubble.
-$('messageZoomDialog').addEventListener('click',e=>{if(e.target===$('messageZoomDialog')||e.target.classList.contains('message-zoom-stage'))(zoomReplying?closeMessageZoomReply():closeMessageZoom());});
+$('messageZoomDialog').addEventListener('click',e=>{if(zoomOpenedByHold){zoomOpenedByHold=false;return;}if(e.target===$('messageZoomDialog')||e.target.classList.contains('message-zoom-stage'))(zoomReplying?closeMessageZoomReply():closeMessageZoom());});
 // Previous, next and close use the configurable message shortcuts (Arrow keys and Escape by default).
 $('messageZoomDialog').addEventListener('keydown',e=>{
   const handled=window.handleReaderShortcut?window.handleReaderShortcut(e):(e.key==='Escape'?(dismissMessageZoom(),true):false);
@@ -3533,6 +3542,8 @@ $('showCollapsedGroupMessages').onchange=()=>{setShowCollapsedGroupMessages($('s
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};
 $('zoomArrowsEnabled').checked=zoomArrowsEnabled;
 $('zoomArrowsEnabled').onchange=()=>{zoomArrowsEnabled=$('zoomArrowsEnabled').checked;$('messageZoomDialog').classList.toggle('no-arrows',!zoomArrowsEnabled);try{localStorage.setItem('zoomArrowsEnabled',zoomArrowsEnabled?'on':'off');}catch{}};
+$('messageGestures').value=messageGestures;
+$('messageGestures').onchange=()=>{messageGestures=$('messageGestures').value==='swap'?'swap':'standard';try{localStorage.setItem('messageGestures',messageGestures);}catch{}};
 for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClickEnabled','doubleClickEnabled']]) {
   $(id).checked=key==='singleClickEnabled'?singleClickEnabled:doubleClickEnabled;
   $(id).onchange=()=>{if(key==='singleClickEnabled')singleClickEnabled=$(id).checked;else doubleClickEnabled=$(id).checked;try{localStorage.setItem(key,$(id).checked?'on':'off');}catch{};};
