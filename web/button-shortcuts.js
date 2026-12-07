@@ -72,7 +72,9 @@
   };
   function toolbarButtons(){return [...document.querySelectorAll('#controls button'),document.getElementById('fullscreenToggle'),document.getElementById('collapseToolbar')].filter(Boolean);}
   function keyFor(button){return button.id?`id:${button.id}`:button.dataset.op?`op:${button.dataset.op}`:null;}
-  function baseLabel(button){return button.getAttribute('aria-label')||button.textContent.trim()||button.getAttribute('title')||'Toolbar button';}
+  function baseLabel(button){return button.getAttribute('aria-label')||button.textContent.trim()||button.getAttribute('title')||button.getAttribute('data-tooltip-title')||'Toolbar button';}
+  // While the page draws an element's tooltip, its title is held in data-tooltip-title (see app.js); write there then.
+  function setTitle(el,text){const held=el.hasAttribute('data-tooltip-title')?'data-tooltip-title':'title';if(el.getAttribute(held)!==text)el.setAttribute(held,text);}
   function actions(){
     const buttons=toolbarButtons(),base=buttons.map(button=>({key:keyFor(button),label:baseLabel(button),button})).filter(a=>a.key);
     const special=Object.entries(labels).map(([key,label])=>({key,label,button:linked[key]?document.getElementById(linked[key]):null}));
@@ -83,16 +85,16 @@
   function refreshTooltips(){
     const list=actions(),bindings=toolbarBindings();
     const speed=document.getElementById('playbackSpeed'),speedKeys=['context:previous','context:next'].map(key=>effectiveBinding(bindings,key)).filter(Boolean);
-    if(speed)speed.title=speedKeys.length?`Playback speed · ${speedKeys.join(' / ')} adjust while playing`:'Playback speed';
+    if(speed)setTitle(speed,speedKeys.length?`Playback speed · ${speedKeys.join(' / ')} adjust while playing`:'Playback speed');
     const extra=['messageZoomPrevious','messageZoomNext','globalSearchButton'].map(id=>document.getElementById(id)).filter(Boolean);
     for(const [selector,sendKey,closeKey] of [['#timelineComposeInput','compose:send','compose:close'],['.message-reply-compose textarea','reply:send',null],['#messageZoomReplyInput','reply:send',null]]){
       const input=document.querySelector(selector);if(!input)continue;
       const send=effectiveBinding(bindings,sendKey)||'unassigned',close=closeKey?effectiveBinding(bindings,closeKey):'';
-      input.title=`Send: ${send}${close?` · Close: ${close}`:''} · Tap outside to dismiss`;
+      setTitle(input,`Send: ${send}${close?` · Close: ${close}`:''} · Tap outside to dismiss`);
     }
     for(const button of [...toolbarButtons(),...extra,...document.querySelectorAll('#board .track-reorder')]){
       const shortcuts=button.classList.contains('track-reorder')?['track:up','track:down'].map(key=>effectiveBinding(bindings,key)):list.filter(a=>a.button===button).map(a=>effectiveBinding(bindings,a.key)).filter(Boolean);
-      const title=shortcutHint(baseLabel(button),shortcuts)+(button.id==='globalSearchButton' && globalBindingConflict(shortcuts[0])?'\nShortcut conflicts with a previously saved binding; change one in Settings.':'');if(button.title!==title)button.title=title;
+      const title=shortcutHint(baseLabel(button),shortcuts)+(button.id==='globalSearchButton' && globalBindingConflict(shortcuts[0])?'\nShortcut conflicts with a previously saved binding; change one in Settings.':'');setTitle(button,title);
       const aria=shortcuts.join(' ');if(aria)button.setAttribute('aria-keyshortcuts',aria);else button.removeAttribute('aria-keyshortcuts');
     }
   }

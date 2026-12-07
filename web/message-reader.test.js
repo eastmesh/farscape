@@ -99,7 +99,8 @@ test('the enlarged message has no header, backdrop or hint, and a click off the 
 test('reply mode turns the big bubble into a big reply bubble',()=>{
  const form=html.slice(html.indexOf('<form id="messageZoomReply"'),html.indexOf('</form>',html.indexOf('<form id="messageZoomReply"')));
  assert.match(form,/class="message-zoom-bubble message-zoom-reply" hidden/);
- for(const id of ['messageZoomReplyTo','messageZoomReplyQuote','messageZoomReplyInput','messageZoomReplyHint','messageZoomReplyCancel','messageZoomReplySend'])assert.match(form,new RegExp(`id="${id}"`),id);
+ for(const id of ['messageZoomReplyTo','messageZoomReplyQuote','messageZoomReplyInput'])assert.match(form,new RegExp(`id="${id}"`),id);
+ assert.doesNotMatch(form,/<button|<small/,'reply mode has no buttons or hint line');assert.match(form,/enterkeyhint="send"/);
  const open=app.slice(app.indexOf('function openMessageZoomReply('),app.indexOf('function closeMessageZoomReply('));
  assert.match(open,/styleAsOutgoingMessage\(message\[0\],form,/,'the reply bubble takes the outgoing colours');
  assert.match(open,/\$\('messageZoomBubble'\)\.hidden=true;form\.hidden=false;\$\('messageZoomDialog'\)\.classList\.add\('replying'\);/);
@@ -109,7 +110,7 @@ test('reply mode turns the big bubble into a big reply bubble',()=>{
  assert.match(app,/dialog\.style\.height=`\$\{viewport\.height\}px`;/,'the view follows the visible viewport above an on-screen keyboard');
  const send=app.slice(app.indexOf('async function sendMessageZoomReply('),app.indexOf("$('messageZoomReply').addEventListener('submit'"));
  assert.match(send,/readerHasReplyText\(original,input\.dataset\.replyPrefix\|\|''\)/,'a bare @mention is not sent');
- assert.match(send,/if\(live\)await action\('send',\{destination,text\}\);/);
+ assert.match(send,/if\(live\)await sendMessageParts\(destination,text\);/,'long replies are split');
  assert.match(send,/closeMessageZoomReply\(\);/,'after sending, the bubble returns to the message');
  assert.match(app,/window\.handleComposerShortcut\(e,'reply',sendMessageZoomReply,/);
  const dismiss=load('dismissMessageZoom',{});assert.ok(dismiss);

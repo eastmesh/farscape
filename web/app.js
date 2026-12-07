@@ -258,24 +258,33 @@ const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
 function messageByteLimit(destination) { const kind=trackKind(destination); return kind==='room' ? byteLimits.room : kind==='channel' ? byteLimits.channel : byteLimits.dm; }
 // What is sent is the trimmed text, so that is what counts toward the limit.
 function messageBytes(destination,text) { const used=utf8Length(String(text ?? '').trim()), limit=messageByteLimit(destination); return {used,limit,left:limit-used,over:used>limit}; }
-// Stop text at the destination's byte limit. Whatever overflows is cut from just before the caret, i.e. the end of
-// what was typed or pasted, so text already written after it survives. IME composition is limited once it ends.
-function limitMessageInput(input,destination) {
-  const limit=messageByteLimit(destination);
-  if(utf8Length(input.value.trim())<=limit) return false;
-  const end=input.selectionEnd ?? input.value.length,chars=Array.from(input.value.slice(0,end));let after=input.value.slice(end);
-  // Longest prefix of `list` that still fits; trimmed length only grows with the prefix, so binary search
-  // (removing one character at a time froze the page for seconds on a large paste).
-  const keep=(list,fits)=>{let lo=0,hi=list.length;while(lo<hi){const mid=(lo+hi+1)>>1;if(fits(list.slice(0,mid).join('')))lo=mid;else hi=mid-1;}return list.slice(0,lo).join('');};
-  const kept=keep(chars,head=>utf8Length((head+after).trim())<=limit);
-  if(utf8Length((kept+after).trim())>limit)after=keep(Array.from(after),tail=>utf8Length((kept+tail).trim())<=limit);
-  input.value=kept+after;
-  try{input.setSelectionRange(kept.length,kept.length);}catch{}
-  return true;
+// A message longer than the destination's byte limit is sent as several messages, in order. Each part breaks after
+// the last space or line break that fits (a word too long for one part is cut between characters), and is trimmed.
+const charBytes=ch=>{const code=ch.codePointAt(0);return code<0x80?1:code<0x800?2:code<0x10000?3:4;};
+function splitMessage(text,limit){
+  const chars=Array.from(String(text ?? '').trim()),parts=[];
+  if(!chars.length || !(limit>=4)) return chars.length && utf8Length(chars.join(''))<=limit ? [chars.join('')] : [];
+  let from=0;
+  while(from<chars.length){
+    let to=from,bytes=0;
+    while(to<chars.length && bytes+charBytes(chars[to])<=limit) bytes+=charBytes(chars[to++]);
+    if(to<chars.length){
+      let space=to;while(space>from && !/\s/.test(chars[space])) space--;
+      if(space>from && space-from>=(to-from)/2) to=space;
+    }
+    const part=chars.slice(from,to).join('').trim();if(part) parts.push(part);
+    from=to;while(from<chars.length && /\s/.test(chars[from])) from++;
+  }
+  return parts;
 }
-function limitMessageInputOn(input,destination) {
-  const apply=e=>{if(e?.isComposing) return;if(limitMessageInput(input,destination())) input.dispatchEvent(new Event('input',{bubbles:true}));};
-  input.addEventListener('input',apply);input.addEventListener('compositionend',apply);
+// Send `text` to `destination`, split to fit the radio's limit. If a part fails, the error says what was not sent.
+async function sendMessageParts(destination,text) {
+  const parts=splitMessage(text,messageByteLimit(destination));
+  for(let i=0;i<parts.length;i++){
+    try{await action('send',{destination,text:parts[i]});}
+    catch(err){if(i)err.unsent=parts.slice(i).join(' ');throw err;}
+  }
+  return parts.length;
 }
 const appearanceThemes=['modern','original','logic','logic-vivid','mixer','studio80','capsule','block','leaf','wire','ticket'];
 const colorSchemes=['standard-dark','standard-light','aurora-dark','aurora-light','field-dark','field-light','amber-dark','amber-light','ember-dark','ember-light','tidepool-dark','tidepool-light','topo-dark','topo-light','paper-dark','paper-light','blueprint-dark','blueprint-light','contrast-dark','contrast-light'];
@@ -748,7 +757,6 @@ function syncComposer() {
   $('destination').textContent = title(channel()) || 'No conversation';
   const draftValue=drafts[channel()] || '';
   if($('draft').value!==draftValue) $('draft').value=draftValue;
-  if(live && limitMessageInput($('draft'),channel())) drafts[channel()]=$('draft').value;
   $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && (c?.kind!=='room' || c.joined));
   syncMessageZoomReplyHint();
   syncByteNotice();
@@ -1898,10 +1906,9 @@ $('addContactForm').onsubmit = async e => {
 };
 $('search').oninput = sidebar;
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; };
-limitMessageInputOn($('draft'),()=>channel());
 function syncByteNotice() {
   if(!live) return;
-  $('demoNotice').textContent=radioReady ? `${messageByteLimit(channel())} UTF-8 bytes maximum` : 'Connect a companion to send and receive.';
+  $('demoNotice').textContent=radioReady ? `Messages over ${messageByteLimit(channel())} UTF-8 bytes are sent in parts` : 'Connect a companion to send and receive.';
 }
 let composerSending = false;
 $('composer').onsubmit = async e => {
@@ -1912,12 +1919,12 @@ $('composer').onsubmit = async e => {
   if(!$('draft').disabled) draft.focus({preventScroll:true});
   if (live) {
     const ch = channel();
-    if (messageBytes(ch,text).over) return;
+    if (!splitMessage(text,messageByteLimit(ch)).length) return;
     // The draft is only cleared once the server answers, so a second Enter or tap meanwhile would send it twice.
     if (composerSending) return;
     composerSending = true;
-    try { await action('send',{destination:ch,text}); if (drafts[ch]?.trim() === text) drafts[ch]=''; syncComposer(); await refresh(); }
-    catch (err) { $('demoNotice').textContent = err.message; }
+    try { await sendMessageParts(ch,text); if (drafts[ch]?.trim() === text) drafts[ch]=''; syncComposer(); await refresh(); }
+    catch (err) { if (err.unsent && drafts[ch]?.trim() === text) { drafts[ch]=err.unsent; syncComposer(); } $('demoNotice').textContent = err.message; }
     finally { composerSending = false; }
     return;
   }
@@ -2424,12 +2431,12 @@ function replyHintText(id){
   const contact=contacts.get(id);
   return live && !radioReady ? 'Companion disconnected.' : contact?.kind==='room' && !contact.joined ? 'Log into the room in Chat before sending.' : trackKind(id)==='dm' ? `Reply privately to ${title(id)}.` : `Reply in ${title(id)}; channel messages are visible to its members.`;
 }
+// Reply mode has no hint line or buttons: the box says why it cannot send in its placeholder and tooltip.
 function syncMessageZoomReplyHint(){
   if(!zoomReplying || !zoomMessage)return;
   const id=zoomMessage[0],input=$('messageZoomReplyInput');
-  $('messageZoomReplyHint').textContent=replyHintText(id);
   input.disabled=!canSendTo(id);
-  $('messageZoomReplySend').disabled=input.disabled || zoomReplySending;
+  input.placeholder=input.disabled?replyHintText(id):'Reply…';
 }
 function openMessageZoomReply(){
   const message=zoomMessage;if(!message)return;
@@ -2445,7 +2452,7 @@ function openMessageZoomReply(){
   input.value=timelineReplyDrafts.has(key)?timelineReplyDrafts.get(key):initial.text;input.setCustomValidity('');
   $('messageZoomBubble').hidden=true;form.hidden=false;$('messageZoomDialog').classList.add('replying');
   form.classList.remove('slide-next');void form.offsetWidth;form.classList.add('slide-next');
-  syncMessageZoomReplyHint();if(live)limitMessageInput(input,message[0]);resizeMessageZoomReply();
+  syncMessageZoomReplyHint();resizeMessageZoomReply();
   input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
 }
 function closeMessageZoomReply(restore=true){
@@ -2464,18 +2471,20 @@ async function sendMessageZoomReply(){
   const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),original=input.value,text=original.trim();
   const destination=Number(form.dataset.destination),key=form.dataset.replyKey;
   if(!zoomReplying || zoomReplySending || input.disabled)return;
-  if(!text || !readerHasReplyText(original,input.dataset.replyPrefix||'')){$('messageZoomReplyHint').textContent='Enter a reply before sending.';input.focus();return;}
-  // Byte limits come from the radio; demo mode has none (the bottom composer behaves the same).
-  if(live && messageBytes(destination,original).over)return;
+  if(!text || !readerHasReplyText(original,input.dataset.replyPrefix||'')){input.focus();return;}
+  // Byte limits come from the radio, which splits long replies; demo mode has none (the bottom composer behaves the same).
+  if(live && !splitMessage(text,messageByteLimit(destination)).length)return;
   zoomReplySending=true;syncMessageZoomReplyHint();
   try{
-    if(live)await action('send',{destination,text});
+    if(live)await sendMessageParts(destination,text);
     else{const atLatest=start+span>=latest-1 && start<=latest;data.push([destination,latest++,'You',text]);if(atLatest)start=latest+span*.18-span;timeline();}
     if(timelineReplyDrafts.get(key)===original)timelineReplyDrafts.delete(key);
     if(zoomReplying && form.dataset.replyKey===key){input.value='';timelineReplyDrafts.delete(key);closeMessageZoomReply();}
     if(live)await refresh();
   }catch(err){
-    if(zoomReplying && form.dataset.replyKey===key){input.setCustomValidity(err.message||'Unable to send');input.reportValidity();$('messageZoomReplyHint').textContent=err.message||'Unable to send';}
+    if(err.unsent && timelineReplyDrafts.get(key)===original)timelineReplyDrafts.set(key,err.unsent);
+    if(err.unsent && zoomReplying && form.dataset.replyKey===key && input.value===original){input.value=err.unsent;resizeMessageZoomReply();}
+    if(zoomReplying && form.dataset.replyKey===key){input.setCustomValidity(err.message||'Unable to send');input.reportValidity();}
     else{const notice=$('timelineNotice');notice.textContent=err.message||'Unable to send';notice.hidden=false;}
   }finally{zoomReplySending=false;syncMessageZoomReplyHint();}
 }
@@ -2490,14 +2499,11 @@ function syncMessageZoomViewport(){
 window.visualViewport?.addEventListener('resize',syncMessageZoomViewport);
 window.visualViewport?.addEventListener('scroll',syncMessageZoomViewport);
 $('messageZoomReplyInput').addEventListener('focus',()=>setTimeout(syncMessageZoomViewport,0));
-$('messageZoomReplyCancel').onclick=()=>closeMessageZoomReply();
 $('messageZoomReplyInput').addEventListener('input',e=>{
   e.target.setCustomValidity('');
   const form=$('messageZoomReply');if(form.dataset.replyKey!==undefined)timelineReplyDrafts.set(form.dataset.replyKey,e.target.value);
   resizeMessageZoomReply();
 });
-$('messageZoomReplyInput').addEventListener('input',e=>{if(live && !e.isComposing && limitMessageInput(e.target,Number($('messageZoomReply').dataset.destination)))resizeMessageZoomReply();});
-$('messageZoomReplyInput').addEventListener('compositionend',e=>{if(live)limitMessageInput(e.target,Number($('messageZoomReply').dataset.destination));});
 $('messageZoomReplyInput').addEventListener('keydown',e=>{if(e.key!=='Escape' && window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendMessageZoomReply,()=>closeMessageZoomReply());});
 $('messageZoomPrevious').onclick=()=>navigateMessageZoom(-1);
 $('messageZoomNext').onclick=()=>navigateMessageZoom(1);
@@ -2586,11 +2592,11 @@ function closeTimelineComposer(){saveTimelineComposerDraft();$('timelineComposeB
 async function sendTimelineComposer(){
   const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput'),original=input.value,text=original.trim(),destination=bubble.dataset.destination,replyKey=bubble.dataset.replyKey;
   if(!text||input.dataset.sending||!readerHasReplyText(original,input.dataset.replyPrefix||''))return;
-  if(messageBytes(Number(destination),original).over)return;
+  if(!splitMessage(text,messageByteLimit(Number(destination))).length)return;
   saveTimelineComposerDraft();
   input.dataset.sending='1';
-  try{await action('send',{destination:Number(destination),text});const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.delete(key);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
-  catch(err){const error=err.message||'Unable to send';if(!bubble.hidden && bubble.dataset.destination===destination){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}
+  try{await sendMessageParts(Number(destination),text);const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.delete(key);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
+  catch(err){const error=err.message||'Unable to send';if(err.unsent){const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.set(key,err.unsent);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){input.value=err.unsent;resizeMessageBubble(input);}}if(!bubble.hidden && bubble.dataset.destination===destination){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}
   finally{delete input.dataset.sending;}
 }
 function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
@@ -2603,7 +2609,7 @@ function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
     input.placeholder=reply?'Reply…':'Message…';input.setAttribute('aria-label',reply?'Reply message':'Timeline message');
     styleTimelineComposer(activeChannel,bubble);
     bubble.hidden=false;
-    input.value=reply?(timelineReplyDrafts.has(reply.draftKey)?timelineReplyDrafts.get(reply.draftKey):reply.text):(timelineComposerDrafts.get(bubble.dataset.destination)||'');input.setCustomValidity('');limitMessageInput(input,activeChannel);resizeMessageBubble(input);
+    input.value=reply?(timelineReplyDrafts.has(reply.draftKey)?timelineReplyDrafts.get(reply.draftKey):reply.text):(timelineComposerDrafts.get(bubble.dataset.destination)||'');input.setCustomValidity('');resizeMessageBubble(input);
     bubble.style.left=`${Math.max(8,Math.min(window.innerWidth-(bubble.offsetWidth||300)-8,point.clientX+8))}px`;
     bubble.style.top=`${Math.max(8,Math.min(window.innerHeight-(bubble.offsetHeight||70)-8,point.clientY+8))}px`;
     input.focus();input.setSelectionRange(input.value.length,input.value.length);
@@ -2615,7 +2621,6 @@ function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
   $('draft').focus();
 }
 $('timelineComposeInput').addEventListener('input',e=>{saveTimelineComposerDraft();e.target.setCustomValidity('');resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
-limitMessageInputOn($('timelineComposeInput'),()=>Number($('timelineComposeBubble').dataset.destination));
 $('timelineComposeInput').addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
 // The floating actions, message and reply boxes close when the user presses anywhere else or scrolls.
 // Pointer-down (in the capture phase) is used rather than click: the timeline's own pointer
@@ -3700,3 +3705,39 @@ $('board').addEventListener('pointerout',e=>{
 });
 for(const type of ['pointerdown','wheel','keydown'])document.addEventListener(type,hideMessageTooltip,{capture:true,passive:true});
 document.addEventListener('scroll',hideMessageTooltip,{capture:true,passive:true});
+// Button and control tooltips (`title`) are drawn the same way, because the browser's own cannot be made larger. While
+// the mouse is over an element its title is held in data-tooltip-title, so the browser does not show its small one
+// as well; it is put back when the mouse leaves. Text written to `title` meanwhile is moved there too.
+let titleTooltipElement=null,titleTooltipTimer=0;
+const titleTooltipObserver=new MutationObserver(()=>{
+  const el=titleTooltipElement;if(!el)return;
+  if(el.hasAttribute('title')){el.setAttribute('data-tooltip-title',el.getAttribute('title'));el.removeAttribute('title');}
+  if(!$('titleTooltip').hidden)showTitleTooltip();
+});
+function showTitleTooltip(){
+  const el=titleTooltipElement,tip=$('titleTooltip'),text=el?.getAttribute('data-tooltip-title');
+  if(!el?.isConnected || !text){tip.hidden=true;return;}
+  // A modal dialog sits above the page, so the tooltip goes inside it to be seen.
+  const host=el.closest('dialog[open]')||document.body;if(tip.parentNode!==host)host.appendChild(tip);
+  tip.textContent=text;tip.hidden=false;
+  const box=el.getBoundingClientRect(),width=tip.offsetWidth,height=tip.offsetHeight;
+  tip.style.left=`${Math.max(8,Math.min(window.innerWidth-width-8,box.left+box.width/2-width/2))}px`;
+  tip.style.top=`${box.bottom+8+height>window.innerHeight-8?Math.max(8,box.top-height-8):box.bottom+8}px`;
+}
+function hideTitleTooltip(){
+  clearTimeout(titleTooltipTimer);titleTooltipTimer=0;titleTooltipObserver.disconnect();
+  const el=titleTooltipElement;titleTooltipElement=null;$('titleTooltip').hidden=true;
+  if(el?.hasAttribute('data-tooltip-title')){if(!el.hasAttribute('title'))el.setAttribute('title',el.getAttribute('data-tooltip-title'));el.removeAttribute('data-tooltip-title');}
+}
+document.addEventListener('pointerover',e=>{
+  if(e.pointerType!=='mouse')return;
+  const el=e.target.closest?.('[title]');
+  if(!el || el===titleTooltipElement || el.closest('.clip'))return;
+  hideTitleTooltip();titleTooltipElement=el;
+  el.setAttribute('data-tooltip-title',el.getAttribute('title'));el.removeAttribute('title');
+  titleTooltipObserver.observe(el,{attributes:true,attributeFilter:['title']});
+  titleTooltipTimer=setTimeout(()=>{titleTooltipTimer=0;showTitleTooltip();},450);
+},true);
+document.addEventListener('pointerout',e=>{const el=titleTooltipElement;if(el && e.target.closest?.('[data-tooltip-title]')===el && !el.contains(e.relatedTarget))hideTitleTooltip();},true);
+document.addEventListener('pointermove',()=>{if(titleTooltipElement && !titleTooltipElement.isConnected)hideTitleTooltip();},{capture:true,passive:true});
+for(const type of ['pointerdown','wheel','keydown','scroll'])document.addEventListener(type,()=>{if(!$('titleTooltip').hidden || titleTooltipTimer)hideTitleTooltip();},{capture:true,passive:true});
