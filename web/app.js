@@ -604,6 +604,26 @@ function setGlobalTrackHeight(lines){
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}
   syncTrackHeightSlider();timeline();
 }
+// Keyboard height steps (Settings → Shortcuts), one line at a time between 1 and the slider's 40.
+const MAX_TRACK_STEP_LINES=40;
+const stepTrackHeight=(lines,delta)=>Math.min(MAX_TRACK_STEP_LINES,Math.max(1,normalizeTrackHeight(lines)+delta));
+// Every track and group bar taller or shorter by one line, keeping the differences between them.
+function changeAllTrackHeights(delta){
+  trackHeightLines=stepTrackHeight(trackHeightLines,delta);
+  for(const key of Object.keys(trackHeightOverrides)){const next=stepTrackHeight(trackHeightOverrides[key],delta);if(next===trackHeightLines)delete trackHeightOverrides[key];else trackHeightOverrides[key]=next;}
+  let groupsChanged=false;
+  for(const g of trackGroups)if(g.heightLines!==null){const next=stepTrackHeight(g.heightLines,delta);g.heightLines=next===trackHeightLines?null:next;groupsChanged=true;}
+  if(groupsChanged)persistTrackGroups();
+  try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));}catch{}
+  persistTrackHeights();syncTrackHeightSlider();timeline();
+}
+// The selected track (the one a click on the timeline chose, which the composer sends to) taller or shorter.
+function changeSelectedTrackHeight(delta){
+  if(!Number.isInteger(activeChannel)||!title(activeChannel))return false;
+  const kind=trackKind(activeChannel);
+  setTrackHeight(kind,activeChannel,stepTrackHeight(getTrackHeightLines(kind,activeChannel),delta));
+  return true;
+}
 function resetAllTrackHeights(){
   trackHeightLines=1;trackHeightOverrides=resetTrackHeightOverrides();
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,'1');localStorage.setItem(TRACK_HEIGHT_OVERRIDES_STORAGE,'{}');}catch{}

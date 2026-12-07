@@ -9,6 +9,7 @@
     'context:zoomIn':'+','alternate:zoomIn':'=','context:zoomOut':'-','alternate:zoomOut':'_',
     'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
+    'height:allTaller':'Shift+ArrowDown','height:allShorter':'Shift+ArrowUp','height:selectedTaller':'Alt+Shift+ArrowDown','height:selectedShorter':'Alt+Shift+ArrowUp',
     'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space'
   });
   function effectiveBinding(bindings,key){return Object.prototype.hasOwnProperty.call(bindings,key)?bindings[key]:(defaults[key]||'');}
@@ -62,13 +63,15 @@
     'context:zoomOut':'Zoom out','alternate:zoomOut':'Zoom out (alternate)',
     'reader:previous':'Enlarged message: previous','reader:next':'Enlarged message: next','reader:close':'Enlarged message: close',
     'track:up':'Focused track: move up','track:down':'Focused track: move down',
+    'height:allTaller':'All tracks: one line taller','height:allShorter':'All tracks: one line shorter',
+    'height:selectedTaller':'Selected track: one line taller','height:selectedShorter':'Selected track: one line shorter',
     'compose:send':'Floating composer: send','compose:close':'Floating composer: close','reply:send':'Reply bubble: send','global:search':'Search messages'
   };
   const linked={
     'context:previous':'previousMessage','context:next':'nextMessage','alternate:playToggle':'playToggle',
     'context:zoomIn':null,'alternate:zoomIn':null,'context:zoomOut':null,'alternate:zoomOut':null,
     'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,
-    'track:up':null,'track:down':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton'
+    'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton'
   };
   function toolbarButtons(){return [...document.querySelectorAll('#controls button'),document.getElementById('fullscreenToggle'),document.getElementById('collapseToolbar')].filter(Boolean);}
   function keyFor(button){return button.id?`id:${button.id}`:button.dataset.op?`op:${button.dataset.op}`:null;}
@@ -86,6 +89,8 @@
     const list=actions(),bindings=toolbarBindings();
     const speed=document.getElementById('playbackSpeed'),speedKeys=['context:previous','context:next'].map(key=>effectiveBinding(bindings,key)).filter(Boolean);
     if(speed)setTitle(speed,speedKeys.length?`Playback speed · ${speedKeys.join(' / ')} adjust while playing`:'Playback speed');
+    const slider=document.getElementById('trackHeightSlider'),heightKeys=['height:allShorter','height:allTaller'].map(key=>effectiveBinding(bindings,key)).filter(Boolean);
+    if(slider)setTitle(slider,heightKeys.length?`Track height in lines · ${heightKeys.join(' / ')} change every track`:'Track height in lines');
     const extra=['messageZoomPrevious','messageZoomNext','globalSearchButton'].map(id=>document.getElementById(id)).filter(Boolean);
     for(const [selector,sendKey,closeKey] of [['#timelineComposeInput','compose:send','compose:close'],['.message-reply-compose textarea','reply:send',null],['#messageZoomReplyInput','reply:send',null]]){
       const input=document.querySelector(selector);if(!input)continue;
@@ -161,6 +166,8 @@
     else if(key==='id:followToggle')setFollow(!followLive);
     else if(key==='context:zoomIn'||key==='alternate:zoomIn'){zoom(span/1.5);timeline();}
     else if(key==='context:zoomOut'||key==='alternate:zoomOut'){zoom(span*1.5);timeline();}
+    else if(key==='height:allTaller'||key==='height:allShorter')changeAllTrackHeights(key==='height:allTaller'?1:-1);
+    else if(key==='height:selectedTaller'||key==='height:selectedShorter'){if(!changeSelectedTrackHeight(key==='height:selectedTaller'?1:-1))return false;}
     else if(action.button && !action.button.disabled && !action.button.hidden)action.button.click();
     else return false;
     event.preventDefault();return true;
