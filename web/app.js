@@ -2913,8 +2913,32 @@ board.addEventListener('contextmenu',e=>{if(boardPointerType!=='mouse' && e.targ
 board.addEventListener('selectstart',e=>{const node=e.target?.nodeType===3?e.target.parentElement:e.target;if(node?.closest?.('.lane,.track-group-bar,.clip'))e.preventDefault();});
 // Two-finger pinch on the timeline changes the time scale. The time under the fingers' midpoint
 // stays under it, so a pinch can also pan; Live and Follow keep running and only the scale changes.
+// Spreading or closing the fingers vertically instead changes the height of the track (or closed
+// group) under them, a line at a time as the gap between the fingers grows or shrinks, like its
+// resize edge. Which one a pinch does is decided by how the fingers first move, and then kept.
 // A pinch replaces any one-finger drag, hold or tap that its first finger started.
 const timelineTouches=new Map();let timelinePinch=null,cancellingPinchHolds=false;
+const PINCH_AXIS_SLOP=12;
+// 'height' when the fingers' vertical gap has changed more than their horizontal gap, 'time' for a
+// horizontal pinch or a two-finger slide, or null while they have barely moved.
+function timelinePinchAxis(pinch,{gapX,gapY,mid,midY}) {
+  const spreadX=Math.abs(gapX-pinch.gapX),spreadY=Math.abs(gapY-pinch.gapY),slide=Math.hypot(mid-pinch.mid,midY-pinch.midY);
+  if(Math.max(spreadX,spreadY,slide)<PINCH_AXIS_SLOP) return null;
+  return pinch.height && spreadY>spreadX && spreadY>=PINCH_AXIS_SLOP ? 'height' : 'time';
+}
+// What a vertical pinch on this row resizes: a track, or a closed group's bar (an open group's bar is always one line).
+function pinchHeightTarget(row) {
+  if(row?.dataset.trackGroupRow) {
+    const groupId=row.dataset.trackGroupRow,group=trackGroupById(groupId);
+    if(!group || !row.classList.contains('collapsed')) return null;
+    const lines=trackGroupHeightLines(group);
+    return {row,kind:'group',groupId,startLines:lines,currentLines:lines};
+  }
+  const [kind,rawId]=String(row?.dataset.trackKey||'').split(':');
+  if(!['channel','dm','room'].includes(kind)) return null;
+  const lines=getTrackHeightLines(kind,Number(rawId));
+  return {row,kind,trackId:Number(rawId),startLines:lines,currentLines:lines};
+}
 function pinchTimeScale(pinch,distance,midX) {
   const next=Math.max(MIN_TIME_SPAN,Math.min(MAX_TIME_SPAN,pinch.span*pinch.distance/Math.max(1,distance)));
   const fraction=Math.max(0,Math.min(1,(midX-pinch.laneLeft)/pinch.width));
@@ -2922,7 +2946,7 @@ function pinchTimeScale(pinch,distance,midX) {
 }
 function timelinePinchGeometry() {
   const [a,b]=[...timelineTouches.values()];
-  return {distance:Math.hypot(b.x-a.x,b.y-a.y),mid:(a.x+b.x)/2};
+  return {distance:Math.hypot(b.x-a.x,b.y-a.y),mid:(a.x+b.x)/2,midY:(a.y+b.y)/2,gapX:Math.abs(b.x-a.x),gapY:Math.abs(b.y-a.y)};
 }
 function cancelDragForPinch() {
   if(!drag) return;
@@ -2945,9 +2969,11 @@ board.addEventListener('pointerdown',e=>{
   e.preventDefault();e.stopPropagation();
   cancelDragForPinch();
   // The first finger may have started a message hold: cancel it like a lifted finger would.
-  const rect=lane.getBoundingClientRect(),width=lane.clientWidth||rect.width,{distance,mid}=timelinePinchGeometry();
+  const rect=lane.getBoundingClientRect(),width=lane.clientWidth||rect.width,{distance,mid,midY,gapX,gapY}=timelinePinchGeometry();
   if(!width) {timelinePinch=null;return;}
-  timelinePinch={distance:Math.max(1,distance),span,laneLeft:rect.left,width,anchor:start+(mid-rect.left)/width*span,frame:0,moved:false};
+  // The row between the fingers is the one a vertical pinch resizes; the fingers may rest on the rows either side.
+  const rows='.row[data-track-key],.row[data-track-group-row]',height=pinchHeightTarget(document.elementFromPoint(mid,midY)?.closest?.(rows)||lane.closest(rows));
+  timelinePinch={distance:Math.max(1,distance),span,laneLeft:rect.left,width,anchor:start+(mid-rect.left)/width*span,frame:0,moved:false,axis:null,mid,midY,gapX,gapY,height};
   board.setPointerCapture(e.pointerId);
   // The first finger may have started a message hold: cancel it like a lifted finger would.
   cancellingPinchHolds=true;
@@ -2960,8 +2986,17 @@ board.addEventListener('pointermove',e=>{
   touch.x=e.clientX;touch.y=e.clientY;
   if(!timelinePinch || timelineTouches.size<2) return;
   e.preventDefault();e.stopPropagation();
-  const {distance,mid}=timelinePinchGeometry(),next=pinchTimeScale(timelinePinch,distance,mid);
+  const geometry=timelinePinchGeometry();
+  timelinePinch.axis||=timelinePinchAxis(timelinePinch,geometry);
+  if(!timelinePinch.axis) return;
   timelinePinch.moved=true;
+  if(timelinePinch.axis==='height') {
+    const state=timelinePinch.height,mobile=lastTrackMobile??window.matchMedia('(max-width:580px)').matches;
+    const lines=trackHeightFromDrag(state.startLines,geometry.gapY-timelinePinch.gapY,trackHeightForLines(1,mobile));
+    if(lines!==state.currentLines) previewTrackResize(state,lines);
+    return;
+  }
+  const next=pinchTimeScale(timelinePinch,geometry.distance,geometry.mid);
   if(liveTrack || followLive) zoom(next.span,next.fraction);
   else {span=next.span;start=next.start;}
   if(!timelinePinch.frame) {
@@ -2977,6 +3012,14 @@ function endTimelineTouch(e) {
   if(timelineTouches.size>=2) return;
   const state=timelinePinch;timelinePinch=null;
   if(state.frame) cancelAnimationFrame(state.frame);
+  if(state.axis==='height') {
+    const resized=state.height;
+    if(resized.currentLines===resized.startLines) return;
+    if(e.type!=='pointerup') timeline();
+    else if(resized.kind==='group') setTrackGroupHeight(resized.groupId,resized.currentLines);
+    else setTrackHeight(resized.kind,resized.trackId,resized.currentLines);
+    return;
+  }
   if(state.moved) timeline();
 }
 for(const type of ['pointerup','pointercancel']) board.addEventListener(type,endTimelineTouch,true);

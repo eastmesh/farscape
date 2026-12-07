@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- On a touch screen, a vertical two-finger pinch on a track changes its height: spread the fingers apart to make it taller, or pinch them together to make it shorter. It grows a line at a time as the gap between the fingers widens, and is kept when you lift them. A closed group's bar works the same way. A sideways pinch still zooms the time scale. The way the fingers first move decides which a pinch does.
 - A selected channel, DM or room track is now outlined in its colour, as a selected group is, in every colour scheme, instead of having its lane shaded. With vivid tracks on, the outline takes the track's text colour so it shows against the coloured lane. The track's name stays highlighted as before.
 - The timeline redraws much faster. Tracks and their messages are kept between redraws rather than built again, so new messages arriving, hiding a track or changing a favourite no longer restyle every bubble, and zooming no longer restyles the whole timeline to move the grid lines. On a busy day view a redraw takes about a seventh of the time and a zoom step under half.
 - The service answers the page's regular update checks about four times faster, as it keeps each conversation's messages ready to send until they change.
