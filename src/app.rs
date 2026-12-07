@@ -907,6 +907,25 @@ impl App {
         self.push(frame, expect);
     }
 
+    /// Send a failed outgoing message again. It is sent as a fresh message, timestamped now, and the failed copy is
+    /// removed, so the conversation does not show the message twice. False if it is not a failed message of ours or
+    /// it could not be handed to the radio.
+    pub fn retry_text(&mut self, key: ChatKey, id: u64) -> bool {
+        let Some(text) = self.msg_ref(key, id).filter(|m| m.out && m.status == Status::Failed).map(|m| m.text.clone()) else { return false };
+        let next = self.next_id;
+        self.send_text(key, &text);
+        if self.next_id == next {
+            return false;
+        }
+        if let Some(chat) = self.chats.get_mut(&key) {
+            chat.msgs.retain(|m| m.id != id);
+        }
+        if let Some(s) = &mut self.store {
+            s.delete(id);
+        }
+        true
+    }
+
     pub fn advert(&mut self, flood: bool) {
         let l = if flood { "Flood advert" } else { "Zero-hop advert" };
         self.push(proto::self_advert(flood), Expect::Label(l.into()));
@@ -1256,6 +1275,25 @@ mod tests {
         let mut f = vec![proto::PUSH_LOG_RX_DATA, 24, (-80i8) as u8];
         f.extend(raw);
         app.on_frame(&f);
+    }
+
+    #[test]
+    fn retrying_a_failed_message_sends_it_again_and_drops_the_failed_copy() {
+        let mut app=test_app();let (link,_rx)=Link::fake();app.link=Some(link);app.conn=Conn::Connected;
+        let key=ChatKey::Contact([0x42;32]);
+        let sent=outgoing(&mut app,key,100,"are you there");
+        assert!(!app.retry_text(key,sent),"only failed messages are retried");
+        let failed=outgoing(&mut app,key,200,"hello room");app.set_status(key,failed,Status::Failed);
+        assert!(app.retry_text(key,failed));
+        let msgs=&app.chats[&key].msgs;
+        assert!(msgs.iter().all(|m|m.id!=failed),"the failed copy is gone");
+        let resent=msgs.last().unwrap();
+        assert_eq!((resent.text.as_str(),resent.status,resent.out),("hello room",Status::Pending,true));
+        assert!(resent.id>failed);assert!(resent.ts>200,"sent again now");
+        assert!(app.queue.iter().any(|c|matches!(c.expect,Expect::Dm(k,id) if k==key && id==resent.id)));
+        assert!(!app.retry_text(key,failed),"a retried message cannot be retried twice");
+        let again=outgoing(&mut app,key,300,"offline");app.set_status(key,again,Status::Failed);app.conn=Conn::Disconnected;
+        assert!(!app.retry_text(key,again));assert!(app.chats[&key].msgs.iter().any(|m|m.id==again),"kept when it could not be sent");
     }
 
     #[test]

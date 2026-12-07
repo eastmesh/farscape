@@ -345,11 +345,11 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             "disconnect" => { paused=true;pending=None;app.disconnect(); Ok(()) }
             "forget" => { if save_target(&profile,None).is_ok(){saved=None;pending=None;paused=true;app.disconnect();Ok(())}else{Err("Could not clear saved companion")} }
             _ if !app.connected() || app.me.is_none() => Err("Radio is not ready"),
-            "send" | "room-login" | "room-logout" | "room-resync" => (|| {
+            "send" | "retry" | "room-login" | "room-logout" | "room-resync" => (|| {
                 let id = value["destination"].as_u64().or(value["channel"].as_u64()).ok_or("Select a destination")?;
                 let key = ids.iter().find(|(_,i)| **i as u64==id).map(|(k,_)|*k).ok_or("Unknown destination")?;
                 let contact = match key { ChatKey::Contact(pk) => Some(app.contact(&pk).filter(|c|contact_kind(c.kind).is_some()).ok_or("Contact unavailable")?), _=>None };
-                if text("op") != "send" {
+                if !matches!(text("op"), "send" | "retry") {
                     let pk=contact.filter(|c|c.kind==crate::proto::ADV_ROOM).ok_or("Select a room")?.pubkey;
                     let pass=text("password");
                     let slot=format!("{}:{}",crate::util::hex(&app.me.as_ref().unwrap().pubkey),crate::util::hex(&pk));
@@ -387,6 +387,10 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                         limit=crate::proto::MAX_ROOM_POST_LEN;
                     }
                     _=>{}
+                }
+                if text("op")=="retry" {
+                    let message=value["message"].as_u64().ok_or("Select a message")?;
+                    return if app.retry_text(key,message) {Ok(())} else {Err("That message can no longer be retried")};
                 }
                 let msg=text("text").trim();
                 if msg.is_empty() || msg.contains('\0') {return Err("Invalid message content");}

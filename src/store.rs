@@ -221,6 +221,10 @@ impl Store {
         self.write(format!("R\t{id}\t{}\t{snr}\n", hex(relay)));
     }
 
+    pub fn delete(&mut self, id: u64) {
+        self.write(format!("D\t{id}\n"));
+    }
+
     pub fn set_status(&mut self, id: u64, s: Status) {
         self.write(format!("S\t{id}\t{}\n", status_code(s)));
     }

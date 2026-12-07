@@ -737,7 +737,11 @@ function chat() {
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
     if (outgoing) {
       const label = dmDelivery(m[5]);
-      if (label) item.append(element('small',label,'dm-delivery failed'));
+      if (label) {
+        const note=element('small',label,'dm-delivery failed');
+        if (canRetryMessage(m)) { const retry=element('button','Retry','message-retry');retry.type='button';retry.title='Send this message again';retry.onclick=()=>retryMessage(m,retry);note.append(' ',retry); }
+        item.append(note);
+      }
     }
     return item;
   }));
@@ -2263,8 +2267,19 @@ window.addEventListener('resize',()=>positionRulerClock());
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>positionRulerClock()).observe($('board'));
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
-const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite');
+const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionRetry=$('messageActionRetry');
 const timelineReplyDrafts=new Map(),messageActionsHome=$('messageActionsBubble').parentElement;
+// A failed outgoing message (direct, room or channel) can be sent again. The radio server sends it afresh and drops
+// the failed copy, so it moves to the present instead of appearing twice.
+const canRetryMessage=message=>live && message?.[7]===true && message[5]==='Failed';
+async function retryMessage(message,button=null){
+  if(button)button.disabled=true;
+  try{await action('retry',{destination:message[0],message:message[4]});await refresh();}
+  catch(err){
+    if(button)button.disabled=false;
+    const notice=mode==='chat'?$('demoNotice'):$('timelineNotice');notice.textContent=err.message||'Unable to retry';notice.hidden=false;
+  }
+}
 function closeMessageActionsBubble(){actionBubbleMessage=null;actionBubbleAnchor=null;$('messageActionsBubble').hidden=true;}
 // Icon and text ink for the actions bubble follows the colour actually painted behind it, not the track colour.
 let colorProbe=null;
@@ -2317,7 +2332,7 @@ function showMessageActionsBubble(message,clip){
   if(bubble.parentElement!==host)host.append(bubble);
   bubble.style.cssText='';
   const invite=/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''));
-  const buttons=[messageActionCopy,messageActionReply,messageActionFavorite];
+  const buttons=[...(canRetryMessage(message)?[messageActionRetry]:[]),messageActionCopy,messageActionReply,messageActionFavorite];
   bubble.classList.toggle('has-invite',invite); // a class rather than :has(), which Safari before 15.4 drops
   if(invite){
     const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
@@ -2333,6 +2348,7 @@ function showMessageActionsBubble(message,clip){
   bubble.style.left=`${scrollX+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
   bubble.style.top=`${scrollY+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
 }
+messageActionRetry.onclick=()=>{const message=actionBubbleMessage;closeMessageActionsBubble();if(message)retryMessage(message);};
 messageActionFavorite.onclick=()=>{
   if(!actionBubbleMessage)return;
   const message=actionBubbleMessage;toggleFavoriteMessage(message);
