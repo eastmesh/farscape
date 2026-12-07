@@ -106,6 +106,18 @@ fn save_json(path:&std::path::Path, value:&Value) -> std::io::Result<()> {
     let result=(||{ f.write_all(value.to_string().as_bytes())?; f.sync_all()?; std::fs::rename(&tmp,path) })();
     if result.is_err(){let _=std::fs::remove_file(tmp);} result
 }
+/// The largest settings profile the server keeps: custom notification sounds travel inside it.
+const MAX_PROFILE_BYTES: usize = 32 * 1024 * 1024;
+/// A profile the browser saved to the server, shared by every browser that loads it. Only its outline is checked here;
+/// the page validates each value again when it loads one, as it does for a file.
+fn shared_profile(body:&[u8]) -> Result<Value, &'static str> {
+    let value: Value = serde_json::from_slice(body).map_err(|_| "The profile is not valid JSON")?;
+    if value["format"] != "farscape-profile" || value["version"] != 1 || !value["settings"].is_object() {
+        return Err("That is not a Farscape profile");
+    }
+    Ok(value)
+}
+
 fn load_target(path:&std::path::Path)->Option<Target>{
     let f=std::fs::File::open(path).ok()?;
     let mut bytes=Vec::new(); f.take(4097).read_to_end(&mut bytes).ok()?;
@@ -223,6 +235,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     let session_id=getrandom::fill(&mut session_bytes).ok().map(|_|crate::util::hex(&session_bytes));
     let mut scan: Option<(Scanner, std::time::Instant)> = None;
     let profile=crate::util::data_dir().join("web-companion.json");
+    let profile_store=crate::util::data_dir().join("web-profile.json");
     let mut saved=load_target(&profile);
     let mut pending:Option<Target>=None;
     let mut paused=false;
@@ -283,6 +296,13 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let stamp = crate::kindle::stamp(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
                 respond(req, 200, "text/plain; charset=utf-8", stamp.into_bytes()); continue;
             }
+            if path == "/api/profile" {
+                match std::fs::read(&profile_store) {
+                    Ok(bytes) => respond(req, 200, "application/json", bytes),
+                    Err(_) => reply(req, 404, json!({"error":"No profile is saved on the server yet"})),
+                }
+                continue;
+            }
             if path == "/custom-themes.css" { respond(req, 200, "text/css; charset=utf-8", crate::themes::css().into_bytes()); continue; }
             if path == "/custom-themes.json" { reply(req, 200, crate::themes::list_json()); continue; }
             let value = match path {
@@ -319,6 +339,26 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 _ => { reply(req,404,json!({"error":"Not found"})); continue; }
             };
             reply(req,200,value); continue;
+        }
+        if req.method() == &Method::Post && path == "/api/profile" {
+            if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") {
+                reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
+            }
+            if !matches!(req.body_length(), Some(1..=MAX_PROFILE_BYTES)) {
+                reply(req,413,json!({"error":"The profile is too large to save on the server"})); continue;
+            }
+            let mut body = Vec::new();
+            if req.as_reader().take(MAX_PROFILE_BYTES as u64).read_to_end(&mut body).is_err() {
+                reply(req,400,json!({"error":"The profile did not arrive in full"})); continue;
+            }
+            match shared_profile(&body) {
+                Ok(value) => match save_json(&profile_store,&value) {
+                    Ok(()) => reply(req,200,json!({"ok":true})),
+                    Err(_) => reply(req,500,json!({"error":"The server could not save the profile"})),
+                },
+                Err(e) => reply(req,400,json!({"error":e})),
+            }
+            continue;
         }
         if req.method() != &Method::Post || path != "/api/action" {
             reply(req,404,json!({"error":"Not found"})); continue;
@@ -511,6 +551,15 @@ mod tests {
         std::fs::write(dir.join("update-status.json"), r#"{"state":"checking","latest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#).unwrap();
         assert_eq!(update_status_at(&dir)["available"], false);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shared_profile_accepts_only_profiles() {
+        assert!(shared_profile(br#"{"format":"farscape-profile","version":1,"settings":{"themeStyle":"leaf"},"conversations":{}}"#).is_ok());
+        assert!(shared_profile(b"not json").is_err());
+        assert!(shared_profile(br#"{"format":"farscape-track-layout","version":1,"settings":{}}"#).is_err());
+        assert!(shared_profile(br#"{"format":"farscape-profile","version":2,"settings":{}}"#).is_err());
+        assert!(shared_profile(br#"{"format":"farscape-profile","version":1,"settings":[]}"#).is_err());
     }
 
     #[test]

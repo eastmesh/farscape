@@ -3612,29 +3612,62 @@ async function applyProfileConversations(conversations,withSounds){
   try{localStorage.setItem('farscape.conversation-records.changed.v1',String(Date.now())+Math.random());}catch{}
 }
 function saveProfileState(){persistTrackOrder();persistTrackGroups();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}}
-$('profileExport').onclick=async()=>{
+async function currentProfile(){
   saveProfileState();
-  let profile;
-  try{profile=profileExport(localStorage,await currentProfileConversations());}
-  catch{$('profileStatus').textContent='The settings could not be read from this browser’s storage.';return;}
+  try{return profileExport(localStorage,await currentProfileConversations());}
+  catch{$('profileStatus').textContent='The settings could not be read from this browser’s storage.';return null;}
+}
+$('profileExport').onclick=async()=>{
+  const profile=await currentProfile();if(!profile)return;
   const url=URL.createObjectURL(new Blob([JSON.stringify(profile,null,2)],{type:'application/json'}));
   const link=document.createElement('a');link.href=url;link.download=`farscape-profile-${new Date().toISOString().slice(0,10)}.json`;
   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   $('profileStatus').textContent='Profile exported.';
 };
 $('profileImport').onclick=()=>$('profileFile').click();
-$('profileFile').onchange=async()=>{
-  const file=$('profileFile').files[0];$('profileFile').value='';if(!file)return;
-  let profile;
-  try{profile=parseProfile(await file.text());}catch(err){$('profileStatus').textContent=`Import failed: ${err.message}`;return;}
+// Replaces this browser's settings with a parsed profile or layout, from a file or the server, and reloads.
+async function applyLoadedProfile(profile,source='this profile'){
   const question=profile.kind==='profile'
-    ?'Replace all of this browser’s settings, track layout, groups, emojis and sounds with this profile? The page will reload.'
+    ?`Replace all of this browser’s settings, track layout, groups, emojis and sounds with ${source}? The page will reload.`
     :`Replace the current track order, colours, heights, hidden tracks${profile.conversations?', emojis':''} and groups with this layout? The page will reload.`;
   if(!confirm(question))return;
   try{if(profile.conversations)await applyProfileConversations(profile.conversations,profile.kind==='profile');}
   catch(err){$('profileStatus').textContent=`Import failed while saving emojis and sounds: ${err.message||err}`;return;}
   try{applyProfileSettings(profile.settings,profile.keys);}catch{$('profileStatus').textContent='Import failed: the settings could not be saved in this browser.';return;}
   profileReloading=true;location.reload();
+}
+$('profileFile').onchange=async()=>{
+  const file=$('profileFile').files[0];$('profileFile').value='';if(!file)return;
+  let profile;
+  try{profile=parseProfile(await file.text());}catch(err){$('profileStatus').textContent=`Import failed: ${err.message}`;return;}
+  await applyLoadedProfile(profile);
+};
+// The server keeps one profile in its data folder, so every browser using it can load the same settings. Export and
+// Import stay for backups. Demo mode has no server to keep it.
+async function serverProfileError(response,fallback){
+  try{const body=await response.json();if(body?.error)return body.error;}catch{}
+  return fallback;
+}
+$('profileSaveServer').onclick=async()=>{
+  if(!live){$('profileStatus').textContent='Saving to the server needs a Farscape server; demo mode has none.';return;}
+  if(!confirm('Save this browser’s settings, track layout, groups, emojis and sounds to the server? This replaces the profile saved there.'))return;
+  const profile=await currentProfile();if(!profile)return;
+  $('profileStatus').textContent='Saving to the server…';
+  try{
+    const response=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(profile)});
+    $('profileStatus').textContent=response.ok?`Profile saved to the server at ${clock(Date.parse(profile.exported)/1000)}.`:`Save failed: ${await serverProfileError(response,`the server answered ${response.status}`)}.`;
+  }catch{$('profileStatus').textContent='Save failed: the server could not be reached.';}
+};
+$('profileLoadServer').onclick=async()=>{
+  if(!live){$('profileStatus').textContent='Loading from the server needs a Farscape server; demo mode has none.';return;}
+  let profile,saved;
+  try{
+    const response=await fetch('/api/profile',{cache:'no-store'});
+    if(!response.ok){$('profileStatus').textContent=`Load failed: ${await serverProfileError(response,`the server answered ${response.status}`)}.`;return;}
+    const text=await response.text();
+    profile=parseProfile(text);saved=Date.parse(JSON.parse(text).exported);
+  }catch(err){$('profileStatus').textContent=`Load failed: ${err instanceof TypeError?'the server could not be reached':err.message}`;return;}
+  await applyLoadedProfile(profile,Number.isFinite(saved)?`the profile saved on the server on ${new Date(saved).toLocaleString()}`:'the profile saved on the server');
 };
 $('profileReset').onclick=async()=>{
   if(!confirm('Reset every setting to its default: theme, display, clock, gestures, shortcuts, track layout, groups, emojis and sounds? Favourite messages are kept. Export a profile first if you may want them back. The page will reload.'))return;

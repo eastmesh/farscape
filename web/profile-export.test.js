@@ -63,3 +63,10 @@ test('Display settings offer export, import and reset, and the reload does not s
  const apply=app.slice(app.indexOf('async function applyProfileConversations'),app.indexOf('function saveProfileState'));
  assert.match(apply,/const mode=withSounds\?\(wanted\.mode\|\|'default'\):record\.mode;/,'a layout import keeps each sound');
 });
+
+test('the profile can be saved to and loaded from the server, alongside export and import',()=>{
+ for(const id of ['profileSaveServer','profileLoadServer'])assert.ok(html.includes(`id="${id}"`),id);
+ assert.match(app,/fetch\('\/api\/profile',\{method:'POST',headers:\{'Content-Type':'application\/json'\},body:JSON\.stringify\(profile\)\}\)/,'saving posts the same profile Export writes');
+ assert.match(app,/profile=parseProfile\(text\)/,'a loaded profile passes the same checks as an imported file');
+ assert.match(app,/await applyLoadedProfile\(profile,/,'and is applied the same way');
+});
