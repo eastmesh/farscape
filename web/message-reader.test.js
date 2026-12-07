@@ -99,7 +99,7 @@ test('the enlarged message has no header, backdrop or hint, and a click off the 
 test('reply mode turns the big bubble into a big reply bubble',()=>{
  const form=html.slice(html.indexOf('<form id="messageZoomReply"'),html.indexOf('</form>',html.indexOf('<form id="messageZoomReply"')));
  assert.match(form,/class="message-zoom-bubble message-zoom-reply" hidden/);
- for(const id of ['messageZoomReplyTo','messageZoomReplyQuote','messageZoomReplyInput'])assert.match(form,new RegExp(`id="${id}"`),id);
+ assert.match(form,/id="messageZoomReplyInput"/);assert.doesNotMatch(form,/<blockquote|messageZoomReplyQuote/,'the replied-to message is not quoted');
  assert.doesNotMatch(form,/<button|<small/,'reply mode has no buttons or hint line');assert.match(form,/enterkeyhint="send"/);
  const open=app.slice(app.indexOf('function openMessageZoomReply('),app.indexOf('function closeMessageZoomReply('));
  assert.match(open,/styleAsOutgoingMessage\(message\[0\],form,/,'the reply bubble takes the outgoing colours');
@@ -122,7 +122,6 @@ test('reply mode turns the big bubble into a big reply bubble',()=>{
 test('the large view can write a new message to a track, with no quoted message',()=>{
  assert.match(html,/<select id="trackClickAction"><option value="select">Selects it \(double click focuses it\)<\/option><option value="compose">Writes a message \(double click for the large bubble\)<\/option><\/select>/);
  const open=app.slice(app.indexOf('function openMessageZoomCompose('),app.indexOf('function openMessageZoomReply('));
- assert.match(open,/form\.querySelector\('\.message-zoom-quote'\)\.hidden=true;/);
  assert.match(open,/input\.value=timelineComposerDrafts\.get\(key\)\|\|'';/,'shares drafts with the floating composer');
  assert.match(app,/if\(restore && composing\)closeMessageZoom\(\);/,'leaving a new message closes the view');
  assert.match(app,/form\.dataset\.compose\?\{drafts:timelineComposerDrafts,key:form\.dataset\.destination\}:\{drafts:timelineReplyDrafts,key:form\.dataset\.replyKey\}/);

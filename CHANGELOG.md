@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- Replying in the big bubble no longer quotes the message being replied to above the text box.
 - Settings → Updates lists what changed between your version and the newest one, from this changelog.
 - Compose boxes are green while there is room and turn red as the text nears the next split point of a long message; once a new part begins they are green again.
 - Profiles can be saved to the server under a name, then loaded or deleted from any browser using it. Export and Import still make backup files.

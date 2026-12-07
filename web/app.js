@@ -2472,8 +2472,8 @@ function dismissMessageZoom(){
   else if(zoomReplying)closeMessageZoomReply();
   else closeMessageZoom();
 }
-// Reply mode turns the big bubble into a big reply bubble: the message is quoted small above a large text box in the
-// colours of a message we send there. Drafts are kept per message, like the floating reply composer's.
+// Reply mode turns the big bubble into a big reply bubble: a large text box in the colours of a message we send there,
+// without the replied-to message quoted above it. Drafts are kept per message, like the floating reply composer's.
 function canSendTo(id){
   const c=contacts.get(id);
   return !live || !!(radioReady && title(id) && (c?.kind!=='room' || c.joined));
@@ -2503,7 +2503,6 @@ function openMessageZoomCompose(channelId){
   if(!dialog.open)dialog.showModal();
   syncMessageZoomViewport();
   delete form.dataset.replyKey;form.dataset.compose='1';form.dataset.destination=key;input.dataset.replyPrefix='';
-  form.querySelector('.message-zoom-quote').hidden=true;
   form.style.cssText='';
   styleAsOutgoingMessage(channelId,form,['background','color','border-top','border-right','border-bottom','border-left','font-family']);
   form.style.removeProperty('font-size');
@@ -2519,10 +2518,8 @@ function openMessageZoomReply(){
   const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),key=messageKey(message);
   const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   zoomReplying=true;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;
-  delete form.dataset.compose;form.querySelector('.message-zoom-quote').hidden=false;
+  delete form.dataset.compose;
   form.dataset.replyKey=key;form.dataset.destination=String(message[0]);input.dataset.replyPrefix=initial.autoPrefix;
-  $('messageZoomReplyTo').textContent=`${message[2]} · ${clock(message[1])}`;
-  $('messageZoomReplyQuote').textContent=String(message[3]??'');
   form.style.cssText='';
   styleAsOutgoingMessage(message[0],form,['background','color','border-top','border-right','border-bottom','border-left','font-family']);
   form.style.removeProperty('font-size');
