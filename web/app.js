@@ -724,6 +724,7 @@ function sidebar() {
       b.dataset.kind=entry.kind;b.dataset.destination=String(entry.id);b.dataset.pickerGroup=kind;
       if(focusedResult && focusedResult.pickerGroup===kind && focusedResult.kind===entry.kind && focusedResult.destination===String(entry.id)) replacement=b;
       b.setAttribute('aria-pressed',String(entry.id===activeChannel));
+      const unread=chatUnreadCount(entry.id);if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);b.append(' ',badge);}
       b.onclick=()=>{ openConversation(entry.id); if($('chatPickerDialog').open) $('chatPickerDialog').close(); };children.push(b);
     }
   }
@@ -813,12 +814,84 @@ function renderInviteText(target,text) {
 $('inviteCancel').onclick=()=>$('inviteDialog').close();
 $('inviteDialog').addEventListener('close',()=>$('inviteOpen').removeAttribute('href'));
 // END MESHCORE INVITES
+// Each chat keeps its scroll position and the newest message read in it, across refreshes. A chat is keyed by its
+// preference id where it has one, since conversation numbers change when the service restarts.
+const CHAT_POSITIONS_KEY='farscape.chat-positions.v1';
+function loadChatPositions(storage){try{const saved=JSON.parse(storage.getItem(CHAT_POSITIONS_KEY)||'{}');return saved&&typeof saved==='object'&&!Array.isArray(saved)?saved:{};}catch{return {};}}
+let chatPositions=loadChatPositions(localStorage),chatPositionsTimer=0;
+function persistChatPositions(){clearTimeout(chatPositionsTimer);chatPositionsTimer=setTimeout(()=>{try{localStorage.setItem(CHAT_POSITIONS_KEY,JSON.stringify(chatPositions));}catch{}},250);}
+function chatPositionKey(id){const pref=channelPreferenceIds.get(id)||contactPreferenceIds.get(id);return pref?`pref:${pref}`:`id:${id}`;}
+function chatRecord(id){const record=chatPositions[chatPositionKey(id)];return record&&typeof record==='object'?record:null;}
+function isOutgoingMessage(m){return !!(m[7] ?? (!live && m[2]==='You'));}
+// The index of the first message received after the read mark ({key,time}), or -1. A mark whose message is gone
+// falls back to its time.
+function firstUnreadIndex(messages,read,keyOf,outgoing){
+  if(!read||typeof read!=='object')return -1;
+  const at=typeof read.key==='string'?messages.findIndex(m=>keyOf(m)===read.key):-1;
+  if(at<0&&!Number.isFinite(read.time))return -1;
+  for(let i=at<0?0:at+1;i<messages.length;i++) if((at>=0||messages[i][1]>read.time)&&!outgoing(messages[i])) return i;
+  return -1;
+}
+function unreadFrom(messages,index,outgoing){let count=0;if(index>=0)for(let i=index;i<messages.length;i++)if(!outgoing(messages[i]))count++;return count;}
+function chatUnreadCount(id){const messages=trackMessages(id);return unreadFrom(messages,firstUnreadIndex(messages,chatRecord(id)?.read,stableMessageKey,isOutgoingMessage),isOutgoingMessage);}
+// Moves a chat's read mark forward to a message, never back.
+function markChatRead(id,message){
+  if(!message)return;
+  const messages=trackMessages(id),key=chatPositionKey(id),record=chatPositions[key]&&typeof chatPositions[key]==='object'?chatPositions[key]:(chatPositions[key]={});
+  const index=messages.indexOf(message),current=record.read?messages.findIndex(m=>stableMessageKey(m)===record.read.key):-1;
+  if(record.read&&(current>=0?index<=current:message[1]<=record.read.time))return;
+  record.read={key:stableMessageKey(message),time:message[1]};persistChatPositions();
+}
+// A conversation seen for the first time starts with everything read, so only messages that arrive later are unread.
+function initialiseChatReadMarks(){
+  if(!live)return;
+  for(const entry of destinationEntries()){const messages=trackMessages(entry.id);if(messages.length&&!chatRecord(entry.id)?.read)markChatRead(entry.id,messages[messages.length-1]);}
+}
+let chatShown=null,chatDividerKey=null;
+// Where the log is scrolled: at the bottom, or the first message in view and how far its top is from the log's top.
+function chatScrollPosition(log){
+  if(!log.clientHeight)return null;
+  if(log.scrollHeight-log.scrollTop-log.clientHeight<=4)return {bottom:true};
+  const top=log.getBoundingClientRect().top;
+  for(const item of log.querySelectorAll('article')){const box=item.getBoundingClientRect();if(box.bottom>top)return {bottom:false,anchor:item.dataset.key,offset:Math.round(box.top-top)};}
+  return {bottom:true};
+}
+function saveChatScroll(id){
+  const position=chatScrollPosition($('messages'));if(!position)return;
+  const key=chatPositionKey(id),record=chatPositions[key]&&typeof chatPositions[key]==='object'?chatPositions[key]:(chatPositions[key]={});
+  if(JSON.stringify(record.scroll)!==JSON.stringify(position)){record.scroll=position;persistChatPositions();}
+}
+// Messages count as read once they have been on screen in the chat view.
+function markVisibleChatRead(id){
+  if(mode!=='chat'||document.visibilityState==='hidden')return;
+  const log=$('messages'),bottom=log.getBoundingClientRect().bottom;let last=null;
+  for(const item of log.querySelectorAll('article'))if(item.getBoundingClientRect().top<bottom-8)last=item;else break;
+  if(last?.message)markChatRead(id,last.message);
+}
+function restoreChatScroll(log,position,divider){
+  if(divider&&(!position||position.bottom)){log.scrollTop+=divider.getBoundingClientRect().top-log.getBoundingClientRect().top-8;return;}
+  const anchor=position&&!position.bottom?[...log.querySelectorAll('article')].find(item=>item.dataset.key===position.anchor):null;
+  if(anchor)log.scrollTop+=anchor.getBoundingClientRect().top-log.getBoundingClientRect().top-position.offset;
+  else log.scrollTop=log.scrollHeight;
+}
 function chat() {
   sidebar();
-  $('chatTitle').textContent = title(channel()) || 'No conversation';
-  $('messages').replaceChildren(...trackMessages(channel()).map(m => {
-    const outgoing = m[7] ?? (!live && m[2] === 'You');
+  const id=channel(),log=$('messages'),same=chatShown===id;
+  if(same)saveChatScroll(id);
+  $('chatTitle').textContent = title(id) || 'No conversation';
+  const messages=trackMessages(id),record=chatRecord(id);
+  if(!same)chatDividerKey=null;
+  // The divider marks where unread messages began when the chat was opened, and stays there while it is open.
+  // One is added later only for messages that arrive while the reader is scrolled up.
+  if(chatDividerKey===null&&!(same&&record?.scroll?.bottom)){const index=firstUnreadIndex(messages,record?.read,stableMessageKey,isOutgoingMessage);if(index>=0)chatDividerKey=stableMessageKey(messages[index]);}
+  let divider=null;
+  const items=[];
+  messages.forEach((m,index) => {
+    const outgoing = isOutgoingMessage(m);
+    const key=stableMessageKey(m);
+    if(key===chatDividerKey&&!divider){const count=unreadFrom(messages,index,isOutgoingMessage);divider=element('div',count?`${count} unread message${count===1?'':'s'}`:'Unread messages','unread-divider');divider.setAttribute('role','separator');items.push(divider);}
     const item = element('article', '', outgoing ? 'outgoing' : '');
+    item.dataset.key=key;item.message=m;
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
     const body=element('p','');renderInviteText(body,m[3]);
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
@@ -830,11 +903,23 @@ function chat() {
         item.append(note);
       }
     }
-    return item;
-  }));
+    items.push(item);
+  });
+  log.replaceChildren(...items);
+  chatShown=id;
   syncComposer();
-  $('messages').scrollTop = $('messages').scrollHeight;
+  restoreChatScroll(log,chatRecord(id)?.scroll,same?null:divider);
+  saveChatScroll(id);
+  markVisibleChatRead(id);
 }
+let chatScrollQueued=false;
+$('messages').addEventListener('scroll',()=>{
+  if(chatScrollQueued||chatShown===null)return;
+  chatScrollQueued=true;
+  requestAnimationFrame(()=>{chatScrollQueued=false;if(chatShown===null)return;saveChatScroll(chatShown);markVisibleChatRead(chatShown);});
+},{passive:true});
+document.addEventListener('visibilitychange',()=>{if(chatShown!==null)markVisibleChatRead(chatShown);});
+addEventListener('pagehide',()=>{if(chatShown!==null)saveChatScroll(chatShown);clearTimeout(chatPositionsTimer);try{localStorage.setItem(CHAT_POSITIONS_KEY,JSON.stringify(chatPositions));}catch{}});
 function syncComposer() {
   const c=contacts.get(channel()), room=c?.kind==='room';
   document.documentElement.style.setProperty('--active-track-color',trackColor(c?.kind||'channel',channel()));
@@ -1954,6 +2039,7 @@ function view(next) {
   }
   if(next==='timeline' && mode==='chat') setHeaderCollapsed(timelineHeaderCollapsed);
   if(next!=='timeline') closeMessageZoom();
+  if(next!=='chat') chatShown=null;
   mode = next;
   // A refresh returns to the view last used; the first visit opens on the timeline.
   try{localStorage.setItem(VIEW_KEY,mode);}catch{}
@@ -3389,6 +3475,7 @@ async function refresh() {
         const refreshedZoom=data.find(m=>m[0]===priorZoom[0] && m[4]===priorZoom[4]);
         if(refreshedZoom) {zoomMessage=refreshedZoom;if(!zoomReplying)renderMessageZoom();} else if(!zoomReplying) closeMessageZoom();
       }
+      initialiseChatReadMarks();
       restoreLastChat();
       if (!title(activeChannel)) activeChannel=state.channels[0]?.id ?? contacts.keys().next().value ?? 0;
       view(mode);

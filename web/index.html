@@ -37,6 +37,8 @@ main{max-width:none;margin:0}h1{font-size:19px;margin:0 0 6px}
 .conversation{padding-left:9px}.chatlog{display:flex;flex-direction:column;min-height:170px;max-height:none;margin:4px 0 8px;border-color:#3c3c3c}
 .chatlog article{flex:none;background:#242424;border-radius:8px;margin:3px 0;padding:6px 10px}.chatlog article.outgoing{background:#26466e}
 .chatlog p{margin:3px 0 0}.chatlog time{font-size:12px}.chatlog article.outgoing time{color:#c6d4e6}
+.chatlog .unread-divider{flex:none;display:flex;align-items:center;gap:8px;margin:8px 0;font-size:12px;font-weight:600;color:var(--theme-ink,#e6ebed)}.chatlog .unread-divider::before,.chatlog .unread-divider::after{content:'';flex:1;border-top:2px solid var(--active-track-color,#7cdbc2)}
+.unread-count{display:inline-block;min-width:1.5em;padding:0 .4em;border-radius:1em;background:var(--active-track-color,#7cdbc2);color:#111;font-size:12px;font-weight:700;text-align:center;line-height:1.5}
 .conversation form{gap:6px}.conversation form input{min-width:0}.conversation>p{font-size:12px;margin:4px 0}
 .name{background:#232323}.board{border-color:#424242}.clip{min-height:44px}
 @media(min-width:581px){.chat-layout{height:calc(100dvh - 92px)}.conversation{min-height:0}}
