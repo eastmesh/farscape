@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- Double-clicking or double-tapping a group bar fills the timeline with that group, showing every message from its tracks in one bar, as a focused channel does. Doing it again, tapping the group's name or Show all tracks brings the other tracks back.
 - Settings → Contacts can change many contacts at once: tick them (or select every contact the filters show) to favourite, unfavourite, reset routes, delete their messages or remove them; heard nodes can be added or dismissed in bulk too. A Favourites filter joins the type filter.
 - Removing a channel, room or contact offers to delete its message history as well. History kept from removed conversations is listed, under its name, in Settings → Contacts to delete later, and a track's settings can delete its messages. Deleted messages are removed from the history file on disk, not just hidden.
 - Sending a long message empties the message box straight away and shows which part is going out (Sending part 2 of 3…), instead of leaving the text in the box for the several seconds the parts take; anything not sent comes back.
