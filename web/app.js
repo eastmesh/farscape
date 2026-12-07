@@ -2127,6 +2127,7 @@ async function openChannelSettings(id,name,kind='channel'){
   const target=channelSettingsTarget={id,key,kind,identity,name,record:null};
   $('channelSettingsDelete').hidden=!(radioReady && (kind==='channel'?channelSlots.has(id):contacts.get(id)?.kind===kind));$('channelSettingsDelete').disabled=false;
   $('channelSettingsDelete').textContent=`Remove ${kind==='channel'?'channel':kind==='room'?'room':'contact'} from radio`;
+  $('channelSettingsClearHistory').hidden=!conversationMessageCount(kind,id);
   $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance and sound':'Direct message appearance and sound';
   $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=false);channelSoundRemovePending=false;
   $('channelSettingsName').textContent=name;$('channelSettingsEmoji').value='';$('channelSettingsColor').value=trackColor(kind,id);$('channelSettingsColor').disabled=kind!=='channel'&&!identity;
@@ -2145,17 +2146,48 @@ async function openChannelSettings(id,name,kind='channel'){
   }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to load sound settings: ${error.message||error}`;}
 }
 $('channelSettingsClose').onclick=()=>$('channelSettingsDialog').close();
-// Removing a channel, room or contact from the radio asks once more in a confirmation box, then
-// takes its track off the timeline; its messages stay in this session's history.
+// Asks before removing a conversation or deleting messages, in the page's own box so it can offer to delete the
+// message history too. Resolves to null when cancelled, or to {clearHistory}.
+let removeConfirmResolve=null;
+function confirmRemoval({title,text,action:label='Remove',history=null}){
+  if(removeConfirmResolve)finishRemoval(false);
+  $('removeConfirmTitle').textContent=title;$('removeConfirmText').textContent=text;$('removeConfirmGo').textContent=label;
+  $('removeConfirmHistoryRow').hidden=!history;$('removeConfirmHistoryLabel').textContent=history||'';$('removeConfirmHistory').checked=false;
+  return new Promise(resolve=>{removeConfirmResolve=resolve;$('removeConfirmDialog').showModal();$('removeConfirmCancel').focus();});
+}
+function finishRemoval(ok){
+  const resolve=removeConfirmResolve;removeConfirmResolve=null;
+  const clearHistory=!$('removeConfirmHistoryRow').hidden && $('removeConfirmHistory').checked;
+  if($('removeConfirmDialog').open)$('removeConfirmDialog').close();
+  if(resolve)resolve(ok?{clearHistory}:null);
+}
+$('removeConfirmGo').onclick=()=>finishRemoval(true);
+$('removeConfirmCancel').onclick=()=>finishRemoval(false);
+$('removeConfirmDialog').addEventListener('close',()=>finishRemoval(false));
+// How many of a conversation's messages the page holds (the newest 250 at most), to say what deleting removes.
+function conversationMessageCount(kind,id){
+  const list=kind==='channel'?(lastState?.channels||[]).find(c=>c.id===id)?.messages:contacts.get(id)?.messages;
+  return list?.length||0;
+}
+// Removing a channel, room or contact from the radio asks once more in a confirmation box, which can also delete its
+// message history, then takes its track off the timeline.
+$('channelSettingsClearHistory').onclick=async()=>{
+  const target=channelSettingsTarget;if(!target)return;
+  const count=conversationMessageCount(target.kind,target.id);
+  if(!await confirmRemoval({title:`Delete the messages in ${target.name}?`,text:`${count?`Every message stored for ${target.name}`:'Any messages stored'} is deleted from this service, for every browser using it. The ${target.kind==='channel'?'channel':'contact'} stays on the radio. This cannot be undone.`,action:'Delete history'}))return;
+  try{await action('clear-history',{destination:target.id,confirm:'CLEAR'});$('channelSettingsStatus').textContent='Message history deleted.';refresh();}
+  catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to delete the history: ${error.message||error}`;}
+};
 $('channelSettingsDelete').onclick=async()=>{
   const target=channelSettingsTarget;if(!target)return;
   const isChannel=target.kind==='channel';
   if(isChannel?!channelSlots.has(target.id):contacts.get(target.id)?.kind!==target.kind)return;
-  if(!confirm(`Remove ${target.name} from the radio? Its messages stay in history.`))return;
+  const answer=await confirmRemoval({title:`Remove ${target.name}?`,text:`${target.name} is removed from the radio${isChannel?'; you can add the channel again with its key or #name':' and can be added again when it next advertises'}.`,history:'Also delete its message history from this service'});
+  if(!answer || channelSettingsTarget!==target)return;
   $('channelSettingsDelete').disabled=true;
   try{
-    if(isChannel)await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE'});
-    else await action('remove-contact',{destination:target.id,confirm:'REMOVE'});
+    if(isChannel)await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});
+    else await action('remove-contact',{destination:target.id,confirm:'REMOVE',clearHistory:answer.clearHistory});
     if(channelSettingsTarget===target)$('channelSettingsDialog').close();refresh();
   }
   catch(error){if(channelSettingsTarget===target){$('channelSettingsStatus').textContent=`Unable to remove ${target.name}: ${error.message||error}`;$('channelSettingsDelete').disabled=false;}}
@@ -3294,34 +3326,84 @@ function autoAddText(data){
   return {limited:true,text:`${rule} Change this under Auto-add settings.`};
 }
 function contactButton(label,onclick,title){const b=document.createElement('button');b.type='button';b.textContent=label;if(title)b.title=title;b.onclick=onclick;return b;}
+// Ticked rows on the Contacts page, by public key (or history key), kept across the page's periodic reloads.
+const contactSelection=new Set(),heardSelection=new Set(),historySelection=new Set();
+function selectBox(set,key,label,row){
+  const box=document.createElement('input');box.type='checkbox';box.className='contact-select';box.checked=set.has(key);box.setAttribute('aria-label',`Select ${label}`);
+  row.classList.toggle('selected',box.checked);
+  box.onchange=()=>{if(box.checked)set.add(key);else set.delete(key);row.classList.toggle('selected',box.checked);syncContactsBulk();};
+  return box;
+}
+const messageCount=n=>`${n} message${n===1?'':'s'}`,isOrAre=n=>n===1?'is':'are';
 function contactRow(c,heard){
   const li=document.createElement('li'),main=document.createElement('div'),name=document.createElement('strong'),details=document.createElement('small'),actions=document.createElement('div');
   li.className='contact-row';main.className='contact-main';actions.className='contact-actions';
   name.textContent=c.name||c.key.slice(0,8);details.textContent=contactDetails(c);main.append(name,details);
   if(heard){
     actions.append(contactButton('Add',()=>contactAction('contact-add-heard',{key:c.key},`Adding ${c.name}…`)),contactButton('Dismiss',()=>contactAction('contact-dismiss',{key:c.key},'')));
-    li.append(main,actions);return li;
+    li.append(selectBox(heardSelection,c.key,c.name,li),main,actions);return li;
   }
   const star=contactButton(c.favourite?'★':'☆',()=>contactAction('contact-favourite',{key:c.key,favourite:!c.favourite},''),'Favourite: the radio keeps favourites when it replaces old contacts');
   star.className='contact-favourite';star.setAttribute('aria-pressed',String(c.favourite));star.setAttribute('aria-label',`Favourite ${c.name}`);
   if(Number.isInteger(c.id))actions.append(contactButton('Show on timeline',()=>{$('radio').close();if(mode!=='timeline')view('timeline');showConversationTrack(c.id);}));
   if(c.hops!==null)actions.append(contactButton('Reset route',()=>contactAction('contact-reset-path',{key:c.key},`Resetting the route to ${c.name}…`),'Forget the learned route; the next message floods to find a new one'));
-  actions.append(contactButton('Remove',()=>{if(confirm(`Remove ${c.name} from the radio? Its messages stay in the history here.`))contactAction('contact-delete',{key:c.key,confirm:'REMOVE'},`Removing ${c.name}…`);}));
-  li.append(star,main,actions);return li;
+  if(c.messages)actions.append(contactButton('Delete history',async()=>{
+    if(await confirmRemoval({title:`Delete the messages with ${c.name}?`,text:`The ${messageCount(c.messages)} stored for ${c.name} ${isOrAre(c.messages)} deleted from this service, for every browser using it. ${c.name} stays a contact. This cannot be undone.`,action:'Delete history'}))
+      contactAction('clear-history',{key:c.key,confirm:'CLEAR'},`Deleting the messages with ${c.name}…`);
+  },`Delete the ${messageCount(c.messages)} stored for this conversation`));
+  actions.append(contactButton('Remove',async()=>{
+    const answer=await confirmRemoval({title:`Remove ${c.name}?`,text:`${c.name} is removed from the radio's contacts. It can be added again when it next advertises.`,history:c.messages?`Also delete the ${messageCount(c.messages)} stored for ${c.name}`:null});
+    if(answer)contactAction('contact-delete',{key:c.key,confirm:'REMOVE',clearHistory:answer.clearHistory},`Removing ${c.name}…`);
+  }));
+  li.append(selectBox(contactSelection,c.key,c.name,li),star,main,actions);return li;
 }
+function historyRow(h){
+  const li=document.createElement('li'),main=document.createElement('div'),name=document.createElement('strong'),details=document.createElement('small'),preview=document.createElement('small'),actions=document.createElement('div');
+  li.className='contact-row';main.className='contact-main';actions.className='contact-actions';preview.className='contact-preview';
+  name.textContent=h.name;
+  details.textContent=[h.kind==='channel'?'Removed channel':'Removed contact',messageCount(h.messages),h.last?`last ${new Date(h.last*1000).toLocaleString()}`:''].filter(Boolean).join(' · ');
+  preview.textContent=h.preview||'';main.append(name,details,preview);
+  actions.append(contactButton('Delete history',async()=>{
+    if(await confirmRemoval({title:`Delete the history of ${h.name}?`,text:`The ${messageCount(h.messages)} kept from ${h.name} ${isOrAre(h.messages)} deleted from this service, for every browser using it. This cannot be undone.`,action:'Delete history'}))
+      contactAction('clear-history',{history:h.history,confirm:'CLEAR'},`Deleting the history of ${h.name}…`);
+  }));
+  li.append(selectBox(historySelection,h.history,h.name,li),main,actions);return li;
+}
+let contactsShown=[];
+// Every contact the filters show is the target of "Select all shown"; the bulk buttons act on what is ticked.
+function syncContactsBulk(){
+  const data=contactsData;if(!data)return;
+  const sync=(set,shown,box,label,noun,buttons)=>{
+    const ticked=shown.filter(k=>set.has(k)).length;
+    box.checked=!!shown.length && ticked===shown.length;box.indeterminate=ticked>0 && ticked<shown.length;box.disabled=!shown.length;
+    label.textContent=set.size?`${set.size} selected`:noun;
+    for(const b of buttons)b.disabled=!set.size;
+  };
+  sync(contactSelection,contactsShown.map(c=>c.key),$('contactsSelectAll'),$('contactsSelected'),'Select all shown',['contactsBulkFavourite','contactsBulkUnfavourite','contactsBulkResetRoute','contactsBulkClearHistory','contactsBulkRemove'].map($));
+  sync(heardSelection,data.heard.map(c=>c.key),$('contactsHeardSelectAll'),$('contactsHeardSelected'),'Select all',[$('contactsHeardAddSelected'),$('contactsHeardDismissSelected')]);
+  sync(historySelection,(data.histories||[]).map(h=>h.history),$('contactsHistoriesSelectAll'),$('contactsHistoriesSelected'),'Select all',[$('contactsHistoriesDeleteSelected')]);
+}
+// Ticked keys that are gone from the radio (or the lists) are dropped, so a bulk change never reaches them.
+function pruneSelection(set,keys){const present=new Set(keys);for(const k of [...set])if(!present.has(k))set.delete(k);}
 function renderContacts(){
   const data=contactsData;if(!data)return;
   const query=$('contactsSearch').value.trim().toLowerCase(),type=$('contactsType').value,sort=$('contactsSort').value;
-  const count=data.contacts.length;
+  const count=data.contacts.length,histories=data.histories||[];
+  pruneSelection(contactSelection,data.contacts.map(c=>c.key));pruneSelection(heardSelection,data.heard.map(c=>c.key));pruneSelection(historySelection,histories.map(h=>h.history));
   $('contactsSummary').textContent=data.connected?`${count} contact${count===1?'':'s'} on the radio${data.max?` (room for ${data.max})`:''}.${data.max && count>=data.max?(data.manualAdd && data.autoadd && data.autoadd.config&1?' The list is full: new contacts replace the oldest non-favourites.':' The list is full: the radio cannot save new contacts until some are removed.'):''}`:'Connect a companion to manage its contacts.';
   const rule=autoAddText(data);$('contactsAutoAdd').textContent=rule.text;$('contactsAutoAdd').hidden=!rule.text;$('contactsAutoAdd').classList.toggle('limited',rule.limited);
   $('contactsHeard').hidden=!data.heard.length;
   $('contactsHeardTitle').textContent=`Heard, not added (${data.heard.length})`;
   $('contactsHeardList').replaceChildren(...data.heard.map(c=>contactRow(c,true)));
-  const shown=data.contacts.filter(c=>(!type || c.type===type) && (!query || c.name.toLowerCase().includes(query) || c.key.startsWith(query)))
+  const shown=contactsShown=data.contacts.filter(c=>(!type || (type==='favourite'?c.favourite:c.type===type)) && (!query || c.name.toLowerCase().includes(query) || c.key.startsWith(query)))
     .sort((a,b)=>sort==='heard'?b.lastAdvert-a.lastAdvert:sort==='favourite'&&a.favourite!==b.favourite?(a.favourite?-1:1):a.name.localeCompare(b.name,undefined,{sensitivity:'base'}));
+  $('contactsBulk').hidden=!count;
   $('contactsList').replaceChildren(...shown.map(c=>contactRow(c,false)));
   if(!shown.length){const li=document.createElement('li');li.className='contact-row muted';li.textContent=count?'No contacts match.':'No contacts on the radio yet.';$('contactsList').append(li);}
+  $('contactsHistories').hidden=!histories.length;
+  $('contactsHistoriesTitle').textContent=`History of removed conversations (${histories.length})`;
+  $('contactsHistoriesList').replaceChildren(...histories.map(historyRow));
+  syncContactsBulk();
 }
 async function loadContacts(){
   if(contactsLoading)return;contactsLoading=true;
@@ -3341,6 +3423,49 @@ async function contactAction(op,fields,pending){
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='contacts')loadContacts();},5000);
 for(const id of ['contactsSearch','contactsType','contactsSort'])$(id).addEventListener(id==='contactsSearch'?'input':'change',renderContacts);
 $('contactsReload').onclick=()=>contactAction('refresh-contacts',{},'Reading the contacts from the radio…');
+// "Select all" ticks every row it covers, or clears them when they are all ticked already.
+function selectAllRows(set,keys,on){for(const k of keys){if(on)set.add(k);else set.delete(k);}renderContacts();}
+$('contactsSelectAll').onchange=()=>selectAllRows(contactSelection,contactsShown.map(c=>c.key),$('contactsSelectAll').checked);
+$('contactsHeardSelectAll').onchange=()=>selectAllRows(heardSelection,(contactsData?.heard||[]).map(c=>c.key),$('contactsHeardSelectAll').checked);
+$('contactsHistoriesSelectAll').onchange=()=>selectAllRows(historySelection,(contactsData?.histories||[]).map(h=>h.history),$('contactsHistoriesSelectAll').checked);
+// One request changes every ticked contact; the server skips those a change does not apply to.
+async function bulkContactChange(change,set,pending,fields={}){
+  const keys=[...set];if(!keys.length)return;
+  $('contactsStatus').textContent=pending;
+  try{
+    const result=await action('contact-bulk',{change,keys,...fields});
+    const changed=result.changed??keys.length,skipped=keys.length-changed;
+    $('contactsStatus').textContent=`${changed} of ${keys.length} ${change==='add'||change==='dismiss'?'node':'contact'}${keys.length===1?'':'s'} changed${skipped?` (${skipped} needed no change)`:''}.`;
+    if(change==='remove'||change==='add'||change==='dismiss')set.clear();
+  }catch(err){$('contactsStatus').textContent=err.message||String(err);return;}
+  loadContacts();setTimeout(loadContacts,800);setTimeout(loadContacts,2500);setTimeout(loadContacts,6000);
+}
+const selectedContacts=()=>(contactsData?.contacts||[]).filter(c=>contactSelection.has(c.key));
+$('contactsBulkFavourite').onclick=()=>bulkContactChange('favourite',contactSelection,'Marking the selected contacts as favourites…');
+$('contactsBulkUnfavourite').onclick=()=>bulkContactChange('unfavourite',contactSelection,'Removing the selected contacts from favourites…');
+$('contactsBulkResetRoute').onclick=()=>bulkContactChange('reset-route',contactSelection,'Resetting the routes of the selected contacts…');
+$('contactsBulkClearHistory').onclick=async()=>{
+  const picked=selectedContacts(),messages=picked.reduce((n,c)=>n+(c.messages||0),0);if(!picked.length)return;
+  if(await confirmRemoval({title:`Delete the messages of ${picked.length} contact${picked.length===1?'':'s'}?`,text:`${messages?`The ${messageCount(messages)}`:'Any messages'} stored for the selected contacts ${isOrAre(messages||2)} deleted from this service, for every browser using it. They stay contacts. This cannot be undone.`,action:'Delete history'}))
+    bulkContactChange('clear-history',contactSelection,'Deleting the selected contacts’ messages…',{confirm:'CLEAR'});
+};
+$('contactsBulkRemove').onclick=async()=>{
+  const picked=selectedContacts(),messages=picked.reduce((n,c)=>n+(c.messages||0),0);if(!picked.length)return;
+  const names=picked.slice(0,5).map(c=>c.name).join(', ')+(picked.length>5?` and ${picked.length-5} more`:'');
+  const answer=await confirmRemoval({title:`Remove ${picked.length} contact${picked.length===1?'':'s'}?`,text:`${names} will be removed from the radio's contacts.`,history:messages?`Also delete the ${messageCount(messages)} stored for them`:null});
+  if(answer)bulkContactChange('remove',contactSelection,`Removing ${picked.length} contact${picked.length===1?'':'s'}…`,{confirm:'REMOVE',clearHistory:answer.clearHistory});
+};
+$('contactsHeardAddSelected').onclick=()=>bulkContactChange('add',heardSelection,'Adding the selected nodes…');
+$('contactsHeardDismissSelected').onclick=()=>bulkContactChange('dismiss',heardSelection,'Dismissing the selected nodes…');
+$('contactsHistoriesDeleteSelected').onclick=async()=>{
+  const picked=(contactsData?.histories||[]).filter(h=>historySelection.has(h.history));if(!picked.length)return;
+  const messages=picked.reduce((n,h)=>n+h.messages,0);
+  if(!await confirmRemoval({title:`Delete ${picked.length} conversation histor${picked.length===1?'y':'ies'}?`,text:`The ${messageCount(messages)} kept from ${picked.length===1?picked[0].name:'the selected removed conversations'} ${isOrAre(messages)} deleted from this service, for every browser using it. This cannot be undone.`,action:'Delete history'}))return;
+  $('contactsStatus').textContent='Deleting the selected histories…';
+  try{for(const h of picked)await action('clear-history',{history:h.history,confirm:'CLEAR'});$('contactsStatus').textContent=`Deleted ${messageCount(messages)}.`;historySelection.clear();}
+  catch(err){$('contactsStatus').textContent=err.message||String(err);}
+  loadContacts();
+};
 $('contactsAddAll').onclick=()=>contactAction('contact-add-all-heard',{},'Adding every heard node…');
 $('contactsAutoAddSettings').onclick=()=>selectSettingsPage('advanced');
 $('contactsAddKey').onclick=()=>{$('radio').close();$('timelineNewChat').click();$('addContactKey').focus();};
@@ -3917,7 +4042,7 @@ async function loadSettings() {
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
     run(row,name?'Save channel':'Add channel','channel',()=>({slot,name:n.value,key:key.value}));
     if(name){button(row,'Reveal key',async()=>{if(ask('REVEAL','Show this channel key over the LAN?')){const d=await action('channel-key',{slot,confirm:'REVEAL'}); key.value=d.key;key.type='text';}});
-      button(row,'Remove from radio',async()=>{if(confirm(`Remove ${name} from the radio? Its messages stay in history.`)) await queue('channel',{slot,remove:true,confirm:'REMOVE'});});}
+      button(row,'Remove from radio',async()=>{const answer=await confirmRemoval({title:`Remove ${name}?`,text:`${name} is removed from the radio; you can add it again with its key or #name.`,history:'Also delete its message history from this service'});if(answer) await queue('channel',{slot,remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});});}
     // Keep a slot's buttons together beside its fields instead of wrapping under the name.
     const actions=element('div','','channel-slot-actions');actions.append(...row.querySelectorAll(':scope>button'));row.append(actions);
   }

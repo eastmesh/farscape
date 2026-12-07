@@ -71,6 +71,14 @@ fn parse_new_contact(v: &Value) -> Result<([u8;32], String, u8), &'static str> {
     Ok((pk, name, kind))
 }
 
+/// An action's largest body: room for a bulk change to every contact a radio can hold (about 67 bytes a key).
+const MAX_ACTION_BYTES: usize = 40_000;
+/// The most contacts one bulk change takes.
+const MAX_BULK: usize = 500;
+
+/// Whether an action asks for the conversation's message history to be deleted too.
+fn clear_history_too(v: &Value) -> bool { v["clearHistory"].as_bool() == Some(true) }
+
 fn confirmed(v: &Value, expected: &str) -> bool { v["confirm"].as_str() == Some(expected) }
 
 /// A contact's public key from an action's `key`: 64 hexadecimal digits.
@@ -82,18 +90,65 @@ fn contact_type(kind: u8) -> &'static str {
     match kind { crate::proto::ADV_CHAT=>"companion", crate::proto::ADV_REPEATER=>"repeater", crate::proto::ADV_ROOM=>"room", crate::proto::ADV_SENSOR=>"sensor", _=>"unknown" }
 }
 
+/// One change applied to many contacts (or heard nodes) at once from Settings → Contacts. Contacts the change
+/// does not apply to (already a favourite, no route to reset, gone from the radio) are skipped. Returns how many changed.
+fn bulk_contact_change(app: &mut App, value: &Value) -> Result<usize, &'static str> {
+    let keys: Vec<[u8;32]> = value["keys"].as_array().ok_or("Select some contacts")?.iter()
+        .filter_map(|k| k.as_str().filter(|k| k.len()==64).and_then(crate::util::unhex).and_then(|b| b.try_into().ok())).collect();
+    if keys.is_empty() {return Err("Select some contacts");}
+    if keys.len() > MAX_BULK {return Err("Select fewer contacts");}
+    let mut changed = 0;
+    match value["change"].as_str().unwrap_or("") {
+        change @ ("favourite" | "unfavourite") => {
+            let on = change == "favourite";
+            for pk in keys { if app.contact(&pk).is_some_and(|c| (c.flags & 1 != 0) != on) && app.set_favourite(pk,on) {changed += 1;} }
+        }
+        "reset-route" => for pk in keys {
+            if app.contact(&pk).is_some_and(|c| c.out_path_len != crate::proto::OUT_PATH_UNKNOWN) && app.reset_contact_path(pk) {changed += 1;}
+        },
+        "remove" => {
+            if !confirmed(value,"REMOVE") {return Err("Contact removal requires confirmation");}
+            for pk in keys {
+                let Some(name) = app.contact(&pk).map(|c| c.name.clone()) else { continue };
+                app.remove_contact(pk,&name);
+                if clear_history_too(value) {app.clear_history(ChatKey::Contact(pk));}
+                changed += 1;
+            }
+        }
+        "clear-history" => {
+            if !confirmed(value,"CLEAR") {return Err("Deleting message history requires confirmation");}
+            for pk in keys { if app.clear_history(ChatKey::Contact(pk)) > 0 {changed += 1;} }
+        }
+        "add" => for pk in keys { if app.contact(&pk).is_none() && app.add_discovered(pk) {changed += 1;} },
+        "dismiss" => for pk in keys { if app.discovered.iter().any(|d| d.pubkey == pk) {app.dismiss_discovered(pk); changed += 1;} },
+        _ => return Err("Unknown bulk change"),
+    }
+    Ok(changed)
+}
+
 /// Settings → Contacts: every contact on the radio (repeaters and sensors included), the nodes it heard advertising
 /// without adding, how full it is, and the rules it adds new contacts by.
 fn contacts_json(app: &App, ids: &mut HashMap<ChatKey, usize>) -> Value {
     let mut entry = |c: &crate::proto::Contact, saved: bool| {
         let id = (saved && contact_kind(c.kind).is_some()).then(|| { let next=ids.len(); *ids.entry(ChatKey::Contact(c.pubkey)).or_insert(next) });
         let hops = (c.out_path_len != crate::proto::OUT_PATH_UNKNOWN).then(|| crate::proto::path_dims(c.out_path_len).0);
+        let messages = app.chats.get(&ChatKey::Contact(c.pubkey)).map_or(0, |h| h.msgs.len());
         json!({"key":crate::util::hex(&c.pubkey),"name":c.name,"type":contact_type(c.kind),"favourite":c.flags & 1 != 0,"route":c.route_text(),"hops":hops,
-               "lastAdvert":c.last_advert,"lat":c.lat,"lon":c.lon,"id":id})
+               "lastAdvert":c.last_advert,"lat":c.lat,"lon":c.lon,"id":id,"messages":messages})
     };
+    // Message history kept for channels and contacts no longer on the radio, newest first, so it can be deleted.
+    let mut histories: Vec<_> = app.chats.iter().filter(|(k, h)| !h.msgs.is_empty() && match k {
+        ChatKey::Channel(secret) => !app.channels.iter().any(|ch| &ch.secret == secret),
+        ChatKey::Contact(pk) => app.contact(pk).is_none(),
+    }).map(|(k, h)| {
+        let last = h.msgs.iter().max_by_key(|m| m.recv);
+        json!({"history":crate::store::key_str(k),"kind":if matches!(k, ChatKey::Channel(_)) {"channel"} else {"contact"},"name":app.chat_title(k),
+               "messages":h.msgs.len(),"last":last.map(|m| m.recv),"preview":last.map(|m| m.text.chars().take(80).collect::<String>())})
+    }).collect();
+    histories.sort_by_key(|h| std::cmp::Reverse(h["last"].as_u64()));
     let contacts: Vec<_> = app.contacts.iter().map(|c| entry(c, true)).collect();
     let heard: Vec<_> = app.discovered.iter().filter(|d| app.contact(&d.pubkey).is_none()).map(|c| entry(c, false)).collect();
-    json!({"connected":app.connected() && app.me.is_some(),"contacts":contacts,"heard":heard,
+    json!({"connected":app.connected() && app.me.is_some(),"contacts":contacts,"heard":heard,"histories":histories,
            "max":app.device.as_ref().map(|d|d.max_contacts),
            "manualAdd":app.me.as_ref().map(|m|m.manual_add_contacts != 0),
            "autoadd":app.autoadd.map(|(config,hops)|json!({"config":config,"hops":hops}))})
@@ -426,11 +481,11 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         if req.method() != &Method::Post || path != "/api/action" {
             reply(req,404,json!({"error":"Not found"})); continue;
         }
-        if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=4096)) {
+        if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
             reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
         }
         let mut body = Vec::new();
-        let value = req.as_reader().take(4096).read_to_end(&mut body).ok().and_then(|_| serde_json::from_slice::<Value>(&body).ok()).unwrap_or(Value::Null);
+        let value = req.as_reader().take(MAX_ACTION_BYTES as u64).read_to_end(&mut body).ok().and_then(|_| serde_json::from_slice::<Value>(&body).ok()).unwrap_or(Value::Null);
         let text = |k: &str| value[k].as_str().unwrap_or("");
         let result = match text("op") {
             "check-update" | "install-update" => start_update(text("op")),
@@ -523,8 +578,10 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let slot=value["slot"].as_u64().filter(|&s|s<u64::from(max)).ok_or("Invalid channel slot")? as u8;
                 let existing=app.channels.iter().find(|c|c.idx==slot);
                 if value["remove"].as_bool()==Some(true) {
-                    if existing.is_none() || !confirmed(&value,"REMOVE") {return Err("Channel removal requires confirmation");}
-                    app.set_channel(slot,"",[0;16]);return Ok(());
+                    let Some(secret)=existing.map(|c|c.secret).filter(|_|confirmed(&value,"REMOVE")) else {return Err("Channel removal requires confirmation")};
+                    app.set_channel(slot,"",[0;16]);
+                    if clear_history_too(&value) {app.clear_history(ChatKey::Channel(secret));}
+                    return Ok(());
                 }
                 let name=text("name").trim();
                 if name.is_empty() || name.len()>31 || name.contains('\0') {return Err("Invalid channel name");}
@@ -548,7 +605,16 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let ChatKey::Contact(pk) = key else { return Err("Select a contact") };
                 let contact = app.contact(&pk).filter(|c|contact_kind(c.kind).is_some()).ok_or("Contact unavailable")?;
                 if !confirmed(&value,"REMOVE") {return Err("Contact removal requires confirmation");}
-                let name = contact.name.clone(); app.remove_contact(pk,&name); Ok(())
+                let name = contact.name.clone(); app.remove_contact(pk,&name);
+                if clear_history_too(&value) {app.clear_history(key);}
+                Ok(())
+            })(),
+            "clear-history" => (|| {
+                if !confirmed(&value,"CLEAR") {return Err("Deleting message history requires confirmation");}
+                let key = if let Some(id)=value["destination"].as_u64() { ids.iter().find(|(_,i)| **i as u64==id).map(|(k,_)|*k).ok_or("Unknown conversation")? }
+                    else if let Some(pk)=contact_key(&value) { ChatKey::Contact(pk) }
+                    else { crate::store::parse_key(text("history")).ok_or("Select a conversation")? };
+                app.clear_history(key); Ok(())
             })(),
             "telemetry" => {app.request_self_telemetry();Ok(())}
             "diagnostics" => {reply(req,200,json!({"telemetry":app.self_telemetry,"console":app.cli_log}));continue;}
@@ -612,8 +678,14 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let pk = contact_key(&value).ok_or("Select a contact")?;
                 let name = app.contact(&pk).map(|c|c.name.clone()).ok_or("Contact unavailable")?;
                 if !confirmed(&value,"REMOVE") {return Err("Contact removal requires confirmation");}
-                app.remove_contact(pk,&name); Ok(())
+                app.remove_contact(pk,&name);
+                if clear_history_too(&value) {app.clear_history(ChatKey::Contact(pk));}
+                Ok(())
             })(),
+            "contact-bulk" => match bulk_contact_change(&mut app,&value) {
+                Ok(changed) => {reply(req,202,json!({"accepted":true,"changed":changed}));continue;}
+                Err(e) => Err(e),
+            },
             "advert" => {app.advert(value["flood"].as_bool().unwrap_or(false));Ok(())}
             "clock" => {app.sync_clock();Ok(())}
             "name" if !text("name").trim().is_empty() && text("name").len()<=31 && !text("name").contains('\0') => {app.save_name(text("name"));Ok(())}
@@ -661,6 +733,24 @@ mod tests {
         assert!(update_profile(&dir,br#"{"name":"alice","delete":true}"#).is_err());
         assert_eq!(list_profiles(&dir).len(),2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bulk_contact_changes_apply_to_each_selected_contact() {
+        let (ann, ben, cat) = ([0x11; 32], [0x22; 32], [0x33; 32]);
+        let mut app = crate::app::tests::app_with_contacts(&[(ann, "Ann"), (ben, "Ben")], &[(cat, "Cat")]);
+        let hex = |pk: &[u8; 32]| crate::util::hex(pk);
+        let bulk = |app: &mut App, v: Value| bulk_contact_change(app, &v);
+        assert_eq!(bulk(&mut app, json!({"change":"favourite","keys":[hex(&ann),hex(&ben),hex(&cat)]})), Ok(2), "the heard node is skipped");
+        assert_eq!(bulk(&mut app, json!({"change":"remove","keys":[hex(&ann)]})), Err("Contact removal requires confirmation"));
+        assert_eq!(bulk(&mut app, json!({"change":"add","keys":[hex(&cat),hex(&ann)]})), Ok(1), "only heard nodes are added");
+        assert_eq!(bulk(&mut app, json!({"change":"dismiss","keys":[hex(&cat)]})), Ok(1));
+        assert!(app.discovered.is_empty());
+        assert_eq!(bulk(&mut app, json!({"change":"favourite","keys":[]})), Err("Select some contacts"));
+        assert_eq!(bulk(&mut app, json!({"change":"melt","keys":[hex(&ann)]})), Err("Unknown bulk change"));
+        let removals = crate::app::tests::queued_commands(&app).len();
+        assert_eq!(bulk(&mut app, json!({"change":"remove","confirm":"REMOVE","keys":[hex(&ann),hex(&ben)]})), Ok(2));
+        assert_eq!(crate::app::tests::queued_commands(&app)[removals..].iter().filter(|&&c| c == crate::proto::CMD_REMOVE_CONTACT).count(), 2);
     }
 
     #[test]

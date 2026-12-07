@@ -1083,6 +1083,10 @@ impl App {
     }
 
     pub fn set_channel(&mut self, idx: u8, name: &str, secret: [u8; 16]) {
+        // A channel leaving its slot keeps its name for the history it leaves behind.
+        if let Some(old) = self.channels.iter().find(|c| c.idx == idx && (name.is_empty() || c.secret != secret)).map(|c| (c.secret, c.name.clone())) {
+            if let Some(s) = &mut self.store { s.remember_name(&ChatKey::Channel(old.0), &old.1); }
+        }
         self.push(proto::set_channel(idx, name, &secret), Expect::ChannelWrite(idx, if name.is_empty() { "Channel removed".into() } else { format!("Channel '{name}' saved") }));
         self.push(proto::get_channel(idx), Expect::Channel(idx));
     }
@@ -1132,7 +1136,16 @@ impl App {
 
     /// Remove a contact from the radio; it leaves the contact list once the radio confirms.
     pub fn remove_contact(&mut self, pubkey: [u8; 32], name: &str) {
+        if let Some(s) = &mut self.store { s.remember_name(&ChatKey::Contact(pubkey), name); }
         self.push(proto::with_key(proto::CMD_REMOVE_CONTACT, &pubkey), Expect::ContactRemoved(pubkey, name.to_string()));
+    }
+
+    /// Delete a conversation's message history, here and on disk. Returns how many messages it held.
+    pub fn clear_history(&mut self, key: ChatKey) -> usize {
+        let count = self.chats.remove(&key).map_or(0, |c| c.msgs.len());
+        self.awaiting_ack.retain(|(k, _)| *k != key);
+        if let Some(s) = &mut self.store { s.clear(&key); }
+        count
     }
 
     /// Add a node heard advertising (but not added by the radio) as a contact, with the route it was heard on.
@@ -1211,12 +1224,16 @@ impl App {
     }
 
     pub fn name_of(&self, pk: &[u8; 32]) -> String {
-        self.contact(pk).map(|c| c.name.clone()).unwrap_or_else(|| format!("Unknown {}", hex(&pk[..6])))
+        self.contact(pk).map(|c| c.name.clone())
+            .or_else(|| self.store.as_ref().and_then(|s| s.names.get(&ChatKey::Contact(*pk)).cloned()))
+            .unwrap_or_else(|| format!("Unknown {}", hex(&pk[..6])))
     }
 
     pub fn chat_title(&self, key: &ChatKey) -> String {
         match key {
-            ChatKey::Channel(s) => self.channels.iter().find(|c| &c.secret == s).map(|c| c.name.clone()).unwrap_or_else(|| "Old channel".into()),
+            ChatKey::Channel(s) => self.channels.iter().find(|c| &c.secret == s).map(|c| c.name.clone())
+                .or_else(|| self.store.as_ref().and_then(|st| st.names.get(key).cloned()))
+                .unwrap_or_else(|| "Old channel".into()),
             ChatKey::Contact(pk) => self.name_of(pk),
         }
     }
@@ -1281,10 +1298,10 @@ fn room_login_without_reply_clears_busy_and_reports_timeout() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn test_app() -> App {
+    pub(crate) fn test_app() -> App {
         unsafe { std::env::set_var("XDG_DATA_HOME", std::env::temp_dir().join("mc-app-test")) };
         let mut app = App::new(Arc::new(|| {}));
         app.me = Some(SelfInfo { name: "Desk Node".into(), pubkey: [0xD1; 32], ..Default::default() });
@@ -1320,7 +1337,21 @@ mod tests {
         app.on_frame(&f);
     }
 
-    fn contact_bytes(code: u8, pk: [u8; 32], kind: u8, name: &str, path: &[u8]) -> Vec<u8> {
+    /// A connected app with these contacts saved and these nodes heard but not added, for tests elsewhere.
+    pub(crate) fn app_with_contacts(saved: &[([u8; 32], &str)], heard: &[([u8; 32], &str)]) -> App {
+        let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
+        for &(pk, name) in saved.iter().chain(heard) { app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, pk, proto::ADV_CHAT, name, &[])); }
+        for c in std::mem::take(&mut app.discovered) {
+            if saved.iter().any(|(pk, _)| *pk == c.pubkey) { app.upsert_contact(c); } else { app.discovered.push(c); }
+        }
+        app
+    }
+
+    /// The command codes waiting to go to the radio.
+    pub(crate) fn queued_commands(app: &App) -> Vec<u8> { app.queue.iter().map(|c| c.frame[0]).collect() }
+
+    pub(crate) fn contact_bytes(code: u8, pk: [u8; 32], kind: u8, name: &str, path: &[u8]) -> Vec<u8> {
         let mut f = vec![code];
         f.extend(pk);
         f.extend([kind, 0, if path.is_empty() { proto::OUT_PATH_UNKNOWN } else { path.len() as u8 }]);

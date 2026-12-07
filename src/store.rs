@@ -65,7 +65,7 @@ pub fn key_str(k: &ChatKey) -> String {
     }
 }
 
-fn parse_key(s: &str) -> Option<ChatKey> {
+pub fn parse_key(s: &str) -> Option<ChatKey> {
     let b = unhex(s.get(1..)?)?;
     match s.as_bytes()[0] {
         b'c' => Some(ChatKey::Channel(b.try_into().ok()?)),
@@ -104,6 +104,9 @@ fn ends_mid_line(path: &Path) -> bool {
 
 pub struct Store {
     file: Option<File>,
+    path: PathBuf,
+    /// The names of channels and contacts removed from the radio, so their kept history is still labelled.
+    pub names: HashMap<ChatKey, String>,
 }
 
 pub type History = HashMap<ChatKey, Vec<Message>>;
@@ -118,6 +121,7 @@ impl Store {
         let mut hist: History = HashMap::new();
         let mut max_id = 0;
         let mut index: HashMap<u64, ChatKey> = HashMap::new();
+        let mut names: HashMap<ChatKey, String> = HashMap::new();
         if let Ok(f) = File::open(&path) {
             // Lines are read as bytes: a write cut short (power loss) can split a character, and a
             // line that is not valid UTF-8 must cost that one record, not every record after it.
@@ -168,6 +172,12 @@ impl Store {
                     Some("C") if p.len() >= 2 => {
                         if let Some(k) = parse_key(p[1]) {
                             hist.remove(&k);
+                            names.remove(&k);
+                        }
+                    }
+                    Some("N") if p.len() >= 3 => {
+                        if let Some(k) = parse_key(p[1]) {
+                            names.insert(k, unesc(p[2]));
                         }
                     }
                     _ => {}
@@ -189,7 +199,7 @@ impl Store {
         if let Some(f) = &mut file {
             if ends_mid_line(&path) { let _ = f.write_all(b"\n"); }
         }
-        (Store { file }, hist, max_id + 1)
+        (Store { file, path, names }, hist, max_id + 1)
     }
 
     fn write(&mut self, line: String) {
@@ -227,6 +237,51 @@ impl Store {
 
     pub fn set_status(&mut self, id: u64, s: Status) {
         self.write(format!("S\t{id}\t{}\n", status_code(s)));
+    }
+
+    /// Note the name of a channel or contact being removed from the radio, to label the history it leaves behind.
+    pub fn remember_name(&mut self, key: &ChatKey, name: &str) {
+        if name.is_empty() || self.names.get(key).is_some_and(|n| n == name) { return; }
+        self.names.insert(*key, name.to_owned());
+        self.write(format!("N\t{}\t{}\n", key_str(key), esc(name)));
+    }
+
+    /// Delete one conversation's history. The file is rewritten without its records, so its messages are
+    /// gone from the disk as well as from the page; if that fails, a clear record still hides them.
+    pub fn clear(&mut self, key: &ChatKey) {
+        let gone = key_str(key);
+        self.names.remove(key);
+        if self.rewrite_without(&gone).is_err() {
+            self.write(format!("C\t{gone}\n"));
+        }
+    }
+
+    fn rewrite_without(&mut self, gone: &str) -> std::io::Result<()> {
+        let data = std::fs::read(&self.path)?;
+        let mut ids = std::collections::HashSet::new();
+        let mut kept = Vec::with_capacity(data.len());
+        for line in data.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            let mut fields = line.split(|&b| b == b'\t');
+            let (tag, second, third) = (fields.next(), fields.next(), fields.next());
+            let drop = match tag {
+                Some(b"M") if third == Some(gone.as_bytes()) => { if let Some(id) = second { ids.insert(id); } true }
+                Some(b"S" | b"R" | b"D") => second.is_some_and(|id| ids.contains(id)),
+                Some(b"C" | b"N") => second == Some(gone.as_bytes()),
+                _ => false,
+            };
+            if !drop { kept.extend_from_slice(line); kept.push(b'\n'); }
+        }
+        let temp = self.path.with_extension("tmp");
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+        let mut file = options.open(&temp)?;
+        file.write_all(&kept)?; file.sync_all()?; drop(file);
+        // Close the old handle before the rename, which Windows requires.
+        self.file = None;
+        let renamed = std::fs::rename(&temp, &self.path);
+        self.file = OpenOptions::new().create(true).append(true).open(&self.path).ok();
+        renamed
     }
 }
 
@@ -342,6 +397,37 @@ mod tests {
         let texts: Vec<_> = hist.values().flatten().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["before", "cut \u{FFFD}", "after", "and later"]);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn clearing_a_conversation_removes_it_from_the_file() {
+        let path = std::env::temp_dir().join(format!("mc-store-clear-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let (a, b) = (ChatKey::Contact([7; 32]), ChatKey::Channel([8; 16]));
+        let msg = |id: u64, text: &str| Message { id, out: true, ts: id as u32, recv: id, author: "Me".into(), text: text.into(), status: Status::Sent,
+            txt_type: 0, snr: None, path_len: 0xFF, ack: 0, attempt: 0, deadline: None, repeats: Vec::new() };
+        {
+            let (mut st, _, _) = Store::open_path(path.clone());
+            st.add(&a, &msg(1, "secret to forget"));
+            st.remember_name(&a, "Forgotten Fred");
+            st.remember_name(&b, "#kept");
+            st.add(&b, &msg(2, "channel keeps"));
+            st.set_status(1, Status::Delivered(5));
+            st.add_repeat(1, &[0xAB], 3.5);
+            st.set_status(2, Status::Delivered(6));
+            st.clear(&a);
+            st.add(&b, &msg(3, "written after the clear"));
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("secret to forget") && !text.contains(&key_str(&a)), "{text}");
+        assert!(!text.lines().any(|l| l.starts_with("S\t1\t") || l.starts_with("R\t1\t")), "{text}");
+        let (reopened, h, _) = Store::open_path(path.clone());
+        let _ = std::fs::remove_file(&path);
+        assert!(!h.contains_key(&a));
+        assert!(!text.contains("Forgotten Fred"));
+        assert_eq!(reopened.names.get(&b).map(String::as_str), Some("#kept"));
+        assert!(!reopened.names.contains_key(&a));
+        assert_eq!(h[&b].iter().map(|m| (m.id, m.status)).collect::<Vec<_>>(), vec![(2, Status::Delivered(6)), (3, Status::Sent)]);
     }
 
     #[test]

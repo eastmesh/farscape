@@ -29,6 +29,31 @@ test('each contact says what it is, how it is reached and when it was last heard
   assert.equal(heardAgo(1_000_000-7200),'heard 2 h ago');assert.equal(heardAgo(1_000_000-86400*3),'heard 3 days ago');
 });
 test('actions go to the server by public key and removal is confirmed',()=>{
-  for(const op of ['contact-add-heard','contact-add-all-heard','contact-dismiss','contact-favourite','contact-reset-path','contact-delete','refresh-contacts'])assert.ok(app.includes(`'${op}'`),op);
-  assert.match(app,/if\(confirm\(`Remove \$\{c\.name\} from the radio\?[^`]*`\)\)contactAction\('contact-delete',\{key:c\.key,confirm:'REMOVE'\}/);
+  for(const op of ['contact-add-heard','contact-add-all-heard','contact-dismiss','contact-favourite','contact-reset-path','contact-delete','refresh-contacts','clear-history','contact-bulk'])assert.ok(app.includes(`'${op}'`),op);
+  assert.match(app,/const answer=await confirmRemoval\(\{title:`Remove \$\{c\.name\}\?`[^]*?if\(answer\)contactAction\('contact-delete',\{key:c\.key,confirm:'REMOVE',clearHistory:answer\.clearHistory\}/);
+});
+test('ticked contacts change together, and removing them can delete their history',()=>{
+  for(const id of ['contactsSelectAll','contactsBulkFavourite','contactsBulkUnfavourite','contactsBulkResetRoute','contactsBulkClearHistory','contactsBulkRemove','contactsHeardSelectAll','contactsHeardAddSelected','contactsHeardDismissSelected','contactsHistoriesList','contactsHistoriesDeleteSelected','removeConfirmDialog','removeConfirmHistory'])assert.match(html,new RegExp(`id="${id}"`),id);
+  assert.match(app,/action\('contact-bulk',\{change,keys,\.\.\.fields\}\)/);
+  for(const change of ['favourite','unfavourite','reset-route','clear-history','remove','add','dismiss'])assert.match(app,new RegExp(`bulkContactChange\\('${change}'`),change);
+  assert.match(app,/bulkContactChange\('remove',contactSelection,[^]*?\{confirm:'REMOVE',clearHistory:answer\.clearHistory\}\)/);
+  assert.match(app,/action\('clear-history',\{history:h\.history,confirm:'CLEAR'\}\)/);
+});
+test('the removal box resolves once, with the history choice only when it was offered',async()=>{
+  const els={};const $=id=>els[id]||(els[id]={hidden:false,checked:false,textContent:'',open:false,listeners:{},showModal(){this.open=true},close(){this.open=false;this.listeners.close?.()},focus(){},addEventListener(n,f){this.listeners[n]=f}});
+  const ctx={$};vm.createContext(ctx);
+  vm.runInContext(app.slice(app.indexOf('let removeConfirmResolve=null'),app.indexOf('// How many of a conversation'))+';this.api={confirmRemoval};',ctx);
+  const {confirmRemoval}=ctx.api;
+  let answer=confirmRemoval({title:'Remove Ann?',text:'',history:'Also delete'});
+  assert.equal($('removeConfirmDialog').open,true);assert.equal($('removeConfirmHistoryRow').hidden,false);
+  $('removeConfirmHistory').checked=true;$('removeConfirmGo').onclick();
+  assert.deepEqual({...await answer},{clearHistory:true});assert.equal($('removeConfirmDialog').open,false);
+  answer=confirmRemoval({title:'Delete?',text:'',action:'Delete history'});
+  assert.equal($('removeConfirmHistory').checked,false,'never ticked in advance');assert.equal($('removeConfirmGo').textContent,'Delete history');
+  $('removeConfirmHistory').checked=true;$('removeConfirmGo').onclick();
+  assert.deepEqual({...await answer},{clearHistory:false},'no history choice was offered');
+  answer=confirmRemoval({title:'Remove?',text:''});$('removeConfirmDialog').close();
+  assert.equal(await answer,null,'Escape or closing cancels');
+  answer=confirmRemoval({title:'Remove?',text:''});$('removeConfirmCancel').onclick();
+  assert.equal(await answer,null);
 });
