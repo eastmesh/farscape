@@ -155,28 +155,30 @@ test('a group bar works the timeline like a lane; only the group name collapses 
 });
 
 test('double-clicking a group bar focuses the group: one bar of all its messages fills the timeline',()=>{
- const end=app.slice(app.indexOf('function endDrag('),app.indexOf("for (const type of ['pointerup','pointercancel','lostpointercapture'])"));
- assert.match(end,/const groupId=drag\.lane\?\.classList\.contains\('track-group-bar'\) && !drag\.hasClip \? drag\.lane\.closest\('\.row\[data-track-group-row\]'\)\?\.dataset\.trackGroupRow : null;/);
- assert.match(end,/tap\.time-lastTrackTap\.time<500 && Math\.hypot\(tap\.x-lastTrackTap\.x,tap\.y-lastTrackTap\.y\)<20\) \{\n\s*lastTrackTap=null;drag=undefined;board\.classList\.remove\('dragging'\);toggleTrackFocus\(tap\.key\);return;/,'timed by the page, so touch works');
  assert.match(app,/const focusedGroup=focusedTrackKey\?\.startsWith\('group:'\) \? focusedTrackKey\.slice\(6\) : null;/);
  assert.match(app,/if\(focusedTrackKey\?\.startsWith\('group:'\) && !trackGroupById\(focusedTrackKey\.slice\(6\)\)\)\{focusedTrackKey=null;/,'a deleted group lets go of the focus');
  const groupRow=app.slice(app.indexOf('function groupRow('),app.indexOf("const ruler = existingRuler"));
  assert.match(groupRow,/collapsed=focused\|\|collapsedTrackGroups\.has\(id\)/,'a focused group shows as one bar, open or closed');
  assert.match(groupRow,/if\(focused\)heightControls\.hidden=true;/);
- // The tap timing itself: two taps on one group bar focus it; taps on different bars or far apart do not.
- const c={lastTrackTap:null,focused:[],performance:{now:()=>c.now},tapTime:e=>e&&e.timeStamp>0?e.timeStamp:c.now,now:0,board:{classList:{remove(){}}},drag:null,toggleTrackFocus:k=>c.focused.push(k),handleTimelineBackgroundClick(){}};
- const branch=end.slice(end.indexOf('const groupId='),end.indexOf('handleTimelineBackgroundClick(drag.lane,e);'));
- vm.createContext(c);vm.runInContext(`function tapAt(drag,e){${branch}}`,c);
- const bar=id=>({classList:{contains:c=>c==='track-group-bar'},closest:()=>({dataset:{trackGroupRow:id}})});
- c.tapAt({lane:bar('a'),hasClip:false},{clientX:10,clientY:10});c.now=300;c.tapAt({lane:bar('a'),hasClip:false},{clientX:12,clientY:11});
- assert.deepEqual([...c.focused],['group:a']);
- c.now=1000;c.tapAt({lane:bar('a'),hasClip:false},{clientX:10,clientY:10});c.now=1200;c.tapAt({lane:bar('b'),hasClip:false},{clientX:10,clientY:10});
- c.now=2000;c.tapAt({lane:bar('b'),hasClip:false},{clientX:10,clientY:10});
+ assert.match(groupRow,/header\.addEventListener\('click',e=>\{if\(!e\.target\.closest\('button,input,\.track-resize-edge'\)\)selectTrackGroup\(id\);\}\);/,'the empty header selects it, as a track header does');
+ assert.match(groupRow,/r\.classList\.toggle\('active',selectedTrackGroup===id\)/);
+ // The bar runs through the same tap code as a track's lane, timed by the page so touch works.
+ const end=app.slice(app.indexOf('function endDrag('),app.indexOf("for (const type of ['pointerup','pointercancel','lostpointercapture'])"));
+ const now={t:0},tasks=[],c={lastTrackTap:null,trackTapTimer:0,trackClickAction:'select',focused:[],selected:[],cue:[],performance:{now:()=>now.t},
+  tapTime:e=>e&&e.timeStamp>0?e.timeStamp:now.t,liveTrack:false,reorderDrag:null,trackResize:null,Math,
+  board:{classList:{remove(){}}},drag:null,toggleTrackFocus:k=>c.focused.push(k),selectTrackGroup:id=>c.selected.push(id),selectTrack:i=>c.selected.push(i),
+  handleTimelineBackgroundClick:()=>c.cue.push(1),setTimeout:fn=>{tasks.push(fn);return tasks.length},clearTimeout:id=>{tasks[id-1]=null;}};
+ vm.createContext(c);vm.runInContext(end,c);
+ const bar=id=>({classList:{contains:k=>k==='track-group-bar'},closest:()=>({dataset:{trackGroupRow:id}})});
+ const tap=(lane,t,x=10,stamp)=>{now.t=t;c.drag={id:1,lane,moved:false,hasClip:false};c.endDrag({type:'pointerup',pointerId:1,clientX:x,clientY:10,timeStamp:stamp});};
+ const flush=()=>{for(const fn of tasks.splice(0))fn?.();};
+ tap(bar('a'),0);assert.deepEqual([...c.selected],['a'],'one tap selects the group');assert.equal(c.cue.length,0,'and leaves the cue alone, so nothing redraws');
+ tap(bar('a'),300,12);flush();assert.deepEqual([...c.focused],['group:a'],'two taps focus it');
+ now.t=1000;tap(bar('a'),1000);tap(bar('b'),1200);tap(bar('b'),2000);flush();
  assert.deepEqual([...c.focused],['group:a'],'another bar, or too slow, is not a double tap');
- // On a slow device the first tap's redraw delays the second handler; the taps' own times still count.
- c.focused.length=0;c.lastTrackTap=null;
- c.now=5000;c.tapAt({lane:bar('a'),hasClip:false},{clientX:10,clientY:10,timeStamp:5000});
- c.now=5900;c.tapAt({lane:bar('a'),hasClip:false},{clientX:10,clientY:10,timeStamp:5250});
- assert.deepEqual([...c.focused],['group:a'],'timed by the events, not by when they were handled');
+ // On a slow device a redraw can delay the second handler; the taps' own times still count.
+ c.lastTrackTap=null;tap(bar('a'),5000,10,5000);tap(bar('a'),5900,10,5250);flush();
+ assert.deepEqual([...c.focused],['group:a','group:a'],'timed by the events, not by when they were handled');
+ tap({classList:{contains:()=>false}},9000);assert.equal(c.cue.length,1,'the ruler still sets the cue');
  assert.match(app,/const tapTime=e=>e&&e\.timeStamp>0\?e\.timeStamp:performance\.now\(\);/);
 });

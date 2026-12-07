@@ -83,7 +83,7 @@ html :is(#controls,.ruler-clock-slot) #playheadClock#playheadClock[data-clock-st
 #board .row:first-child{position:sticky;top:0;z-index:3;background:#232323}
 #board :is(.lane,.clip,.track-reorder,.track-resize-edge){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #board .lane{cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;background-image:linear-gradient(90deg,#343e43 0px,#343e43 1px,transparent 1px,transparent 100%);background-size:var(--timeline-grid-spacing,20%) 100%;background-position:var(--timeline-grid-offset,0px) 0;background-repeat:repeat-x}
-#board.dragging :is(.lane,.track-group-bar){cursor:grabbing}.row.active .lane{background-color:#192737}
+#board.dragging :is(.lane,.track-group-bar){cursor:grabbing}.row.active .lane{background-color:#192737}#board .row.track-group-row.active .track-group-bar{box-shadow:inset 0 0 0 2px var(--track)}
 button.name{border-radius:0;text-align:left;overflow:hidden;text-overflow:ellipsis}
 #timelineComposer{padding-top:8px;flex:none}#timelineComposer p{margin:4px 0}
 #composer{flex-wrap:nowrap}#composer input{min-width:0}#destination{white-space:nowrap}

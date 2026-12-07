@@ -9,7 +9,7 @@
     'context:zoomIn':'+','alternate:zoomIn':'=','context:zoomOut':'-','alternate:zoomOut':'_',
     'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
-    'height:allTaller':'Shift+ArrowDown','height:allShorter':'Shift+ArrowUp','height:selectedTaller':'Alt+Shift+ArrowDown','height:selectedShorter':'Alt+Shift+ArrowUp',
+    'height:allTaller':'Alt+=','height:allShorter':'Alt+-','height:selectedTaller':'Alt++','height:selectedShorter':'Alt+_',
     'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space'
   });
   function effectiveBinding(bindings,key){return Object.prototype.hasOwnProperty.call(bindings,key)?bindings[key]:(defaults[key]||'');}
@@ -22,6 +22,8 @@
     else if(code==='Space'||key===' ')name='Space';
     else if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','Escape','Enter'].includes(key))name=key;
     else if(['+','=','-','_'].includes(key))name=key;
+    // macOS turns Option with these keys into other characters (≠, –, ±, —): read the key itself instead.
+    else if(event.altKey && (code==='Equal'||code==='Minus'))name=code==='Equal'?(event.shiftKey?'+':'='):(event.shiftKey?'_':'-');
     else return null;
     const modifiers=[];if(event.ctrlKey)modifiers.push('Ctrl');if(event.altKey)modifiers.push('Alt');if(event.shiftKey && name!=='+' && name!=='_')modifiers.push('Shift');if(event.metaKey)modifiers.push('Meta');
     return [...modifiers,name].join('+');

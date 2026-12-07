@@ -86,6 +86,8 @@ let trackGroups=[],trackGroupAssignments={},collapsedTrackGroups=new Set(),lastT
 // Optionally, a collapsed group's bar shows its tracks' messages, each in its own track's colour.
 const COLLAPSED_GROUP_MESSAGES_STORAGE='farscape.collapsed-group-messages.v1';
 let showCollapsedGroupMessages=false;
+// A group is selected the way a track is, by tapping its bar or the empty part of its header; selecting a track clears it.
+let selectedTrackGroup=null;
 try{showCollapsedGroupMessages=localStorage.getItem(COLLAPSED_GROUP_MESSAGES_STORAGE)==='on';}catch{}
 function setShowCollapsedGroupMessages(on){
   showCollapsedGroupMessages=!!on;
@@ -619,6 +621,8 @@ function changeAllTrackHeights(delta){
 }
 // The selected track (the one a click on the timeline chose, which the composer sends to) taller or shorter.
 function changeSelectedTrackHeight(delta){
+  const group=selectedTrackGroup&&trackGroupById(selectedTrackGroup);
+  if(group){setTrackGroupHeight(group.id,stepTrackHeight(trackGroupHeightLines(group),delta));return true;}
   if(!Number.isInteger(activeChannel)||!title(activeChannel))return false;
   const kind=trackKind(activeChannel);
   setTrackHeight(kind,activeChannel,stepTrackHeight(getTrackHeightLines(kind,activeChannel),delta));
@@ -816,6 +820,7 @@ function syncComposer() {
 }
 function selectTrack(i, redraw=true) {
   if (activeChannel !== i) $('roomPassword').value='';
+  selectedTrackGroup=null;
   activeChannel = i;
   $('timelineNotice').hidden=true;
   if(followLive){const newest=newestTime(i);if(Number.isFinite(newest))start=newest-span*.82;}
@@ -936,6 +941,11 @@ function jumpMessage(direction) {
   if(playbackRunning) pausePlayback();
   moveCueToMessage(target);playbackQueue=[];playbackIndex=-1;
   inspect([target],target);syncPlaybackControls();
+}
+function selectTrackGroup(id) {
+  selectedTrackGroup=id;
+  for(const row of $('board').querySelectorAll('.row[data-track-key],.row[data-track-group-row]'))row.classList.toggle('active',row.dataset.trackGroupRow===id);
+  for(const label of $('board').querySelectorAll('.row[data-track-key] button.name'))label.setAttribute('aria-pressed','false');
 }
 function setRulerPosition(time) {
   if(playbackRunning) pausePlayback();
@@ -1490,7 +1500,7 @@ function timeline() {
         icon.append(path);title.prepend(icon);
       }
       lane.dataset.channel=i;
-      r.classList.toggle('active',i===channel());
+      r.classList.toggle('active',i===channel()&&!selectedTrackGroup);
       const reorder=element('button','⠿','track-reorder');
       reorder.type='button';reorder.dataset.reorderKey=key;reorder.title=`Drag to reorder ${label}; focus and use Alt+Up/Down to move`;
       reorder.setAttribute('aria-label',`Reorder track: ${label}`);reorder.setAttribute('aria-keyshortcuts','Alt+ArrowUp Alt+ArrowDown');
@@ -1544,7 +1554,7 @@ function timeline() {
   function groupRow(id,items,focused=false) {
     const group=trackGroupById(id),collapsed=focused||collapsedTrackGroups.has(id),key=`group:${id}`;
     const r=element('div','','row track-group-row'),header=element('div','','track-header'),bar=element('div','','track-group-bar');
-    r.dataset.trackGroupRow=id;r.dataset.groupKeys=items.map(t=>trackKey(t.kind,t.id)).join(' ');r.dataset.groupStyle=group.style;r.classList.toggle('collapsed',collapsed);
+    r.classList.toggle('active',selectedTrackGroup===id);r.dataset.trackGroupRow=id;r.dataset.groupKeys=items.map(t=>trackKey(t.kind,t.id)).join(' ');r.dataset.groupStyle=group.style;r.classList.toggle('collapsed',collapsed);
     const color=group.color||trackColor(items[0].kind,items[0].id);
     r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
     // An open group's bar shrinks to a single line: its tracks are on show below it. A closed bar
@@ -1588,7 +1598,7 @@ function timeline() {
     resize.setAttribute('aria-label',`Resize group: ${group.name}`);resize.setAttribute('aria-valuemin','1');resize.setAttribute('aria-valuenow',String(lines));resize.setAttribute('aria-valuetext',`${lines} lines`);
     resize.title=`Drag to resize ${group.name}; use Up and Down arrow keys`;
     resize.onkeydown=e=>{if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();setTrackGroupHeight(id,lines+(e.key==='ArrowDown'?1:-1));};
-    header.addEventListener('click',e=>{if(!e.target.closest('button,input,.track-resize-edge'))focused?toggleTrackFocus(key):toggleTrackGroupCollapsed(id);});
+    header.addEventListener('click',e=>{if(!e.target.closest('button,input,.track-resize-edge'))selectTrackGroup(id);});
     // Only a closed bar's height can change, so only it has the resize edge; a focused bar fills the timeline.
     if(focused)heightControls.hidden=true;
     header.append(toggle,actions,heightControls,...(collapsed&&!focused?[resize]:[]));
@@ -1628,6 +1638,7 @@ function timeline() {
   // A focused track shows alone; a focused group (key `group:<id>`) shows its tracks' messages in one bar.
   // A focused group that has since been deleted lets go of the focus.
   if(focusedTrackKey?.startsWith('group:') && !trackGroupById(focusedTrackKey.slice(6))){focusedTrackKey=null;$('exitTrackFocus').hidden=true;}
+  if(selectedTrackGroup && !trackGroupById(selectedTrackGroup))selectedTrackGroup=null;
   const focusedGroup=focusedTrackKey?.startsWith('group:') ? focusedTrackKey.slice(6) : null;
   const inFocus=t=>!focusedTrackKey || (focusedGroup ? trackGroupOf(trackKey(t.kind,t.id))===focusedGroup : trackKey(t.kind,t.id)===focusedTrackKey);
   const focusedRowHeight=lines=>Math.max(trackHeightForLines(lines,mobileTracks),board.clientHeight-(board.querySelector('.row:first-child')?.offsetHeight||40)-2);
@@ -3117,13 +3128,17 @@ function endDrag(e) {
   // Live frames only move the bubbles already drawn; redraw so ones the drag brought into view appear.
   if(liveTrack && drag.moved) timeline();
   if (e.type === 'pointerup' && !drag.moved && !drag.liveMarker) {
-    if(drag.channel !== undefined) {
-      const tap={key:drag.trackKey,x:e.clientX,y:e.clientY,time:tapTime(e)};
+    // A group bar answers taps as a track's lane does: one selects it, two on empty space focus it (three focus at
+    // once). Only the lanes that are neither, such as the ruler, move the cue. Taps are timed here: touch
+    // browsers do not count them.
+    const groupId=drag.channel===undefined && drag.lane?.classList.contains('track-group-bar') ? drag.lane.closest('.row[data-track-group-row]')?.dataset.trackGroupRow : undefined;
+    if(drag.channel!==undefined || groupId) {
+      const tap={key:groupId?`group:${groupId}`:drag.trackKey,x:e.clientX,y:e.clientY,time:tapTime(e)};
       const same=lastTrackTap && tap.key && lastTrackTap.key===tap.key && tap.time-lastTrackTap.time<500 && Math.hypot(tap.x-lastTrackTap.x,tap.y-lastTrackTap.y)<20;
       if(!same && trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
       tap.count=same?lastTrackTap.count+1:1;
       lastTrackTap=tap.count===3?null:tap;
-      if(trackClickAction==='compose' && !drag.hasClip) {
+      if(trackClickAction==='compose' && drag.channel!==undefined && !drag.hasClip) {
         // Settings can make a click on an empty part of a track write to it: once for the floating text bubble at
         // that point, twice for the large one. The single click waits to see whether a second one follows.
         const channelId=Number(drag.channel),point={clientX:e.clientX,clientY:e.clientY};
@@ -3141,18 +3156,10 @@ function endDrag(e) {
           const key=tap.key;
           trackTapTimer=setTimeout(()=>{trackTapTimer=0;lastTrackTap=null;toggleTrackFocus(key);},500);
         }
-        selectTrack(Number(drag.channel));
+        if(groupId)selectTrackGroup(groupId);else selectTrack(Number(drag.channel));
       }
     }
     else {
-      // A double click or double tap on a group bar (timed here: touch browsers do not count taps) focuses the
-      // group, filling the timeline with all its messages as a focused track does; doing it again leaves.
-      const groupId=drag.lane?.classList.contains('track-group-bar') && !drag.hasClip ? drag.lane.closest('.row[data-track-group-row]')?.dataset.trackGroupRow : null;
-      const tap=groupId?{key:`group:${groupId}`,x:e.clientX,y:e.clientY,time:tapTime(e)}:null;
-      if(tap && lastTrackTap?.key===tap.key && tap.time-lastTrackTap.time<500 && Math.hypot(tap.x-lastTrackTap.x,tap.y-lastTrackTap.y)<20) {
-        lastTrackTap=null;drag=undefined;board.classList.remove('dragging');toggleTrackFocus(tap.key);return;
-      }
-      lastTrackTap=tap?{...tap,count:1}:lastTrackTap;
       handleTimelineBackgroundClick(drag.lane,e);
     }
   }
