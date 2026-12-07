@@ -369,13 +369,23 @@ try { const saved=localStorage.getItem(CLOCK_COLOR_STORAGE); if(/^#[0-9a-f]{6}$/
 function applyPlaybackClockColor(){const output=$('playheadTimeDisplay');if(!output)return;if(playbackClockColor){output.dataset.clockColor='custom';output.style.setProperty('--clock-ink',playbackClockColor);}else{delete output.dataset.clockColor;output.style.removeProperty('--clock-ink');}}
 let playbackClockStyle='classic';
 try { const saved=localStorage.getItem('meshcore.timeline.clock-style.v1'); if(playbackClockStyles.includes(saved)) playbackClockStyle=saved; } catch {}
+// toLocaleTimeString and toLocaleString build a new formatter on every call (about 40 µs); the ruler and the playhead
+// clock redraw many times a second while playing or panning, so keep one formatter per set of options. TIME_FIELDS are
+// the fields toLocaleTimeString adds when given none.
+const dateFormats=new Map(), TIME_FIELDS={hour:'numeric',minute:'numeric',second:'numeric'};
+function formatDate(date,options) {
+  const key=JSON.stringify(options);
+  let format=dateFormats.get(key);
+  if(!format){format=new Intl.DateTimeFormat([],options);dateFormats.set(key,format);}
+  return format.format(date);
+}
 function playheadClockText(t) {
   const options={hour:'2-digit',minute:'2-digit',hour12:timeFormat==='12'};
   if(clockLayout!=='minutes') options.second='2-digit';
   if(clockLayout==='milliseconds') options.fractionalSecondDigits=3;
   if(!live) options.timeZone='UTC';
   const date=live?new Date(t*1000):new Date(Date.UTC(2000,0,1,14,0,0)+t*1000);
-  return date.toLocaleTimeString([],options);
+  return formatDate(date,options);
 }
 function renderPlayheadTime(output,text,milliseconds) {
   const match=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
@@ -437,7 +447,7 @@ function renderStyledPlayhead(output,text,milliseconds) {
     } else { node.textContent=ch; node.classList.toggle('clock-digit',digit); }
   });
 }
-const clock = t => live ? new Date(t*1000).toLocaleTimeString([], {hour12:timeFormat==='12'}) : new Date(Date.UTC(2000,0,1,14,0,Math.round(t))).toLocaleTimeString([], {hour12:timeFormat==='12',timeZone:'UTC'});
+const clock = t => live ? formatDate(new Date(t*1000), {...TIME_FIELDS,hour12:timeFormat==='12'}) : formatDate(new Date(Date.UTC(2000,0,1,14,0,Math.round(t))), {...TIME_FIELDS,hour12:timeFormat==='12',timeZone:'UTC'});
 function updateSystemClock() {
   const now=new Date();
   $('systemClock').dateTime=now.toISOString();
@@ -445,7 +455,7 @@ function updateSystemClock() {
 }
 updateSystemClock();
 setInterval(updateSystemClock,1000);
-const tickLabel = (t,now=false) => now ? 'NOW' : span>=86400 && live ? new Date(t*1000).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : clock(t);
+const tickLabel = (t,now=false) => now ? 'NOW' : span>=86400 && live ? formatDate(new Date(t*1000), {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : clock(t);
 function zoomLabel(seconds) {
   if(seconds>=86400) return `${Math.round(seconds/3600)}h`;
   if(seconds>=3600){const hours=seconds/3600;return `${Number.isInteger(hours)?hours:hours.toFixed(1)}h`;}
@@ -781,7 +791,7 @@ $('inviteDialog').addEventListener('close',()=>$('inviteOpen').removeAttribute('
 function chat() {
   sidebar();
   $('chatTitle').textContent = title(channel()) || 'No conversation';
-  $('messages').replaceChildren(...data.filter(m => m[0] === channel()).map(m => {
+  $('messages').replaceChildren(...trackMessages(channel()).map(m => {
     const outgoing = m[7] ?? (!live && m[2] === 'You');
     const item = element('article', '', outgoing ? 'outgoing' : '');
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
@@ -849,7 +859,11 @@ function trackMessages(id) {
 function timelineRowMessages(row) {
   if(!row.trackIds) return trackMessages(row.i);
   if(row.trackIds.length===1) return trackMessages(row.trackIds[0]);
-  return row.trackIds.flatMap(id=>trackMessages(id)).sort(compareMessages);
+  // A group bar's merged list is kept on its row until the index is rebuilt: a redraw reads it several times, and a
+  // pan reads it again each time a bar crosses a layout boundary.
+  trackMessages(row.trackIds[0]);
+  if(row.mergedIndex!==trackMessageIndex) {row.mergedMessages=row.trackIds.flatMap(id=>trackMessages(id)).sort(compareMessages);row.mergedIndex=trackMessageIndex;}
+  return row.mergedMessages;
 }
 function newestTime(id) {
   let time=-Infinity;
@@ -1163,7 +1177,7 @@ function renderRulerTicks(lane,at=start) {
         tick.dataset.tickTime=key;
         if(part) tick.setAttribute('aria-hidden','true');
         lane.append(tick);
-      }else if(!part) tick.textContent=tickLabel(tickTime);
+      }else if(!part){const label=tickLabel(tickTime);if(tick.textContent!==label)tick.textContent=label;}
       existing.delete(key);
     }
   }
@@ -4126,6 +4140,8 @@ async function loadSettings() {
   // sections the user opened and any values they typed but have not saved yet.
   const openGroups=new Set([...advanced.querySelectorAll('details[open]')].map(d=>d.dataset.shortcutScope));
   const editedValues=new Map([...advanced.querySelectorAll('[data-edited]')].map(input=>[input.dataset.fieldKey,input.type==='checkbox'?input.checked:input.value]));
+  // Diagnostics read and a key revealed are results, not readback: they stay until hidden or the dialog closes.
+  const shownDiagnostics=advanced.querySelector('.advanced-diagnostics')?.textContent||'',shownKey=advanced.querySelector('.exported-key')?.value||'';
   settingsSignature=signature; advanced.hidden=false; advanced.replaceChildren();
   const group=title=>{const d=element('details','');d.dataset.shortcutScope=title;d.open=openGroups.has(title);d.append(element('summary',title)); advanced.append(d); return d;};
   const field=(parent,label,value='',type='text')=>{
@@ -4144,10 +4160,10 @@ async function loadSettings() {
   const run=(parent,label,op,args)=>button(parent,label,async()=>{await queue(op,args());for(const input of parent.querySelectorAll('[data-edited]'))delete input.dataset.edited;});
   const dev=group('Device information and maintenance');
   dev.append(element('p',[cfg.model,cfg.firmware,cfg.battery ? (cfg.battery[0]/1000).toFixed(2)+' V':null].filter(Boolean).join(' · ')));
-  const diagnostics=element('pre',''); diagnostics.style.whiteSpace='pre-wrap';
+  const diagnostics=element('pre',shownDiagnostics,'advanced-diagnostics'); diagnostics.style.whiteSpace='pre-wrap';
   run(dev,'Request telemetry','telemetry',()=>({}));
   if(cfg.console){const cmd=field(dev,'Radio console');run(dev,'Run','cli',()=>({command:cmd.value}));}
-  button(dev,'Read diagnostics',async()=>{const d=await action('diagnostics'); diagnostics.textContent=[...d.telemetry.map(([k,v])=>`${k}: ${v}`),...d.console].join('\n');}); dev.append(diagnostics);
+  button(dev,'Read diagnostics',async()=>{const d=await action('diagnostics'); (advanced.querySelector('.advanced-diagnostics')||diagnostics).textContent=[...d.telemetry.map(([k,v])=>`${k}: ${v}`),...d.console].join('\n');}); dev.append(diagnostics);
   button(dev,'Reboot radio',async()=>{if(ask('REBOOT','Reboot this companion?'))await queue('reboot',{confirm:'REBOOT'});});
   button(dev,'Factory reset',async()=>{if(ask('RESET','Erase this companion’s settings?'))await queue('reset',{confirm:'RESET'});});
   const adv=group('Routing and tuning');
@@ -4175,9 +4191,11 @@ async function loadSettings() {
   const identity=group('Identity (private key)'); identity.append(element('p','Anyone who obtains this key can impersonate your node. This LAN connection is not encrypted.'));
   const imported=field(identity,'Import key','','password');
   button(identity,'Replace identity',async()=>{if(ask('IMPORT','Replace this companion identity?')){await queue('key-import',{key:imported.value,confirm:'IMPORT'});imported.value='';delete imported.dataset.edited;}});
-  const output=field(identity,'Exported key'); output.readOnly=true; output.hidden=true;
-  button(identity,'Export key',async()=>{if(!ask('EXPORT','Reveal this private key?'))return; await action('key-export',{confirm:'EXPORT'}); for(let i=0;i<10 && $('radio').open;i++){await new Promise(r=>setTimeout(r,400));const d=await action('key-read',{confirm:'EXPORT'});if(d.key){output.value=d.key;output.hidden=false;return;}}throw Error('No private key received');});
-  button(identity,'Hide key',()=>{output.value='';output.hidden=true;});
+  const output=field(identity,'Exported key'); output.readOnly=true; output.classList.add('exported-key'); output.value=shownKey; output.hidden=!shownKey;
+  // The panel may be rebuilt while the key is awaited, so write to whichever field is current.
+  const keyField=()=>advanced.querySelector('.exported-key')||output;
+  button(identity,'Export key',async()=>{if(!ask('EXPORT','Reveal this private key?'))return; await action('key-export',{confirm:'EXPORT'}); for(let i=0;i<10 && $('radio').open;i++){await new Promise(r=>setTimeout(r,400));const d=await action('key-read',{confirm:'EXPORT'});if(d.key){const field=keyField();field.value=d.key;field.hidden=false;return;}}throw Error('No private key received');});
+  button(identity,'Hide key',()=>{const field=keyField();field.value='';field.hidden=true;});
 }
 $('radio').addEventListener('close',()=>{advanced.replaceChildren();settingsSignature='';$('newPin').value='';});
 setInterval(()=>{loadSettings().catch(()=>{});},1000);

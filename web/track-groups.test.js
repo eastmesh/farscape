@@ -72,10 +72,14 @@ test('collapsed group bars can show their tracks\' messages',()=>{
  assert.match(app,/if\(!focused && \(!collapsed \|\| !showCollapsedGroupMessages\)\) return null;/);
  assert.match(app,/trackRows\.push\(\{lane:bar,i:null,kind:null,trackIds:entry\.items\.map\(t=>t\.id\),rowHeight,clipInset:lines===1&&!focused\?0:3\}\);/);
  assert.match(html,/:is\(\.row\[data-track-key\],\.row\.group-message-row\) \.clip\{/);
- const merged=app.slice(app.indexOf('function timelineRowMessages'),app.indexOf('function newestTime'));
- const c={trackMessages:id=>({1:[[1,10],[1,30]],2:[[2,20]]})[id]||[],compareMessages:(a,b)=>a[1]-b[1]};vm.createContext(c);vm.runInContext(merged,c);
- assert.deepEqual(c.timelineRowMessages({trackIds:[1,2]}).map(m=>m[1]),[10,20,30]);
- assert.deepEqual(c.timelineRowMessages({i:2}).map(m=>m[1]),[20]);
+ const merged=app.slice(app.indexOf('const compareMessages='),app.indexOf('function newestTime'));
+ const c={Map};vm.createContext(c);vm.runInContext(`var data=[[1,30],[2,20],[1,10]];${merged};this.setData=d=>{data=d;};`,c);
+ const bar={trackIds:[1,2]},first=c.timelineRowMessages(bar);
+ assert.deepEqual([...first.map(m=>m[1])],[10,20,30]);
+ assert.deepEqual([...c.timelineRowMessages({i:2}).map(m=>m[1])],[20]);
+ assert.equal(c.timelineRowMessages(bar),first,'a redraw reuses the merged list');
+ c.setData([[1,30],[2,20],[1,10],[2,40]]);
+ assert.deepEqual([...c.timelineRowMessages(bar).map(m=>m[1])],[10,20,30,40],'new messages rebuild it');
 });
 
 const fnSource=name=>{const start=app.indexOf(`function ${name}(`);let depth=0,i=app.indexOf('{',start);for(;i<app.length;i++){if(app[i]==='{')depth++;else if(app[i]==='}'&&--depth===0)break;}return app.slice(start,i+1);};

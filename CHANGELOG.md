@@ -9,6 +9,9 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- Settings → Advanced no longer clears the output of Read diagnostics, or a private key just exported, when the radio's readings change (the battery is read every minute). An exported key that arrived while the page was being redrawn could also go missing; it now always appears.
+- The service no longer stops if the radio reports a contact's route as longer than the route it stores, which could happen while matching relays heard repeating your direct messages.
+- The time ruler, the playhead clock and the chat view draw times much faster, so playback, panning and Live edge use less processor time, and a long chat opens faster.
 - A selected group now works like a selected track for previous and next message (J and L, the arrow keys and the toolbar buttons) whenever its bar shows its tracks' messages: collapsed with "Show messages in collapsed group bars" on, or focused. They step through the messages of all the group's tracks in time order, and the group stays selected. K plays every visible track, as before.
 - With the compact track column on, a group's bar now fills its whole row. A narrow column made the group's buttons wrap onto extra lines, which made the row taller than the bar and left an empty strip under it. The group's header is now cut off at the bar's height, as a track's is.
 - Group bars now behave like tracks. Tapping a group's bar, or the empty part of its header, selects the group (it gets an outline in its colour) instead of moving the cue, so a tap no longer redraws the timeline. A double tap focuses it after the same short wait a track uses, and a triple tap at once. The group's name still collapses and expands it.

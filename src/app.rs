@@ -859,7 +859,7 @@ impl App {
                 }
                 continue;
             }
-            let (attempt, ts, text) = (m.attempt + 1, m.ts, m.text.clone());
+            let (attempt, ts, txt_type, text) = (m.attempt + 1, m.ts, m.txt_type, m.text.clone());
             self.awaiting_ack.remove(i);
             let ChatKey::Contact(pk) = key else { continue };
             if attempt >= MAX_ATTEMPTS || !self.connected() {
@@ -875,7 +875,8 @@ impl App {
                 // Final attempt: forget the (apparently broken) route so the radio floods.
                 self.push(proto::with_key(proto::CMD_RESET_PATH, &pk), Expect::Quiet);
             }
-            self.push(proto::send_txt(proto::TXT_PLAIN, attempt, ts, &pk, &text), Expect::Dm(key, id));
+            // Resend as the same kind of text (a repeater's CLI command stays one).
+            self.push(proto::send_txt(txt_type, attempt, ts, &pk, &text), Expect::Dm(key, id));
         }
     }
 
@@ -1014,8 +1015,10 @@ impl App {
                         Some(c) if c.out_path_len != proto::OUT_PATH_UNKNOWN => {
                             let (n, sz) = proto::path_dims(c.out_path_len);
                             let remaining = p.path.len() / p.hash_size.max(1);
-                            match n.checked_sub(remaining + 1) {
-                                Some(i) => c.path_bytes()[i * sz..(i + 1) * sz].to_vec(),
+                            // The radio reports the route's length; its stored path holds at most 64 bytes, so a
+                            // longer claim must not index past it.
+                            match n.checked_sub(remaining + 1).and_then(|i| c.path_bytes().get(i * sz..(i + 1) * sz)) {
+                                Some(hop) => hop.to_vec(),
                                 None => return,
                             }
                         }
@@ -1627,6 +1630,37 @@ pub(crate) mod tests {
         assert_eq!(m.repeats.len(), 1);
         assert_eq!(m.repeats[0].0, vec![0x5a]);
     }
+    #[test]
+    fn a_route_longer_than_the_stored_path_does_not_panic() {
+        let mut app = test_app();
+        let pk = [0x42; 32];
+        // 20 hops of 4-byte hashes claims 80 bytes; the radio only stores 64.
+        let mut f = contact_bytes(proto::RESP_CONTACT, pk, proto::ADV_CHAT, "Far", &[0x11; 64]);
+        f[1 + 32 + 2] = (3 << 6) | 20;
+        let Some(Frame::Contact(c)) = proto::parse(&f) else { panic!("contact frame") };
+        app.contacts.push(c);
+        let key = ChatKey::Contact(pk);
+        let id = outgoing(&mut app, key, 7000, "hi");
+        // Direct TXT_MSG with no path left: the relay heard would be the route's last hop, past the stored bytes.
+        log_rx(&mut app, vec![(proto::PAYLOAD_TXT_MSG << 2) | 2, 0, 0x42, 0xD1, 0, 0]);
+        assert!(app.msg_ref(key, id).unwrap().repeats.is_empty());
+    }
+
+    #[test]
+    fn dm_retries_keep_the_text_type() {
+        let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
+        let key = ChatKey::Contact([0x42; 32]);
+        let id = outgoing(&mut app, key, 7000, "neighbors");
+        let m = app.msg_mut(key, id).unwrap();
+        m.txt_type = proto::TXT_CLI_DATA;
+        m.deadline = Some(Instant::now() - Duration::from_secs(1));
+        app.awaiting_ack.push((key, id));
+        app.check_acks();
+        let frame = &app.queue.back().expect("a retry is queued").frame;
+        assert_eq!(frame, &proto::send_txt(proto::TXT_CLI_DATA, 1, 7000, &[0x42; 32], "neighbors"));
+    }
+
     #[test]
     fn unanswered_send_fails_once_and_clears_inflight() {
         let mut app = test_app();
