@@ -308,7 +308,7 @@ function storedAppearance(savedTheme,savedScheme,legacyChoice) {
   return {theme:appearanceThemes.includes(savedTheme)||customAppearance(savedTheme)?savedTheme:legacy.theme,scheme:colorSchemes.includes(savedScheme)||customAppearance(savedScheme)?savedScheme:legacy.scheme};
 }
 let themeStyle='leaf', colorScheme='field-dark';
-let showBottomComposer=true, singleClickEnabled=true, doubleClickEnabled=true, messageGestures='standard', zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
+let showBottomComposer=true, singleClickEnabled=true, doubleClickEnabled=true, messageGestures='standard', trackClickAction='select', zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
 try {
   showBottomComposer=localStorage.getItem('showBottomComposer')!=='off';
   showTrackHeightButtons=localStorage.getItem('showTrackHeightButtons')==='on';
@@ -316,6 +316,7 @@ try {
   singleClickEnabled=localStorage.getItem('singleClickEnabled')!=='off';
   doubleClickEnabled=localStorage.getItem('doubleClickEnabled')!=='off';
   messageGestures=localStorage.getItem('messageGestures')==='swap'?'swap':'standard';
+  trackClickAction=localStorage.getItem('trackClickAction')==='compose'?'compose':'select';
   zoomArrowsEnabled=localStorage.getItem('zoomArrowsEnabled')!=='off';
   hideChannelNamesMobile=localStorage.getItem('hideChannelNamesMobile')==='on';
 } catch {}
@@ -1353,7 +1354,7 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       const cancelLongPress=()=>{if(longPressTimer){clearTimeout(longPressTimer);longPressTimer=0;}pressPointer=null;};
       // A hold enlarges the message and a double click opens its actions, unless Settings swaps them. A double click
       // reaches here twice (the timed second click, then dblclick), so the enlarged view only opens once.
-      const enlarge=(byHold=false)=>{if(!$('messageZoomDialog').open){openMessageZoom(b.renderedMessage);zoomOpenedByHold=byHold;}},actions=()=>showMessageActionsBubble(b.renderedMessage,b);
+      const enlarge=(byHold=false)=>{if(!$('messageZoomDialog').open){openMessageZoom(b.renderedMessage);zoomOpenedByPress=byHold;}},actions=()=>showMessageActionsBubble(b.renderedMessage,b);
       const holdAction=()=>messageGestures==='swap'?actions():enlarge(true),doubleAction=()=>messageGestures==='swap'?enlarge():actions();
       b.addEventListener('pointerdown',e=>{
         if(e.button!==0 && e.pointerType!=='touch') return;
@@ -2367,10 +2368,12 @@ messageActionFavorite.onclick=()=>{
 // Pressing and holding a timeline message shows it as one big bubble in large type over the page; swiping (or the arrows)
 // steps through the same channel, and clicking anywhere off the bubble (or Escape) closes it.
 let zoomMessage=null,zoomSwipe=null,zoomHoldTimer=0,zoomReplying=false,zoomReplySending=false;
-// When a hold opens the view, lifting the finger can still fire a click, which lands on the backdrop now covering the
-// page; that click must not close it. The next real press clears the flag (iOS fires no such click).
-let zoomOpenedByHold=false;
-document.addEventListener('pointerdown',()=>{zoomOpenedByHold=false;},true);
+// When a press (a hold, or the second click or tap of a double) opens the view, lifting the finger can still fire a
+// mousedown and click, which land on the view now covering the page: they must neither close it nor take focus from
+// its text box. The next real press clears the flag (iOS fires no such events after a hold).
+let zoomOpenedByPress=false;
+document.addEventListener('pointerdown',()=>{zoomOpenedByPress=false;},true);
+document.addEventListener('mousedown',e=>{if(zoomOpenedByPress && $('messageZoomDialog').open)e.preventDefault();},true);
 // Double-clicking (or pressing and holding) the enlarged message opens Copy/Reply/Favourite for it.
 function showMessageZoomActions(){if(zoomMessage)showMessageActionsBubble(zoomMessage,$('messageZoomBubble'));}
 function messageZoomPosition(messages,current){
@@ -2459,16 +2462,42 @@ function replyHintText(id){
 }
 // Reply mode has no hint line or buttons: the box says why it cannot send in its placeholder and tooltip.
 function syncMessageZoomReplyHint(){
-  if(!zoomReplying || !zoomMessage)return;
-  const id=zoomMessage[0],input=$('messageZoomReplyInput');
+  if(!zoomReplying)return;
+  const form=$('messageZoomReply'),id=Number(form.dataset.destination),input=$('messageZoomReplyInput');
   input.disabled=!canSendTo(id);
-  input.placeholder=input.disabled?replyHintText(id):'Reply…';
+  input.placeholder=input.disabled?replyHintText(id):form.dataset.compose?'Message…':'Reply…';
+}
+// The large view's text box keeps its draft with the floating composer's: per message for a reply, per track for a
+// new message.
+function zoomDraftStore(){
+  const form=$('messageZoomReply');
+  return form.dataset.compose?{drafts:timelineComposerDrafts,key:form.dataset.destination}:{drafts:timelineReplyDrafts,key:form.dataset.replyKey};
+}
+// Writing a new message in the large view: the reply bubble with no quoted message, for one track.
+function openMessageZoomCompose(channelId){
+  const dialog=$('messageZoomDialog'),form=$('messageZoomReply'),input=$('messageZoomReplyInput'),key=String(channelId);
+  closeMessageActionsBubble();if(zoomReplying)closeMessageZoomReply(false);
+  zoomMessage=null;zoomReplying=true;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;
+  if(!dialog.open)dialog.showModal();
+  syncMessageZoomViewport();
+  delete form.dataset.replyKey;form.dataset.compose='1';form.dataset.destination=key;input.dataset.replyPrefix='';
+  form.querySelector('.message-zoom-quote').hidden=true;
+  form.style.cssText='';
+  styleAsOutgoingMessage(channelId,form,['background','color','border-top','border-right','border-bottom','border-left','font-family']);
+  form.style.removeProperty('font-size');
+  input.value=timelineComposerDrafts.get(key)||'';input.setCustomValidity('');
+  $('messageZoomBubble').hidden=true;form.hidden=false;dialog.classList.add('replying');
+  dialog.setAttribute('aria-label',`New message to ${title(channelId)||'this track'}`);
+  form.classList.remove('slide-next');void form.offsetWidth;form.classList.add('slide-next');
+  syncMessageZoomReplyHint();resizeMessageZoomReply();
+  input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
 }
 function openMessageZoomReply(){
   const message=zoomMessage;if(!message)return;
   const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),key=messageKey(message);
   const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   zoomReplying=true;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;
+  delete form.dataset.compose;form.querySelector('.message-zoom-quote').hidden=false;
   form.dataset.replyKey=key;form.dataset.destination=String(message[0]);input.dataset.replyPrefix=initial.autoPrefix;
   $('messageZoomReplyTo').textContent=`${message[2]} · ${clock(message[1])}`;
   $('messageZoomReplyQuote').textContent=String(message[3]??'');
@@ -2482,10 +2511,13 @@ function openMessageZoomReply(){
   input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
 }
 function closeMessageZoomReply(restore=true){
-  const form=$('messageZoomReply');
-  if(form.dataset.replyKey!==undefined)timelineReplyDrafts.set(form.dataset.replyKey,$('messageZoomReplyInput').value);
+  const form=$('messageZoomReply'),{drafts,key}=zoomDraftStore(),composing=!!form.dataset.compose;
+  if(zoomReplying && key!==undefined)drafts.set(key,$('messageZoomReplyInput').value);
   zoomReplying=false;form.hidden=true;$('messageZoomBubble').hidden=false;$('messageZoomDialog').classList.remove('replying');
-  if(restore && zoomMessage){renderMessageZoom();$('messageZoomBubble').focus({preventScroll:true});}
+  delete form.dataset.compose;
+  // A new message has no enlarged message underneath it, so leaving it closes the view.
+  if(restore && composing)closeMessageZoom();
+  else if(restore && zoomMessage){renderMessageZoom();$('messageZoomBubble').focus({preventScroll:true});}
 }
 function resizeMessageZoomReply(){
   const input=$('messageZoomReplyInput');
@@ -2495,7 +2527,7 @@ function resizeMessageZoomReply(){
 }
 async function sendMessageZoomReply(){
   const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),original=input.value,text=original.trim();
-  const destination=Number(form.dataset.destination),key=form.dataset.replyKey;
+  const destination=Number(form.dataset.destination),{drafts,key}=zoomDraftStore(),same=()=>zoomReplying && zoomDraftStore().drafts===drafts && zoomDraftStore().key===key;
   if(!zoomReplying || zoomReplySending || input.disabled)return;
   if(!text || !readerHasReplyText(original,input.dataset.replyPrefix||'')){input.focus();return;}
   // Byte limits come from the radio, which splits long replies; demo mode has none (the bottom composer behaves the same).
@@ -2504,13 +2536,13 @@ async function sendMessageZoomReply(){
   try{
     if(live)await sendMessageParts(destination,text);
     else{const atLatest=start+span>=latest-1 && start<=latest;data.push([destination,latest++,'You',text]);if(atLatest)start=latest+span*.18-span;timeline();}
-    if(timelineReplyDrafts.get(key)===original)timelineReplyDrafts.delete(key);
-    if(zoomReplying && form.dataset.replyKey===key){input.value='';timelineReplyDrafts.delete(key);closeMessageZoomReply();}
+    if(drafts.get(key)===original)drafts.delete(key);
+    if(same()){input.value='';drafts.delete(key);closeMessageZoomReply();}
     if(live)await refresh();
   }catch(err){
-    if(err.unsent && timelineReplyDrafts.get(key)===original)timelineReplyDrafts.set(key,err.unsent);
-    if(err.unsent && zoomReplying && form.dataset.replyKey===key && input.value===original){input.value=err.unsent;resizeMessageZoomReply();}
-    if(zoomReplying && form.dataset.replyKey===key){input.setCustomValidity(err.message||'Unable to send');input.reportValidity();}
+    if(err.unsent && drafts.get(key)===original)drafts.set(key,err.unsent);
+    if(err.unsent && same() && input.value===original){input.value=err.unsent;resizeMessageZoomReply();}
+    if(same()){input.setCustomValidity(err.message||'Unable to send');input.reportValidity();}
     else{const notice=$('timelineNotice');notice.textContent=err.message||'Unable to send';notice.hidden=false;}
   }finally{zoomReplySending=false;syncMessageZoomReplyHint();}
 }
@@ -2527,7 +2559,7 @@ window.visualViewport?.addEventListener('scroll',syncMessageZoomViewport);
 $('messageZoomReplyInput').addEventListener('focus',()=>setTimeout(syncMessageZoomViewport,0));
 $('messageZoomReplyInput').addEventListener('input',e=>{
   e.target.setCustomValidity('');
-  const form=$('messageZoomReply');if(form.dataset.replyKey!==undefined)timelineReplyDrafts.set(form.dataset.replyKey,e.target.value);
+  const {drafts,key}=zoomDraftStore();if(key!==undefined)drafts.set(key,e.target.value);
   resizeMessageZoomReply();
 });
 $('messageZoomReplyInput').addEventListener('keydown',e=>{if(e.key!=='Escape' && window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendMessageZoomReply,()=>closeMessageZoomReply());});
@@ -2537,7 +2569,7 @@ $('messageZoomNext').onclick=()=>navigateMessageZoom(1);
 let zoomKeyHandled=false;
 $('messageZoomDialog').addEventListener('cancel',e=>{e.preventDefault();if(!zoomKeyHandled)dismissMessageZoom();});
 // The dialog and its stage are transparent and fill the window, so a click on either is a click off the bubble.
-$('messageZoomDialog').addEventListener('click',e=>{if(zoomOpenedByHold){zoomOpenedByHold=false;return;}if(e.target===$('messageZoomDialog')||e.target.classList.contains('message-zoom-stage'))(zoomReplying?closeMessageZoomReply():closeMessageZoom());});
+$('messageZoomDialog').addEventListener('click',e=>{if(zoomOpenedByPress){zoomOpenedByPress=false;return;}if(e.target===$('messageZoomDialog')||e.target.classList.contains('message-zoom-stage'))(zoomReplying?closeMessageZoomReply():closeMessageZoom());});
 // Previous, next and close use the configurable message shortcuts (Arrow keys and Escape by default).
 $('messageZoomDialog').addEventListener('keydown',e=>{
   const handled=window.handleReaderShortcut?window.handleReaderShortcut(e):(e.key==='Escape'?(dismissMessageZoom(),true):false);
@@ -2987,7 +3019,18 @@ function endDrag(e) {
       if(!same && trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
       tap.count=same?lastTrackTap.count+1:1;
       lastTrackTap=tap.count===3?null:tap;
-      if(tap.count===3) {
+      if(trackClickAction==='compose' && !drag.hasClip) {
+        // Settings can make a click on an empty part of a track write to it: once for the floating text bubble at
+        // that point, twice for the large one. The single click waits to see whether a second one follows.
+        const channelId=Number(drag.channel),point={clientX:e.clientX,clientY:e.clientY};
+        if(trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
+        if(tap.count>=2 && doubleClickEnabled){lastTrackTap=null;openMessageZoomCompose(channelId);zoomOpenedByPress=true;}
+        else {
+          selectTrack(channelId);
+          if(doubleClickEnabled)trackTapTimer=setTimeout(()=>{trackTapTimer=0;openTimelineComposer(channelId,point);},300);
+          else openTimelineComposer(channelId,point);
+        }
+      } else if(tap.count===3) {
         if(trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
         const key=tap.key; drag=undefined; toggleTrackFocus(key);
       } else {
@@ -3544,6 +3587,8 @@ $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHei
 $('zoomArrowsEnabled').checked=zoomArrowsEnabled;
 $('zoomArrowsEnabled').onchange=()=>{zoomArrowsEnabled=$('zoomArrowsEnabled').checked;$('messageZoomDialog').classList.toggle('no-arrows',!zoomArrowsEnabled);try{localStorage.setItem('zoomArrowsEnabled',zoomArrowsEnabled?'on':'off');}catch{}};
 $('messageGestures').value=messageGestures;
+$('trackClickAction').value=trackClickAction;
+$('trackClickAction').onchange=()=>{trackClickAction=$('trackClickAction').value==='compose'?'compose':'select';try{localStorage.setItem('trackClickAction',trackClickAction);}catch{}};
 $('messageGestures').onchange=()=>{messageGestures=$('messageGestures').value==='swap'?'swap':'standard';try{localStorage.setItem('messageGestures',messageGestures);}catch{}};
 for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClickEnabled','doubleClickEnabled']]) {
   $(id).checked=key==='singleClickEnabled'?singleClickEnabled:doubleClickEnabled;

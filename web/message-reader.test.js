@@ -119,3 +119,11 @@ test('reply mode turns the big bubble into a big reply bubble',()=>{
  layered();ctx.zoomReplying=false;layered();assert.deepEqual(calls,['reply','zoom'],'Escape leaves reply mode before closing');
  assert.match(app,/function navigateMessageZoom\(direction\)\{\n  if\(zoomReplying\)return;/);
 });
+test('the large view can write a new message to a track, with no quoted message',()=>{
+ assert.match(html,/<select id="trackClickAction"><option value="select">Selects it \(double click focuses it\)<\/option><option value="compose">Writes a message \(double click for the large bubble\)<\/option><\/select>/);
+ const open=app.slice(app.indexOf('function openMessageZoomCompose('),app.indexOf('function openMessageZoomReply('));
+ assert.match(open,/form\.querySelector\('\.message-zoom-quote'\)\.hidden=true;/);
+ assert.match(open,/input\.value=timelineComposerDrafts\.get\(key\)\|\|'';/,'shares drafts with the floating composer');
+ assert.match(app,/if\(restore && composing\)closeMessageZoom\(\);/,'leaving a new message closes the view');
+ assert.match(app,/form\.dataset\.compose\?\{drafts:timelineComposerDrafts,key:form\.dataset\.destination\}:\{drafts:timelineReplyDrafts,key:form\.dataset\.replyKey\}/);
+});
