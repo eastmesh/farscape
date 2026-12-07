@@ -108,14 +108,45 @@ fn save_json(path:&std::path::Path, value:&Value) -> std::io::Result<()> {
 }
 /// The largest settings profile the server keeps: custom notification sounds travel inside it.
 const MAX_PROFILE_BYTES: usize = 32 * 1024 * 1024;
+/// The most named profiles the server keeps.
+const MAX_PROFILES: usize = 100;
 /// A profile the browser saved to the server, shared by every browser that loads it. Only its outline is checked here;
 /// the page validates each value again when it loads one, as it does for a file.
-fn shared_profile(body:&[u8]) -> Result<Value, &'static str> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| "The profile is not valid JSON")?;
+fn shared_profile(value:Value) -> Result<Value, &'static str> {
     if value["format"] != "farscape-profile" || value["version"] != 1 || !value["settings"].is_object() {
         return Err("That is not a Farscape profile");
     }
     Ok(value)
+}
+/// A profile's name as typed, trimmed: up to 40 characters (100 bytes) and no control characters.
+fn profile_name(raw:&str) -> Option<String> {
+    let name=raw.trim();
+    (!name.is_empty() && name.chars().count()<=40 && name.len()<=100 && !name.chars().any(char::is_control)).then(|| name.to_owned())
+}
+/// Each named profile is its own file, named by the hex of its name so any name is a safe file name.
+fn profile_path(dir:&std::path::Path, name:&str) -> std::path::PathBuf { dir.join(format!("{}.json",crate::util::hex(name.as_bytes()))) }
+fn list_profiles(dir:&std::path::Path) -> Vec<Value> {
+    let mut list: Vec<(String,u64)> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|entry| {
+        let file=entry.file_name().into_string().ok()?;
+        let name=String::from_utf8(crate::util::unhex(file.strip_suffix(".json")?)?).ok().and_then(|n|profile_name(&n))?;
+        let saved=entry.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+        Some((name,saved))
+    }).collect();
+    list.sort_by_key(|(name,_)|name.to_lowercase());
+    list.into_iter().map(|(name,saved)|json!({"name":name,"saved":saved})).collect()
+}
+/// Saves, or with `delete` removes, a named profile from the body {"name", "profile"} or {"name", "delete": true}.
+fn update_profile(dir:&std::path::Path, body:&[u8]) -> Result<(), &'static str> {
+    let mut value: Value = serde_json::from_slice(body).map_err(|_| "The profile is not valid JSON")?;
+    let name=value["name"].as_str().and_then(profile_name).ok_or("Give the profile a name of up to 40 characters")?;
+    let path=profile_path(dir,&name);
+    if value["delete"] == true {
+        return match std::fs::remove_file(&path) { Ok(()) => Ok(()), Err(e) if e.kind()==std::io::ErrorKind::NotFound => Err("No profile has that name"), Err(_) => Err("The server could not delete the profile") };
+    }
+    let profile=shared_profile(value["profile"].take())?;
+    if !path.exists() && list_profiles(dir).len()>=MAX_PROFILES { return Err("The server already keeps 100 profiles; delete one first"); }
+    std::fs::create_dir_all(dir).map_err(|_| "The server could not save the profile")?;
+    save_json(&path,&profile).map_err(|_| "The server could not save the profile")
 }
 
 fn load_target(path:&std::path::Path)->Option<Target>{
@@ -235,7 +266,12 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     let session_id=getrandom::fill(&mut session_bytes).ok().map(|_|crate::util::hex(&session_bytes));
     let mut scan: Option<(Scanner, std::time::Instant)> = None;
     let profile=crate::util::data_dir().join("web-companion.json");
-    let profile_store=crate::util::data_dir().join("web-profile.json");
+    let profile_dir=crate::util::data_dir().join("web-profiles");
+    // The single profile kept before profiles had names becomes "Default".
+    let legacy_profile=crate::util::data_dir().join("web-profile.json");
+    if legacy_profile.is_file() && std::fs::create_dir_all(&profile_dir).is_ok() && !profile_path(&profile_dir,"Default").exists() {
+        let _=std::fs::rename(&legacy_profile,profile_path(&profile_dir,"Default"));
+    }
     let mut saved=load_target(&profile);
     let mut pending:Option<Target>=None;
     let mut paused=false;
@@ -296,10 +332,13 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let stamp = crate::kindle::stamp(&kindle_snapshot(&app, &mut ids), &query, crate::util::now());
                 respond(req, 200, "text/plain; charset=utf-8", stamp.into_bytes()); continue;
             }
+            if path == "/api/profiles" { reply(req, 200, json!(list_profiles(&profile_dir))); continue; }
             if path == "/api/profile" {
-                match std::fs::read(&profile_store) {
-                    Ok(bytes) => respond(req, 200, "application/json", bytes),
-                    Err(_) => reply(req, 404, json!({"error":"No profile is saved on the server yet"})),
+                // ?name= carries the name's UTF-8 bytes in hex, as the page sends it.
+                let name=req.url().split_once("?name=").and_then(|(_,h)|crate::util::unhex(h)).and_then(|b|String::from_utf8(b).ok()).and_then(|n|profile_name(&n));
+                match name.and_then(|n|std::fs::read(profile_path(&profile_dir,&n)).ok()) {
+                    Some(bytes) => respond(req, 200, "application/json", bytes),
+                    None => reply(req, 404, json!({"error":"No profile with that name is saved on the server"})),
                 }
                 continue;
             }
@@ -351,11 +390,8 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             if req.as_reader().take(MAX_PROFILE_BYTES as u64).read_to_end(&mut body).is_err() {
                 reply(req,400,json!({"error":"The profile did not arrive in full"})); continue;
             }
-            match shared_profile(&body) {
-                Ok(value) => match save_json(&profile_store,&value) {
-                    Ok(()) => reply(req,200,json!({"ok":true})),
-                    Err(_) => reply(req,500,json!({"error":"The server could not save the profile"})),
-                },
+            match update_profile(&profile_dir,&body) {
+                Ok(()) => reply(req,200,json!({"ok":true})),
                 Err(e) => reply(req,400,json!({"error":e})),
             }
             continue;
@@ -554,12 +590,26 @@ mod tests {
     }
 
     #[test]
-    fn shared_profile_accepts_only_profiles() {
-        assert!(shared_profile(br#"{"format":"farscape-profile","version":1,"settings":{"themeStyle":"leaf"},"conversations":{}}"#).is_ok());
-        assert!(shared_profile(b"not json").is_err());
-        assert!(shared_profile(br#"{"format":"farscape-track-layout","version":1,"settings":{}}"#).is_err());
-        assert!(shared_profile(br#"{"format":"farscape-profile","version":2,"settings":{}}"#).is_err());
-        assert!(shared_profile(br#"{"format":"farscape-profile","version":1,"settings":[]}"#).is_err());
+    fn named_profiles_save_list_and_delete() {
+        let dir=std::env::temp_dir().join(format!("farscape-profiles-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let good=|name:&str|format!(r#"{{"name":{},"profile":{{"format":"farscape-profile","version":1,"settings":{{"themeStyle":"leaf"}}}}}}"#,json!(name));
+        assert!(update_profile(&dir,good("  Kitchen tablet 📡 ").as_bytes()).is_ok());
+        assert!(update_profile(&dir,good("alice").as_bytes()).is_ok());
+        let names: Vec<_>=list_profiles(&dir).iter().map(|p|p["name"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(names,["alice","Kitchen tablet 📡"]);
+        assert_eq!(std::fs::read_to_string(profile_path(&dir,"alice")).unwrap().contains("leaf"),true);
+        assert!(update_profile(&dir,good("../escape").as_bytes()).is_ok());
+        assert!(std::fs::read_dir(&dir).unwrap().count()==3,"any name stays inside the folder");
+        assert!(update_profile(&dir,good("").as_bytes()).is_err());
+        assert!(update_profile(&dir,good(&"x".repeat(41)).as_bytes()).is_err());
+        assert!(update_profile(&dir,br#"{"name":"bad","profile":{"format":"farscape-track-layout","version":1,"settings":{}}}"#).is_err());
+        assert!(update_profile(&dir,br#"{"name":"bad","profile":{"format":"farscape-profile","version":1,"settings":[]}}"#).is_err());
+        assert!(update_profile(&dir,b"not json").is_err());
+        assert!(update_profile(&dir,br#"{"name":"alice","delete":true}"#).is_ok());
+        assert!(update_profile(&dir,br#"{"name":"alice","delete":true}"#).is_err());
+        assert_eq!(list_profiles(&dir).len(),2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

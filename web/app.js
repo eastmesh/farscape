@@ -3100,7 +3100,7 @@ async function refresh() {
       }
     } catch(err) { throw abort.signal.aborted ? Error('Radio server not responding; retrying') : err; }
     finally { clearTimeout(timer); }
-    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeMessageZoom(); drafts.fill(''); }
+    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeMessageZoom(); drafts.fill(''); refreshServerProfiles(); }
     $('liveToggle').disabled=!live;
     const channelNotice=state.connection==='Connected' && state.channelSyncReady===false ? ' · verifying channels; message sync paused' : '';
     setConnectionIndicator(state.connection+channelNotice, state.connection==='Connected' && !channelNotice, channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : '');
@@ -3218,6 +3218,7 @@ function selectSettingsPage(page) {
   $('radio').dataset.page=page;
   if(page==='updates')updatePoll();
   if(page==='groups')renderTrackGroupSettings();
+  if(page==='display')refreshServerProfiles();
   for(const section of $('radio').querySelectorAll('[data-settings-page]')) section.hidden=section.dataset.settingsPage!==page;
   for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.setAttribute('aria-pressed',String(tab.dataset.settingsTab===page));
 }
@@ -3646,32 +3647,59 @@ $('profileFile').onchange=async()=>{
   try{profile=parseProfile(await file.text());}catch(err){$('profileStatus').textContent=`Import failed: ${err.message}`;return;}
   await applyLoadedProfile(profile);
 };
-// The server keeps one profile in its data folder, so every browser using it can load the same settings. Export and
-// Import stay for backups. Demo mode has no server to keep it.
+// The server keeps named profiles in its data folder, so every browser using it can load the same settings. Export
+// and Import stay for backups. Demo mode has no server to keep them.
+let serverProfiles=[];
+const profileNameHex=name=>[...new TextEncoder().encode(name)].map(b=>b.toString(16).padStart(2,'0')).join('');
 async function serverProfileError(response,fallback){
   try{const body=await response.json();if(body?.error)return body.error;}catch{}
   return fallback;
 }
+async function refreshServerProfiles(select){
+  const list=$('profileServerList'),wanted=select??list.value;
+  serverProfiles=[];
+  if(live)try{const response=await fetch('/api/profiles',{cache:'no-store'});if(response.ok)serverProfiles=await response.json();}catch{}
+  const options=serverProfiles.map(p=>{const option=document.createElement('option');option.value=p.name;option.textContent=`${p.name} · ${new Date(p.saved*1000).toLocaleString()}`;return option;});
+  if(!options.length){const option=document.createElement('option');option.value='';option.textContent=live?'No profiles saved yet':'Needs a Farscape server';options.push(option);}
+  list.replaceChildren(...options);
+  if(serverProfiles.some(p=>p.name===wanted))list.value=wanted;
+  for(const id of ['profileServerList','profileLoadServer','profileDeleteServer'])$(id).disabled=!serverProfiles.length;
+}
+// Picking a saved profile puts its name in the box, so saving again updates it.
+$('profileServerList').onchange=()=>{$('profileServerName').value=$('profileServerList').value;};
+async function postServerProfile(body){
+  const response=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!response.ok)throw new Error(await serverProfileError(response,`the server answered ${response.status}`));
+}
 $('profileSaveServer').onclick=async()=>{
   if(!live){$('profileStatus').textContent='Saving to the server needs a Farscape server; demo mode has none.';return;}
-  if(!confirm('Save this browser’s settings, track layout, groups, emojis and sounds to the server? This replaces the profile saved there.'))return;
+  const name=$('profileServerName').value.trim();
+  if(!name){$('profileStatus').textContent='Type a name for the profile first.';$('profileServerName').focus();return;}
+  await refreshServerProfiles();
+  if(serverProfiles.some(p=>p.name===name) && !confirm(`Replace the profile “${name}” saved on the server with this browser’s settings?`))return;
   const profile=await currentProfile();if(!profile)return;
-  $('profileStatus').textContent='Saving to the server…';
-  try{
-    const response=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(profile)});
-    $('profileStatus').textContent=response.ok?`Profile saved to the server at ${clock(Date.parse(profile.exported)/1000)}.`:`Save failed: ${await serverProfileError(response,`the server answered ${response.status}`)}.`;
-  }catch{$('profileStatus').textContent='Save failed: the server could not be reached.';}
+  $('profileStatus').textContent=`Saving “${name}” to the server…`;
+  try{await postServerProfile({name,profile});$('profileStatus').textContent=`Saved “${name}” to the server.`;}
+  catch(err){$('profileStatus').textContent=`Save failed: ${err instanceof TypeError?'the server could not be reached':err.message}.`;}
+  await refreshServerProfiles(name);
 };
 $('profileLoadServer').onclick=async()=>{
-  if(!live){$('profileStatus').textContent='Loading from the server needs a Farscape server; demo mode has none.';return;}
+  const name=$('profileServerList').value;if(!live || !name)return;
   let profile,saved;
   try{
-    const response=await fetch('/api/profile',{cache:'no-store'});
+    const response=await fetch(`/api/profile?name=${profileNameHex(name)}`,{cache:'no-store'});
     if(!response.ok){$('profileStatus').textContent=`Load failed: ${await serverProfileError(response,`the server answered ${response.status}`)}.`;return;}
     const text=await response.text();
     profile=parseProfile(text);saved=Date.parse(JSON.parse(text).exported);
   }catch(err){$('profileStatus').textContent=`Load failed: ${err instanceof TypeError?'the server could not be reached':err.message}`;return;}
-  await applyLoadedProfile(profile,Number.isFinite(saved)?`the profile saved on the server on ${new Date(saved).toLocaleString()}`:'the profile saved on the server');
+  await applyLoadedProfile(profile,`the profile “${name}” saved on the server${Number.isFinite(saved)?` on ${new Date(saved).toLocaleString()}`:''}`);
+};
+$('profileDeleteServer').onclick=async()=>{
+  const name=$('profileServerList').value;if(!live || !name)return;
+  if(!confirm(`Delete the profile “${name}” from the server? Browsers that loaded it keep their settings.`))return;
+  try{await postServerProfile({name,delete:true});$('profileStatus').textContent=`Deleted “${name}” from the server.`;}
+  catch(err){$('profileStatus').textContent=`Delete failed: ${err instanceof TypeError?'the server could not be reached':err.message}.`;}
+  await refreshServerProfiles();
 };
 $('profileReset').onclick=async()=>{
   if(!confirm('Reset every setting to its default: theme, display, clock, gestures, shortcuts, track layout, groups, emojis and sounds? Favourite messages are kept. Export a profile first if you may want them back. The page will reload.'))return;
