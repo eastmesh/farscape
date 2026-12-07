@@ -70,14 +70,17 @@ test('composers split long messages instead of cutting what was typed',()=>{
 test('host limits from the state replace the defaults',()=>{
   assert.match(js,/if\(state\.limits\) byteLimits=\{\.\.\.byteLimits,\.\.\.state\.limits\}/);
 });
-test('compose boxes turn red near the one-message limit, and deeper red once it will be split',()=>{
+test('compose boxes are green with room, red near each split point, and green again in the next part',()=>{
   const ctx=limits({5:'dm'});ctx.set({dm:160,room:151,channel:149});
-  assert.equal(ctx.messageLengthState(5,''),'');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(135)),'','well within the limit');
+  assert.equal(ctx.messageLengthState(5,''),'room','green from the start');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(135)),'room');
   assert.equal(ctx.messageLengthState(5,'a'.repeat(136)),'near','the last 24 bytes of 160');
   assert.equal(ctx.messageLengthState(5,'a'.repeat(160)),'near','exactly full still fits');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(161)),'over');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(161)),'room','a new part has begun');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(160+136)),'near','nearing the second split');
+  const words=Array.from({length:40},()=>'word').join(' ');// 199 bytes: 159 in the first part, 39 in the second
+  assert.equal(ctx.messageLengthState(5,words),'room','measured on the part being typed, split between words as sent');
   assert.equal(ctx.messageLengthState(5,'🚲'.repeat(35)),'near','counted in bytes, as sent');
-  ctx.set({dm:160,room:151,channel:0});assert.equal(ctx.messageLengthState(0,'a'.repeat(200)),'','no limit known, no warning');
+  ctx.set({dm:160,room:151,channel:0});assert.equal(ctx.messageLengthState(0,'a'.repeat(200)),'','no limit known, no colour');
   ctx.set({dm:60,room:151,channel:149});assert.equal(ctx.messageLengthState(5,'a'.repeat(40)),'near','at least 20 bytes of warning');
 });

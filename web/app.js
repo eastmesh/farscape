@@ -258,12 +258,14 @@ const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
 function messageByteLimit(destination) { const kind=trackKind(destination); return kind==='room' ? byteLimits.room : kind==='channel' ? byteLimits.channel : byteLimits.dm; }
 // What is sent is the trimmed text, so that is what counts toward the limit.
 function messageBytes(destination,text) { const used=utf8Length(String(text ?? '').trim()), limit=messageByteLimit(destination); return {used,limit,left:limit-used,over:used>limit}; }
-// A compose box turns red as its text nears what one message can carry (the last 15%, at least 20 bytes), and
-// deeper red once it is over and will be sent in parts.
+// A compose box is green while there is room, and red as its text nears the next split point: the last 15% (at least
+// 20 bytes) of the part being typed. Once a part is full the text carries on in a new part, and the box is green
+// again until that one nears its end too.
 function messageLengthState(destination,text){
-  const {used,limit,over}=messageBytes(destination,text);
+  const limit=messageByteLimit(destination);
   if(!(limit>0))return ''; // no limit known (demo mode, or before the radio reports one)
-  return over?'over':used && used>=limit-Math.max(20,Math.round(limit*.15))?'near':'';
+  const parts=splitMessage(text,limit),last=parts.length?utf8Length(parts[parts.length-1]):0;
+  return last>=limit-Math.max(20,Math.round(limit*.15))?'near':'room';
 }
 function markMessageLength(box,destination,text){
   const state=messageLengthState(destination,text);
