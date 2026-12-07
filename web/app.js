@@ -2305,13 +2305,25 @@ function inkMessageActionsByBackground(bubble){
   bubble.style.setProperty('color',readableInk(...paintedBackground(bubble)));
   for(const button of bubble.querySelectorAll('button'))button.style.setProperty('color',readableInk(...paintedBackground(button)));
 }
+// Where a track's messages are drawn: its own lane, or the bar of a collapsed group that shows them. A clip in a
+// group's bar carries its track's colours itself, so a hidden sample put there needs them too.
+function messageSampleClip(kind,id){
+  const key=trackKey(kind,id),board=$('board');
+  const row=[...board.querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
+  const group=row?null:[...board.querySelectorAll('.row.group-message-row[data-group-keys]')].find(r=>r.dataset.groupKeys.split(' ').includes(key));
+  const lane=row?row.querySelector('.lane'):group?.querySelector('.track-group-bar');
+  if(!lane)return null;
+  const sample=document.createElement('button');sample.type='button';sample.className='clip';
+  sample.style.setProperty('visibility','hidden');sample.style.setProperty('pointer-events','none');
+  if(group){const color=trackColor(kind,id);sample.style.setProperty('--track',color);sample.style.setProperty('--track-ink',trackInk(color));sample.style.setProperty('--track-shade',trackShade(color));}
+  sample.lane=lane;return sample;
+}
 function styleMessageActionsForTrack(message,bubble){
   const kind=trackKind(message[0]),key=trackKey(kind,message[0]);
   const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
   if(kind==='dm'||kind==='room'){
-    const lane=row?.querySelector('.lane');if(!lane)return;
-    const sample=document.createElement('button');sample.type='button';sample.className='clip';
-    sample.style.setProperty('visibility','hidden');sample.style.setProperty('pointer-events','none');
+    const sample=messageSampleClip(kind,message[0]);if(!sample)return;
+    const lane=sample.lane;
     sample.classList.toggle('dm-failed',message[7]===true && message[5]==='Failed');
     const original=[...(lane.querySelectorAll?.('.clip')||[])].find(clip=>clip.messages?.includes(message));
     if(original?.getAttribute('aria-current')==='true')sample.setAttribute('aria-current','true');
@@ -2321,7 +2333,7 @@ function styleMessageActionsForTrack(message,bubble){
     for(const property of ['background','color','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','font-family','font-size','font-weight','line-height'])bubble.style.setProperty(property,appearance.getPropertyValue(property));
     sample.remove();return;
   }
-  const color=row?.style.getPropertyValue('--track');
+  const color=row?row.style.getPropertyValue('--track'):messageSampleClip(kind,message[0])&&trackColor(kind,message[0]);
   if(!color)return;
   bubble.style.setProperty('background',color);bubble.style.setProperty('color',trackInk(color));bubble.style.setProperty('border-color',color);
 }
@@ -2380,11 +2392,8 @@ function messageZoomPosition(messages,current){
 // The large bubble copies how the message's own clip is painted (sender colour, accent edge), but keeps its own large type.
 function styleMessageZoomBubble(message,bubble){
   bubble.style.cssText='';
-  const kind=trackKind(message[0]),key=trackKey(kind,message[0]);
-  const lane=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key)?.querySelector('.lane');
+  const kind=trackKind(message[0]),sample=messageSampleClip(kind,message[0]),lane=sample?.lane;
   if(!lane){styleMessageActionsForTrack(message,bubble);bubble.style.removeProperty('font-size');bubble.style.removeProperty('line-height');return;}
-  const sample=document.createElement('button');sample.type='button';sample.className='clip';
-  sample.style.setProperty('visibility','hidden');sample.style.setProperty('pointer-events','none');
   sample.classList.toggle('dm-failed',message[7]===true && message[5]==='Failed');
   setSenderBubbleColor(sample.style,kind,message,contactPreferenceIds.get(message[0]));
   lane.append(sample);
@@ -2619,11 +2628,7 @@ messageActionReply.onclick=()=>{
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
 // Copy the look of a message we send to `destination` (a hidden sample clip in its lane), so what we type matches what appears after sending.
 function styleAsOutgoingMessage(destination,bubble,properties) {
-  const kind=trackKind(destination),key=trackKey(kind,destination);
-  const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset?.trackKey===key);
-  const lane=row?.querySelector('.lane');if(!lane)return false;
-  const sample=document.createElement('button');sample.type='button';sample.className='clip';
-  sample.style.visibility='hidden';sample.style.pointerEvents='none';
+  const kind=trackKind(destination),sample=messageSampleClip(kind,destination),lane=sample?.lane;if(!lane)return false;
   setSenderBubbleColor(sample.style,kind,[destination,0,'You','',null,null,null,true],contactPreferenceIds.get(destination));
   lane.append(sample);
   const appearance=getComputedStyle(sample);
