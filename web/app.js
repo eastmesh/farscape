@@ -898,13 +898,26 @@ function zoom(next, fraction = .5, anchorOverride = null) {
   } else start += (span - next) * fraction;
   span = next;
 }
-function messagesForActiveTrack() {
-  return trackMessages(channel());
+// A selected group stands in for the selected track while its bar shows its tracks' messages (a collapsed group with
+// "Show messages in collapsed group bars" on, or a focused group): previous and next step through all of them.
+function selectedGroupTrackKeys() {
+  if(!selectedTrackGroup) return null;
+  for(const row of $('board').querySelectorAll('.row.group-message-row[data-group-keys]'))
+    if(row.dataset.trackGroupRow===selectedTrackGroup) return new Set(row.dataset.groupKeys.split(' '));
+  return null;
 }
-// Previous/next message stay in the selected track and skip messages in every other track.
+function inActiveTrack(message,keys=selectedGroupTrackKeys()) {
+  return keys ? keys.has(trackKey(trackKind(message[0]),message[0])) : message[0]===channel();
+}
+function messagesForActiveTrack() {
+  const keys=selectedGroupTrackKeys();
+  if(!keys) return trackMessages(channel());
+  return [...keys].flatMap(key=>trackMessages(Number(key.slice(key.indexOf(':')+1)))).filter(m=>inActiveTrack(m,keys)).sort(compareMessages);
+}
+// Previous/next message stay in the selected track (or group) and skip messages in every other track.
 function playbackQueueTrackIndex(direction) {
-  const id=channel();
-  for(let i=playbackIndex+direction;i>=0 && i<playbackQueue.length;i+=direction) if(playbackQueue[i][0]===id) return i;
+  const keys=selectedGroupTrackKeys();
+  for(let i=playbackIndex+direction;i>=0 && i<playbackQueue.length;i+=direction) if(inActiveTrack(playbackQueue[i],keys)) return i;
   return -1;
 }
 function activeTrackJumpTarget(messages,direction,{selected,reference}) {
@@ -917,7 +930,7 @@ function activeTrackJumpTarget(messages,direction,{selected,reference}) {
   return messages.findLast(m=>m[1]<reference)||null;
 }
 function activeTrackJumpMessage(direction) {
-  const ownSelection=selected && selected[0]===channel() ? selected : null;
+  const ownSelection=selected && inActiveTrack(selected) ? selected : null;
   const reference=selected ? selected[1] : Number.isFinite(playheadTime) ? playheadTime : visibleTimeMidpoint();
   return activeTrackJumpTarget(messagesForActiveTrack(),direction,{selected:ownSelection,reference});
 }
@@ -946,6 +959,7 @@ function selectTrackGroup(id) {
   selectedTrackGroup=id;
   for(const row of $('board').querySelectorAll('.row[data-track-key],.row[data-track-group-row]'))row.classList.toggle('active',row.dataset.trackGroupRow===id);
   for(const label of $('board').querySelectorAll('.row[data-track-key] button.name'))label.setAttribute('aria-pressed','false');
+  updateMessageNav();
 }
 function setRulerPosition(time) {
   if(playbackRunning) pausePlayback();
@@ -1097,7 +1111,8 @@ function seekPlayback(direction) {
 }
 function inspect(group, message) {
   setFollow(false);
-  selectTrack(group[0][0],false);
+  // A message reached inside the selected group's bar keeps the group selected.
+  if(!inActiveTrack(group[0]) || !selectedGroupTrackKeys()) selectTrack(group[0][0],false);
   const first = group[0][1], last = group.at(-1)[1];
   const target = Math.max(MIN_TIME_SPAN, Math.min(MAX_TIME_SPAN, message ? 90 : (last - first) * 1.4));
   if (span > target) span=target;

@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- A selected group now works like a selected track for previous and next message (J and L, the arrow keys and the toolbar buttons) whenever its bar shows its tracks' messages: collapsed with "Show messages in collapsed group bars" on, or focused. They step through the messages of all the group's tracks in time order, and the group stays selected. K plays every visible track, as before.
 - With the compact track column on, a group's bar now fills its whole row. A narrow column made the group's buttons wrap onto extra lines, which made the row taller than the bar and left an empty strip under it. The group's header is now cut off at the bar's height, as a track's is.
 - Group bars now behave like tracks. Tapping a group's bar, or the empty part of its header, selects the group (it gets an outline in its colour) instead of moving the cue, so a tap no longer redraws the timeline. A double tap focuses it after the same short wait a track uses, and a triple tap at once. The group's name still collapses and expands it.
 - The track-height shortcuts now use the + and - keys: Alt+= / Alt+- for every track, and Alt++ / Alt+_ (Alt+Shift with the same keys) for the selected track or group. On a Mac, Option with these keys works too. Plain + and - still zoom.
