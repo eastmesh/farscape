@@ -1547,12 +1547,11 @@ function timeline() {
     header.append(toggle,actions,heightControls,...(collapsed?[resize]:[]));
     const names=items.map(t=>channelTrackLabel(t.kind,t.id,t.name));
     bar.append(element('span',`${group.emoji?`${group.emoji} `:''}${group.name} · ${collapsed?`${count} hidden: ${names.join(', ')}`:count}`,'track-group-summary'));
-    bar.title=`${collapsed?'Expand':'Collapse'} group: ${group.name}`;
-    bar.onclick=e=>{if(!e.target.closest('.clip'))toggleTrackGroupCollapsed(id);};
+    // The bar is a lane like a track's: taps, drags, wheel and pinches work the timeline. The name collapses it.
     r.append(header,bar);board.append(r);
     if(!collapsed || !showCollapsedGroupMessages) return null;
     r.classList.add('group-message-row');bar.classList.add('track-group-messages');
-    bar.title=`${group.name}: ${names.join(', ')}. Click an empty part of the bar to expand.`;
+    bar.title=`${group.name}: ${names.join(', ')}`;
     return bar;
   }
   const ruler = existingRuler?.querySelector('#zoomSlider') ? existingRuler.querySelector('.lane') : row('');
@@ -2032,8 +2031,10 @@ function panTimelinePixels(deltaPixels,width) {
     if(start===wheelPanStart && span===wheelPanSpan) timeline('pan');
   });
 }
+// Everything that scrolls, zooms and takes taps like a track's lane: channel lanes and group bars alike.
+const timelineLanes='.lane,.track-group-bar';
 board.addEventListener('wheel', e => {
-  const lane=e.target.closest('.lane');
+  const lane=e.target.closest(timelineLanes);
   if(e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.deltaY && Math.abs(e.deltaY)>=Math.abs(e.deltaX)) {
     const row=lane?.closest('.row[data-track-key]');if(!row)return;
     e.preventDefault();const [kind,id]=row.dataset.trackKey.split(':');
@@ -2695,8 +2696,8 @@ function previewTrackResize(state,lines) {
 // menu and text selection out of the way. A mouse right-click keeps the normal menu.
 let boardPointerType='mouse';
 board.addEventListener('pointerdown',e=>{boardPointerType=e.pointerType;},true);
-board.addEventListener('contextmenu',e=>{if(boardPointerType!=='mouse' && e.target.closest?.('.lane,.clip,.track-reorder,.track-resize-edge') && !e.target.closest('input,textarea,select,a'))e.preventDefault();});
-board.addEventListener('selectstart',e=>{const node=e.target?.nodeType===3?e.target.parentElement:e.target;if(node?.closest?.('.lane,.clip'))e.preventDefault();});
+board.addEventListener('contextmenu',e=>{if(boardPointerType!=='mouse' && e.target.closest?.('.lane,.track-group-bar,.clip,.track-reorder,.track-resize-edge') && !e.target.closest('input,textarea,select,a'))e.preventDefault();});
+board.addEventListener('selectstart',e=>{const node=e.target?.nodeType===3?e.target.parentElement:e.target;if(node?.closest?.('.lane,.track-group-bar,.clip'))e.preventDefault();});
 // Two-finger pinch on the timeline changes the time scale. The time under the fingers' midpoint
 // stays under it, so a pinch can also pan; Live and Follow keep running and only the scale changes.
 // A pinch replaces any one-finger drag, hold or tap that its first finger started.
@@ -2718,7 +2719,7 @@ function cancelDragForPinch() {
 }
 board.addEventListener('pointerdown',e=>{
   if(e.pointerType!=='touch') return;
-  const lane=e.target.closest?.('.lane');
+  const lane=e.target.closest?.(timelineLanes);
   if(!lane) return;
   // A primary touch means no other finger is down. Forget any finger whose lift never reached the
   // board (some browsers drop it when a dialog opens over the finger), or this touch would pinch.
@@ -2770,9 +2771,9 @@ for(const type of ['pointerup','pointercancel']) board.addEventListener(type,end
 board.addEventListener('touchmove',e=>{if(timelinePinch && e.touches.length>1 && e.cancelable)e.preventDefault();},{passive:false});
 // Safari reports trackpad pinches as gesture events rather than ctrl+wheel.
 let gestureScale=1;
-board.addEventListener('gesturestart',e=>{if(!e.target.closest?.('.lane'))return;e.preventDefault();gestureScale=1;});
+board.addEventListener('gesturestart',e=>{if(!e.target.closest?.(timelineLanes))return;e.preventDefault();gestureScale=1;});
 board.addEventListener('gesturechange',e=>{
-  const lane=e.target.closest?.('.lane');
+  const lane=e.target.closest?.(timelineLanes);
   if(!lane || !(e.scale>0)) return;
   e.preventDefault();
   const r=lane.getBoundingClientRect();
@@ -2805,7 +2806,7 @@ board.addEventListener('pointerdown', e => {
     reorderDrag={id:e.pointerId,row,handle,startY:e.clientY,initial:timelineDomTrackOrder(board),elements:row.dataset.trackGroupRow?reorderBlockElements(board,row):[row],moved:false};
     board.setPointerCapture(e.pointerId);return;
   }
-  const lane = e.target.closest('.lane');
+  const lane = e.target.closest(timelineLanes);
   if (!lane || e.target.closest('button') || e.button !== 0 || drag || reorderDrag || trackResize) return;
   if(isCueGrab(lane,e)) {
     e.preventDefault();
@@ -2881,7 +2882,7 @@ board.addEventListener('pointermove', e => {
     return;
   }
   if(drag?.id!==e.pointerId) {
-    if(!drag && !reorderDrag && !trackResize && e.pointerType==='mouse') board.classList[isCueGrab(e.target.closest?.('.lane'),e)?'add':'remove']('cue-hover');
+    if(!drag && !reorderDrag && !trackResize && e.pointerType==='mouse') board.classList[isCueGrab(e.target.closest?.(timelineLanes),e)?'add':'remove']('cue-hover');
     return;
   }
   const delta = e.clientX - drag.x;

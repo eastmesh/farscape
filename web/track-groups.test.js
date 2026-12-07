@@ -145,3 +145,11 @@ test('group labels follow the channel label setting and auto emoji sizing',()=>{
  assert.match(app,/label\.querySelector\('\.track-type-icon,\.track-group-chevron'\)/);
  assert.match(html,/#board :is\(\.row\[data-track-key\],\.row\.track-group-row\):not\(\.compact-track-row\) \.track-header \.name\.has-track-emoji\{height:auto\}/);
 });
+test('a group bar works the timeline like a lane; only the group name collapses it',()=>{
+ assert.match(app,/const timelineLanes='\.lane,\.track-group-bar';/);
+ for(const handler of ["board.addEventListener('wheel', e => {\n  const lane=e.target.closest(timelineLanes);","const lane = e.target.closest(timelineLanes);\n  if (!lane || e.target.closest('button')","board.addEventListener('gesturestart',e=>{if(!e.target.closest?.(timelineLanes))return;"])assert.ok(app.includes(handler),handler);
+ const groupRow=app.slice(app.indexOf('function groupRow('),app.indexOf("const ruler = existingRuler"));
+ assert.doesNotMatch(groupRow,/bar\.onclick/,'tapping or dragging the bar no longer collapses the group');
+ assert.match(groupRow,/toggle\.onclick=e=>trackEmojiClick\(e,\(\)=>toggleTrackGroupCollapsed\(id\)/);
+ assert.match(html,/\.track-group-bar\{[^}]*cursor:grab;touch-action:pan-y;/);
+});
