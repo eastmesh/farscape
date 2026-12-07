@@ -182,3 +182,9 @@ test('double-clicking a group bar focuses the group: one bar of all its messages
  tap({classList:{contains:()=>false}},9000);assert.equal(c.cue.length,1,'the ruler still sets the cue');
  assert.match(app,/const tapTime=e=>e&&e\.timeStamp>0\?e\.timeStamp:performance\.now\(\);/);
 });
+test('in the compact track column a group header is cut to its bar, as a track header is, so the bar fills the row',()=>{
+ const html=fs.readFileSync(__dirname+'/index.html','utf8');
+ assert.match(html,/body\.compact-track-column #board \.row\.track-group-row \.track-header\{overflow:hidden;max-height:var\(--group-bar-height,none\)\}/);
+ assert.match(app,/bar\.style\.height=bar\.style\.minHeight=`\$\{focused\?rowHeight:rowHeight\+2\}px`;r\.style\.setProperty\('--group-bar-height',bar\.style\.height\);/);
+ assert.match(app,/groupBar\.style\.height=groupBar\.style\.minHeight=`\$\{height\+2\}px`;row\.style\.setProperty\('--group-bar-height',groupBar\.style\.height\);/,'and while its edge is dragged');
+});

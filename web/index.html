@@ -688,6 +688,8 @@ html[data-theme="logic"] body>header,html[data-theme="logic"] nav,html[data-them
 body.compact-track-column #board .row{grid-template-columns:var(--compact-track-width,120px) minmax(550px,1fr)}
 body.compact-track-column #board :is(.track-actions,.track-height-controls){flex-wrap:wrap;justify-content:flex-start}
 body.compact-track-column #board .row[data-track-key] .track-header{overflow:hidden}
+/* A group's header is cut to its bar's height as a track's is, so wrapped buttons cannot make the row taller than the bar. */
+body.compact-track-column #board .row.track-group-row .track-header{overflow:hidden;max-height:var(--group-bar-height,none)}
 body.compact-track-column #board .ruler-zoom{position:sticky;left:0;width:140px;z-index:30}body.compact-track-column #board .ruler-collapse-controls{left:148px}body.compact-track-column #board .row.track-group-row .track-header .name{gap:2px;padding:2px}
 @media(max-width:680px){body.hide-channel-names-mobile #board{--track-label-width:0}body.hide-channel-names-mobile #board .row{grid-template-columns:0 minmax(550px,1fr)}body.hide-channel-names-mobile #board .track-header .name{display:none}body.hide-channel-names-mobile #board .track-resize-edge{left:4px;right:auto}body.hide-channel-names-mobile #board .ruler-zoom{position:sticky;left:0;width:140px;z-index:30}body.hide-channel-names-mobile #board .ruler-collapse-controls{left:148px}}
 body.header-collapsed #pageHeader> :not(#collapseHeader){display:none}

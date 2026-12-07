@@ -1561,7 +1561,7 @@ function timeline() {
     // follows the global track height unless the group has its own, exactly like a track.
     const lines=collapsed?trackGroupHeightLines(group):1,rowHeight=focused?focusedRowHeight(lines):trackHeightForLines(lines,mobileTracks);
     r.classList.toggle('compact-track-row',lines===1&&!focused);r.classList.toggle('focused-group-row',focused);
-    bar.style.height=bar.style.minHeight=`${focused?rowHeight:rowHeight+2}px`;bar.style.setProperty('--track-row-height',`${rowHeight}px`);
+    bar.style.height=bar.style.minHeight=`${focused?rowHeight:rowHeight+2}px`;r.style.setProperty('--group-bar-height',bar.style.height);bar.style.setProperty('--track-row-height',`${rowHeight}px`);
     const toggle=element('button','','name track-group-toggle');
     toggle.type='button';toggle.setAttribute('aria-expanded',String(!collapsed));
     const count=`${items.length} track${items.length===1?'':'s'}`;
@@ -2814,7 +2814,7 @@ function previewTrackResize(state,lines) {
   const row=state.row,groupBar=state.kind==='group'?row.querySelector('.track-group-bar'):null,lane=groupBar||row.querySelector('.lane');
   const mobile=lastTrackMobile??window.matchMedia('(max-width:580px)').matches;
   const height=groupBar?trackHeightForLines(lines,mobile):focusedTrackKey?Math.max(trackHeightForLines(lines,mobile),$('board').clientHeight-($('board').querySelector('.row:first-child')?.offsetHeight||40)-2):trackHeightForLines(lines,mobile);
-  if(groupBar){groupBar.style.height=groupBar.style.minHeight=`${height+2}px`;}
+  if(groupBar){groupBar.style.height=groupBar.style.minHeight=`${height+2}px`;row.style.setProperty('--group-bar-height',groupBar.style.height);}
   else{row.style.height=`${height}px`;row.style.minHeight=`${height}px`;}
   lane.style.setProperty('--track-row-height',`${height}px`);
   const clips=[...lane.querySelectorAll('.clip')],stacks=clips.map(clip=>Number(clip.dataset.stack)||0);
