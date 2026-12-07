@@ -174,6 +174,9 @@ pub struct App {
     pub cli_log: VecDeque<String>,
     /// Nodes heard advertising that the radio did not add as contacts.
     pub discovered: Vec<Contact>,
+    /// A full contact list arriving from the radio; it replaces `contacts` once complete, so contacts the radio no
+    /// longer has disappear.
+    contact_stream: Option<Vec<Contact>>,
     /// Set when a message arrives; the UI clears it after alerting the user.
     pub attention: bool,
 
@@ -240,6 +243,7 @@ impl App {
             private_key: None,
             cli_log: VecDeque::new(),
             discovered: Vec::new(),
+            contact_stream: None,
             attention: false,
             log: VecDeque::new(),
             toasts: VecDeque::new(),
@@ -460,10 +464,14 @@ impl App {
         if let (Frame::Contact(c), Some((Expect::Contacts, t))) = (&frame, &mut self.inflight) {
             *t = Instant::now();
             let c = c.clone();
-            self.upsert_contact(c);
+            match &mut self.contact_stream {
+                Some(list) => list.push(c),
+                None => self.upsert_contact(c),
+            }
             return;
         }
         if let (Frame::ContactsStart, Some((Expect::Contacts, _))) = (&frame, &self.inflight) {
+            self.contact_stream = Some(Vec::new());
             return;
         }
         let expect = self.inflight.take().map(|e| e.0).unwrap_or(Expect::Quiet);
@@ -536,6 +544,10 @@ impl App {
                 self.toast(format!("{name} removed from the radio"));
             }
             (Expect::Contacts, Frame::EndOfContacts) => {
+                if let Some(list) = self.contact_stream.take() {
+                    self.discovered.retain(|d| !list.iter().any(|c| c.pubkey == d.pubkey));
+                    self.contacts = list;
+                }
                 self.note(format!("{} contacts loaded", self.contacts.len()));
             }
             (Expect::OneContact, Frame::Contact(c)) => self.upsert_contact(c),
@@ -1123,6 +1135,36 @@ impl App {
         self.push(proto::with_key(proto::CMD_REMOVE_CONTACT, &pubkey), Expect::ContactRemoved(pubkey, name.to_string()));
     }
 
+    /// Add a node heard advertising (but not added by the radio) as a contact, with the route it was heard on.
+    pub fn add_discovered(&mut self, pubkey: [u8; 32]) -> bool {
+        let Some(c) = self.discovered.iter().find(|d| d.pubkey == pubkey).cloned() else { return false };
+        self.push(proto::update_contact(&c), Expect::Label(format!("Contact {} added", c.name)));
+        self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pubkey), Expect::OneContact);
+        true
+    }
+
+    /// Forget a node heard advertising without adding it.
+    pub fn dismiss_discovered(&mut self, pubkey: [u8; 32]) {
+        self.discovered.retain(|d| d.pubkey != pubkey);
+    }
+
+    /// Mark a contact as a favourite (contact flag bit 0), which the radio keeps when it overwrites old contacts.
+    pub fn set_favourite(&mut self, pubkey: [u8; 32], favourite: bool) -> bool {
+        let Some(mut c) = self.contact(&pubkey).cloned() else { return false };
+        c.flags = if favourite { c.flags | 1 } else { c.flags & !1 };
+        self.push(proto::update_contact(&c), Expect::Label(format!("{} {}", c.name, if favourite { "marked as a favourite" } else { "no longer a favourite" })));
+        self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pubkey), Expect::OneContact);
+        true
+    }
+
+    /// Forget a contact's learned route, so the next message floods and finds a new one.
+    pub fn reset_contact_path(&mut self, pubkey: [u8; 32]) -> bool {
+        let Some(name) = self.contact(&pubkey).map(|c| c.name.clone()) else { return false };
+        self.push(proto::with_key(proto::CMD_RESET_PATH, &pubkey), Expect::Label(format!("Route to {name} reset")));
+        self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pubkey), Expect::OneContact);
+        true
+    }
+
     /// Add a contact to the radio from its public key, then read it back so it appears once stored.
     pub fn add_contact(&mut self, pubkey: [u8; 32], name: &str, kind: u8) {
         let c = Contact {
@@ -1184,6 +1226,7 @@ impl App {
     }
 
     fn upsert_contact(&mut self, c: Contact) {
+        self.discovered.retain(|d| d.pubkey != c.pubkey);
         match self.contacts.iter_mut().find(|x| x.pubkey == c.pubkey) {
             Some(x) => *x = c,
             None => self.contacts.push(c),
@@ -1275,6 +1318,62 @@ mod tests {
         let mut f = vec![proto::PUSH_LOG_RX_DATA, 24, (-80i8) as u8];
         f.extend(raw);
         app.on_frame(&f);
+    }
+
+    fn contact_bytes(code: u8, pk: [u8; 32], kind: u8, name: &str, path: &[u8]) -> Vec<u8> {
+        let mut f = vec![code];
+        f.extend(pk);
+        f.extend([kind, 0, if path.is_empty() { proto::OUT_PATH_UNKNOWN } else { path.len() as u8 }]);
+        let mut p = path.to_vec(); p.resize(64, 0); f.extend(p);
+        let mut n = name.as_bytes().to_vec(); n.resize(32, 0); f.extend(n);
+        f.extend(1000u32.to_le_bytes()); f.extend(0i32.to_le_bytes()); f.extend(0i32.to_le_bytes()); f.extend(1000u32.to_le_bytes());
+        f
+    }
+
+    #[test]
+    fn nodes_heard_but_not_added_can_be_added_with_their_route() {
+        let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
+        let carol = [0x77; 32];
+        app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, carol, proto::ADV_CHAT, "Carol", &[0x5A]));
+        assert_eq!(app.discovered.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Carol"], "heard, not added");
+        assert!(app.add_discovered(carol));
+        let add = app.queue.iter().find(|c| c.frame[0] == proto::CMD_ADD_UPDATE_CONTACT).expect("an add command");
+        assert_eq!(&add.frame[1..33], &carol);
+        assert_eq!((add.frame[33], add.frame[35], add.frame[36]), (proto::ADV_CHAT, 1, 0x5A), "kind and the route it was heard on");
+        assert!(app.queue.iter().any(|c| c.frame[0] == proto::CMD_GET_CONTACT_BY_KEY), "read back once stored");
+        let stored = app.discovered[0].clone();
+        app.upsert_contact(stored);
+        assert!(app.discovered.is_empty(), "once a contact, it leaves the heard list");
+        assert!(!app.add_discovered([0x99; 32]), "only nodes that were heard");
+    }
+
+    #[test]
+    fn favourites_set_the_contact_flag() {
+        let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
+        let bob = [0x44; 32];
+        app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, bob, proto::ADV_CHAT, "Bob", &[]));
+        let c = app.discovered.remove(0); app.upsert_contact(c);
+        assert!(app.set_favourite(bob, true));
+        let add = app.queue.iter().rev().find(|c| c.frame[0] == proto::CMD_ADD_UPDATE_CONTACT).unwrap();
+        assert_eq!(add.frame[34] & 1, 1);
+        assert!(!app.set_favourite([0x55; 32], true), "only saved contacts");
+    }
+
+    #[test]
+    fn a_full_contact_reload_drops_contacts_the_radio_no_longer_has() {
+        let mut app = test_app();
+        for (pk, name) in [([0x11; 32], "Alice"), ([0x22; 32], "Gone")] {
+            app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, pk, proto::ADV_CHAT, name, &[]));
+            let c = app.discovered.remove(0); app.upsert_contact(c);
+        }
+        app.inflight = Some((Expect::Contacts, Instant::now()));
+        app.on_frame(&[2, 1, 0, 0, 0]);
+        app.on_frame(&contact_bytes(3, [0x11; 32], proto::ADV_CHAT, "Alice", &[]));
+        assert_eq!(app.contacts.len(), 2, "the list is replaced only once complete");
+        app.on_frame(&[4, 0, 0, 0, 0]);
+        assert_eq!(app.contacts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Alice"]);
     }
 
     #[test]

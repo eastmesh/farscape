@@ -48,6 +48,7 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 - **Customisable keyboard shortcuts** in Settings → Shortcuts.
 - Companion settings for RF, node preferences, channels, diagnostics, and firmware-supported advanced controls.
 - Saved companion profiles with reconnect after service restart; saved room login after the room confirms authentication.
+- **Contacts:** Settings → Contacts lists every contact on the radio (companions, repeaters, room servers and sensors) with its route and when it was last heard; mark favourites (kept when the radio replaces old contacts), reset a route, show a conversation on the timeline or remove a contact. When the radio's auto-add settings stop it saving a node it hears, the node appears under **Heard, not added**, to add (with the route it was heard on) or dismiss. The page explains the radio's current auto-add rules and links to them.
 - **Updates** for installer-managed Linux services can be checked and installed from Settings → Updates, which lists what changed between your version and the newest one from [CHANGELOG.md](CHANGELOG.md).
 
 ## Timeline controls

@@ -73,6 +73,32 @@ fn parse_new_contact(v: &Value) -> Result<([u8;32], String, u8), &'static str> {
 
 fn confirmed(v: &Value, expected: &str) -> bool { v["confirm"].as_str() == Some(expected) }
 
+/// A contact's public key from an action's `key`: 64 hexadecimal digits.
+fn contact_key(v: &Value) -> Option<[u8;32]> {
+    v["key"].as_str().map(str::trim).filter(|k|k.len()==64).and_then(crate::util::unhex).and_then(|b|b.try_into().ok())
+}
+
+fn contact_type(kind: u8) -> &'static str {
+    match kind { crate::proto::ADV_CHAT=>"companion", crate::proto::ADV_REPEATER=>"repeater", crate::proto::ADV_ROOM=>"room", crate::proto::ADV_SENSOR=>"sensor", _=>"unknown" }
+}
+
+/// Settings → Contacts: every contact on the radio (repeaters and sensors included), the nodes it heard advertising
+/// without adding, how full it is, and the rules it adds new contacts by.
+fn contacts_json(app: &App, ids: &mut HashMap<ChatKey, usize>) -> Value {
+    let mut entry = |c: &crate::proto::Contact, saved: bool| {
+        let id = (saved && contact_kind(c.kind).is_some()).then(|| { let next=ids.len(); *ids.entry(ChatKey::Contact(c.pubkey)).or_insert(next) });
+        let hops = (c.out_path_len != crate::proto::OUT_PATH_UNKNOWN).then(|| crate::proto::path_dims(c.out_path_len).0);
+        json!({"key":crate::util::hex(&c.pubkey),"name":c.name,"type":contact_type(c.kind),"favourite":c.flags & 1 != 0,"route":c.route_text(),"hops":hops,
+               "lastAdvert":c.last_advert,"lat":c.lat,"lon":c.lon,"id":id})
+    };
+    let contacts: Vec<_> = app.contacts.iter().map(|c| entry(c, true)).collect();
+    let heard: Vec<_> = app.discovered.iter().filter(|d| app.contact(&d.pubkey).is_none()).map(|c| entry(c, false)).collect();
+    json!({"connected":app.connected() && app.me.is_some(),"contacts":contacts,"heard":heard,
+           "max":app.device.as_ref().map(|d|d.max_contacts),
+           "manualAdd":app.me.as_ref().map(|m|m.manual_add_contacts != 0),
+           "autoadd":app.autoadd.map(|(config,hops)|json!({"config":config,"hops":hops}))})
+}
+
 fn encode_target(t: &Target) -> Value {
     match t {
         Target::Tcp(a) => json!({"kind":"tcp","endpoint":a.to_string()}),
@@ -374,6 +400,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     let device = app.device.as_ref();
                     json!({"model":device.map(|d| &d.model),"firmware":device.map(|d| &d.version),"console":device.is_some_and(|d|d.fw_ver>=14),"pathHash":device.and_then(|d|d.path_hash_mode),"scope":app.default_scope.as_ref().map(|s|s.as_ref().map(|c|c.0.as_str()).unwrap_or("")),"tuning":app.tuning,"autoadd":app.autoadd,"preferences":app.me.as_ref().map(|m|[m.manual_add_contacts,m.telemetry_modes,m.advert_loc_policy,m.multi_acks]),"channels":app.channels.iter().map(|c|json!([c.idx,c.name])).collect::<Vec<_>>(),"free":app.free_channel_slot(),"custom":app.custom_vars,"battery":app.batt})
                 }
+                "/api/contacts" => contacts_json(&app, &mut ids),
                 "/api/devices" => json!({"serial":link::serial::list_ports(),"ble":scan.as_ref().map(|(s,_)| s.results.lock().unwrap().iter().map(|f| json!([f.id,f.name])).collect::<Vec<_>>()),"scanError":scan.as_ref().and_then(|(s,_)|s.error.lock().unwrap().clone())}),
                 _ => { reply(req,404,json!({"error":"Not found"})); continue; }
             };
@@ -563,6 +590,30 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 }
                 Err(e) => Err(e),
             },
+            "contact-add-heard" => match contact_key(&value) {
+                Some(pk) if app.contact(&pk).is_some() => Err("That node is already a contact"),
+                Some(pk) => if app.add_discovered(pk) {Ok(())} else {Err("That node is no longer in the heard list")},
+                None => Err("Select a node"),
+            },
+            "contact-add-all-heard" => {
+                let keys: Vec<_> = app.discovered.iter().map(|d|d.pubkey).filter(|pk|app.contact(pk).is_none()).collect();
+                if keys.is_empty() {Err("No heard nodes to add")} else {for pk in keys {app.add_discovered(pk);} Ok(())}
+            }
+            "contact-dismiss" => match contact_key(&value) { Some(pk) => {app.dismiss_discovered(pk);Ok(())}, None => Err("Select a node") },
+            "contact-favourite" => match (contact_key(&value), value["favourite"].as_bool()) {
+                (Some(pk), Some(on)) => if app.set_favourite(pk,on) {Ok(())} else {Err("Contact unavailable")},
+                _ => Err("Select a contact"),
+            },
+            "contact-reset-path" => match contact_key(&value) {
+                Some(pk) => if app.reset_contact_path(pk) {Ok(())} else {Err("Contact unavailable")},
+                None => Err("Select a contact"),
+            },
+            "contact-delete" => (|| {
+                let pk = contact_key(&value).ok_or("Select a contact")?;
+                let name = app.contact(&pk).map(|c|c.name.clone()).ok_or("Contact unavailable")?;
+                if !confirmed(&value,"REMOVE") {return Err("Contact removal requires confirmation");}
+                app.remove_contact(pk,&name); Ok(())
+            })(),
             "advert" => {app.advert(value["flood"].as_bool().unwrap_or(false));Ok(())}
             "clock" => {app.sync_clock();Ok(())}
             "name" if !text("name").trim().is_empty() && text("name").len()<=31 && !text("name").contains('\0') => {app.save_name(text("name"));Ok(())}

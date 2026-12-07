@@ -9,6 +9,9 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- Settings → Contacts manages the radio's contacts: every type is listed with its route and when it was last heard, with favourites, route reset, removal and a shortcut to the conversation's timeline track.
+- Nodes the radio hears advertising but does not save (because of its auto-add settings, hop limit or a full list) are listed under Heard, not added, and can be added with the route they were heard on. Before, they were only noted by the service and never shown.
+- Reloading contacts from the radio now also drops contacts the radio no longer has.
 - Replying in the big bubble no longer quotes the message being replied to above the text box.
 - Settings → Updates lists what changed between your version and the newest one, from this changelog.
 - Compose boxes are green while there is room and turn red as the text nears the next split point of a long message; once a new part begins they are green again.

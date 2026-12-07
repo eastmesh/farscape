@@ -1890,14 +1890,18 @@ $('timelineNewChat').onclick = () => { sidebar(); if(!addingContact) setAddConta
 $('timelineChatCancel').onclick = () => $('timelineChatDialog').close();
 $('timelineChatForm').onsubmit = e => {
   e.preventDefault(); const value=$('timelineChatTarget').value; if(value==='') return;
-  activeChannel=Number(value); const kind=trackKind(activeChannel),key=trackKey(kind,activeChannel);
+  $('timelineChatDialog').close(); showConversationTrack(Number(value));
+};
+// Gives a conversation a timeline track (shown even before it has messages), selects it and scrolls it into view.
+function showConversationTrack(id){
+  activeChannel=id; const kind=trackKind(activeChannel),key=trackKey(kind,activeChannel);
   addedTimelineTracks.add(trackKey(kind,activeChannel));
   try { localStorage.setItem(ADDED_TRACKS_STORAGE,JSON.stringify([...addedTimelineTracks])); } catch {}
   hiddenTracks.delete(key); persistHiddenTracks(); focusedTrackKey=null; $('exitTrackFocus').hidden=true;
-  $('timelineChatDialog').close(); syncComposer(); timeline();
+  syncComposer(); timeline();
   const board=$('board'), row=[...board.querySelectorAll('.row[data-track-key]')].find(r=>r.dataset.trackKey===key);
   if(row) { const bounds=board.getBoundingClientRect(), target=row.getBoundingClientRect(); if(target.bottom>bounds.bottom) board.scrollTop+=target.bottom-bounds.bottom; else if(target.top<bounds.top) board.scrollTop-=bounds.top-target.top; }
-};
+}
 let addingContact=false;
 function setAddContactStatus(text,error=false){ const status=$('addContactStatus'); status.textContent=text; status.classList.toggle('error',error); }
 $('addContactKey').oninput = () => {
@@ -3241,17 +3245,92 @@ $('updateCheck').onclick=()=>updateAction('check-update');
 $('updateInstall').onclick=()=>updateAction('install-update');
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='updates')updatePoll();},2000);
 // End updates controller
-function hardwareSettingsPage(page) { return ['radio','device','advanced'].includes(page); }
+function hardwareSettingsPage(page) { return ['radio','device','contacts','advanced'].includes(page); }
 function selectSettingsPage(page) {
   if(hardwareSettingsPage(page) && !radioReady) page='connection';
   $('radio').dataset.page=page;
   if(page==='updates')updatePoll();
   if(page==='groups')renderTrackGroupSettings();
   if(page==='display')refreshServerProfiles();
+  if(page==='contacts')loadContacts();
   for(const section of $('radio').querySelectorAll('[data-settings-page]')) section.hidden=section.dataset.settingsPage!==page;
   for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.setAttribute('aria-pressed',String(tab.dataset.settingsTab===page));
 }
 for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.onclick=()=>selectSettingsPage(tab.dataset.settingsTab);
+// Settings → Contacts: every contact on the radio (repeaters and sensors too), the nodes it heard advertising but did
+// not save, and the auto-add rules that decide which those are. Radio commands answer asynchronously, so the list is
+// read again shortly after each action, and every few seconds while the page is open.
+let contactsData=null,contactsSignature='',contactsLoading=false;
+const CONTACT_TYPES={companion:'Companion',repeater:'Repeater',room:'Room server',sensor:'Sensor',unknown:'Unknown'};
+const AUTO_ADD_TYPES=['companions','repeaters','room servers','sensors'];
+function heardAgo(seconds){
+  if(!seconds)return 'never heard';
+  const age=Math.max(0,Date.now()/1000-seconds);
+  return age<90?'heard just now':age<5400?`heard ${Math.round(age/60)} min ago`:age<129600?`heard ${Math.round(age/3600)} h ago`:`heard ${Math.round(age/86400)} days ago`;
+}
+function contactDetails(c){
+  return [CONTACT_TYPES[c.type]||'Unknown',c.hops===null?'route unknown (floods)':c.hops===0?'direct':`${c.hops} hop${c.hops===1?'':'s'}`,heardAgo(c.lastAdvert),`key ${c.key.slice(0,8)}`].join(' · ');
+}
+// What the radio does with a node it hears advertising, in words.
+function autoAddText(data){
+  if(data.manualAdd===false)return {limited:false,text:'The radio saves every node it hears advertising as a contact.'};
+  if(data.manualAdd===null || data.manualAdd===undefined)return {limited:false,text:''};
+  const config=data.autoadd?.config??0,hops=data.autoadd?.hops??0;
+  const types=AUTO_ADD_TYPES.filter((_,i)=>config&(1<<(i+1)));
+  const rule=types.length?`The radio only saves ${types.join(', ')}${hops?` heard within ${hops} hop${hops===1?'':'s'}`:''}; other nodes it hears are listed under Heard, not added.`:'The radio saves no new contacts by itself: nodes it hears are listed under Heard, not added.';
+  return {limited:true,text:`${rule} Change this under Auto-add settings.`};
+}
+function contactButton(label,onclick,title){const b=document.createElement('button');b.type='button';b.textContent=label;if(title)b.title=title;b.onclick=onclick;return b;}
+function contactRow(c,heard){
+  const li=document.createElement('li'),main=document.createElement('div'),name=document.createElement('strong'),details=document.createElement('small'),actions=document.createElement('div');
+  li.className='contact-row';main.className='contact-main';actions.className='contact-actions';
+  name.textContent=c.name||c.key.slice(0,8);details.textContent=contactDetails(c);main.append(name,details);
+  if(heard){
+    actions.append(contactButton('Add',()=>contactAction('contact-add-heard',{key:c.key},`Adding ${c.name}…`)),contactButton('Dismiss',()=>contactAction('contact-dismiss',{key:c.key},'')));
+    li.append(main,actions);return li;
+  }
+  const star=contactButton(c.favourite?'★':'☆',()=>contactAction('contact-favourite',{key:c.key,favourite:!c.favourite},''),'Favourite: the radio keeps favourites when it replaces old contacts');
+  star.className='contact-favourite';star.setAttribute('aria-pressed',String(c.favourite));star.setAttribute('aria-label',`Favourite ${c.name}`);
+  if(Number.isInteger(c.id))actions.append(contactButton('Show on timeline',()=>{$('radio').close();if(mode!=='timeline')view('timeline');showConversationTrack(c.id);}));
+  if(c.hops!==null)actions.append(contactButton('Reset route',()=>contactAction('contact-reset-path',{key:c.key},`Resetting the route to ${c.name}…`),'Forget the learned route; the next message floods to find a new one'));
+  actions.append(contactButton('Remove',()=>{if(confirm(`Remove ${c.name} from the radio? Its messages stay in the history here.`))contactAction('contact-delete',{key:c.key,confirm:'REMOVE'},`Removing ${c.name}…`);}));
+  li.append(star,main,actions);return li;
+}
+function renderContacts(){
+  const data=contactsData;if(!data)return;
+  const query=$('contactsSearch').value.trim().toLowerCase(),type=$('contactsType').value,sort=$('contactsSort').value;
+  const count=data.contacts.length;
+  $('contactsSummary').textContent=data.connected?`${count} contact${count===1?'':'s'} on the radio${data.max?` (room for ${data.max})`:''}.${data.max && count>=data.max?(data.manualAdd && data.autoadd && data.autoadd.config&1?' The list is full: new contacts replace the oldest non-favourites.':' The list is full: the radio cannot save new contacts until some are removed.'):''}`:'Connect a companion to manage its contacts.';
+  const rule=autoAddText(data);$('contactsAutoAdd').textContent=rule.text;$('contactsAutoAdd').hidden=!rule.text;$('contactsAutoAdd').classList.toggle('limited',rule.limited);
+  $('contactsHeard').hidden=!data.heard.length;
+  $('contactsHeardTitle').textContent=`Heard, not added (${data.heard.length})`;
+  $('contactsHeardList').replaceChildren(...data.heard.map(c=>contactRow(c,true)));
+  const shown=data.contacts.filter(c=>(!type || c.type===type) && (!query || c.name.toLowerCase().includes(query) || c.key.startsWith(query)))
+    .sort((a,b)=>sort==='heard'?b.lastAdvert-a.lastAdvert:sort==='favourite'&&a.favourite!==b.favourite?(a.favourite?-1:1):a.name.localeCompare(b.name,undefined,{sensitivity:'base'}));
+  $('contactsList').replaceChildren(...shown.map(c=>contactRow(c,false)));
+  if(!shown.length){const li=document.createElement('li');li.className='contact-row muted';li.textContent=count?'No contacts match.':'No contacts on the radio yet.';$('contactsList').append(li);}
+}
+async function loadContacts(){
+  if(contactsLoading)return;contactsLoading=true;
+  try{
+    const response=await fetch('/api/contacts',{cache:'no-store'});if(!response.ok)throw Error(`HTTP ${response.status}`);
+    const text=await response.text();
+    if(text!==contactsSignature){contactsSignature=text;contactsData=JSON.parse(text);renderContacts();}
+  }catch(err){$('contactsStatus').textContent=`Could not read the contacts: ${err.message||err}`;}
+  finally{contactsLoading=false;}
+}
+async function contactAction(op,fields,pending){
+  if(pending)$('contactsStatus').textContent=pending;
+  try{await action(op,fields);}catch(err){$('contactsStatus').textContent=err.message||String(err);return;}
+  if(pending)$('contactsStatus').textContent='';
+  loadContacts();setTimeout(loadContacts,800);setTimeout(loadContacts,2500);
+}
+setInterval(()=>{if($('radio').open && $('radio').dataset.page==='contacts')loadContacts();},5000);
+for(const id of ['contactsSearch','contactsType','contactsSort'])$(id).addEventListener(id==='contactsSearch'?'input':'change',renderContacts);
+$('contactsReload').onclick=()=>contactAction('refresh-contacts',{},'Reading the contacts from the radio…');
+$('contactsAddAll').onclick=()=>contactAction('contact-add-all-heard',{},'Adding every heard node…');
+$('contactsAutoAddSettings').onclick=()=>selectSettingsPage('advanced');
+$('contactsAddKey').onclick=()=>{$('radio').close();$('timelineNewChat').click();$('addContactKey').focus();};
 function trackDisplayName(key) {
   const [kind,raw]=key.split(':'),id=Number(raw);
   const name=kind==='channel'?channels[id]:contacts.get(id)?.kind===kind?contacts.get(id).name:'';
