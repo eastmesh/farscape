@@ -154,6 +154,95 @@ fn contacts_json(app: &App, ids: &mut HashMap<ChatKey, usize>) -> Value {
            "autoadd":app.autoadd.map(|(config,hops)|json!({"config":config,"hops":hops}))})
 }
 
+/// How many of a conversation's newest messages the page is sent.
+const STATE_MESSAGES: usize = 250;
+
+/// What /api/state keeps between polls. Every open page asks every 1.5 s, and nearly all of the answer is message
+/// history that has not changed, so each conversation's messages are kept as JSON text and made again only when they
+/// change.
+#[derive(Default)]
+struct StateCache {
+    messages: HashMap<ChatKey, MessagesJson>,
+    preference_ids: HashMap<ChatKey, Option<String>>,
+}
+
+#[derive(Default)]
+struct MessagesJson {
+    id: usize,
+    shown: Vec<(u64, crate::app::Status)>,
+    json: String,
+}
+
+impl StateCache {
+    /// The conversation's newest messages as a JSON array. Once stored, a message only ever changes its status, so the
+    /// ids and statuses of the messages shown say exactly when the text is out of date.
+    fn messages(&mut self, key: ChatKey, id: usize, chat: Option<&crate::app::Chat>) -> &str {
+        let newest = || chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(STATE_MESSAGES));
+        let entry = self.messages.entry(key).or_default();
+        let current = entry.id == id && !entry.json.is_empty() && entry.shown.len() == newest().count()
+            && newest().zip(&entry.shown).all(|(m, &(i, s))| m.id == i && m.status == s);
+        if !current {
+            *entry = MessagesJson {
+                id,
+                shown: newest().map(|m| (m.id, m.status)).collect(),
+                json: Value::Array(newest().map(|m| web_message(id, m)).collect()).to_string(),
+            };
+        }
+        &entry.json
+    }
+
+    /// A conversation's preference id is fixed by the seed and its key, so it is worked out once.
+    fn preference_id(&mut self, key: ChatKey, seed: Option<&[u8; 32]>) -> Option<String> {
+        self.preference_ids.entry(key).or_insert_with(|| seed.map(|seed| match &key {
+            ChatKey::Channel(secret) => channel_preference_id(seed, secret),
+            ChatKey::Contact(pk) => contact_preference_id(seed, pk),
+        })).clone()
+    }
+}
+
+/// `object`, a JSON object, written out with one more member, `name`, whose value is the JSON text `raw`.
+fn with_raw_member(object: &Value, name: &str, raw: &str) -> String { with_raw_member_text(object.to_string(), name, raw) }
+
+/// The body of /api/state: the connection, every channel and companion or room with its newest messages, and the radio.
+fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCache, seed: Option<&[u8; 32]>, session: Option<&str>, saved: Option<&Target>, paused: bool) -> String {
+    let mut id_of = |key| { let next = ids.len(); *ids.entry(key).or_insert(next) };
+    let mut shown = std::collections::HashSet::new();
+    let mut channels = Vec::new();
+    for ch in &app.channels {
+        let key = ChatKey::Channel(ch.secret);
+        let (id, chat) = (id_of(key), app.chats.get(&key));
+        shown.insert(key);
+        let meta = json!({"id":id,"slot":ch.idx,"preferenceId":cache.preference_id(key, seed),"name":app.chat_title(&key),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread)});
+        channels.push(with_raw_member(&meta, "messages", cache.messages(key, id, chat)));
+    }
+    let mut contacts = Vec::new();
+    for c in &app.contacts {
+        let Some(kind) = contact_kind(c.kind) else { continue };
+        let key = ChatKey::Contact(c.pubkey);
+        let (id, chat, remote) = (id_of(key), app.chats.get(&key), app.remotes.get(&c.pubkey));
+        shown.insert(key);
+        let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())});
+        contacts.push(with_raw_member(&meta, "messages", cache.messages(key, id, chat)));
+    }
+    cache.messages.retain(|key, _| shown.contains(key));
+    let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
+    let channel_limit = crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()));
+    let rest = json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":channel_limit,"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":channel_limit}});
+    let body = with_raw_member(&rest, "channels", &format!("[{}]", channels.join(",")));
+    with_raw_member_text(body, "contacts", &format!("[{}]", contacts.join(",")))
+}
+
+/// A JSON object already written out (`{...}`), with one more member, `name`, whose value is the JSON text `raw`.
+fn with_raw_member_text(mut text: String, name: &str, raw: &str) -> String {
+    text.pop();
+    if text.len() > 1 { text.push(','); }
+    text.push_str(&Value::from(name).to_string());
+    text.push(':');
+    text.push_str(raw);
+    text.push('}');
+    text
+}
+
 fn encode_target(t: &Target) -> Value {
     match t {
         Target::Tcp(a) => json!({"kind":"tcp","endpoint":a.to_string()}),
@@ -413,6 +502,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     let mut room_pending = HashMap::<[u8;32],(String,String)>::new();
     let mut attempted = std::collections::HashSet::new();
     let mut asset_tags = HashMap::<String, String>::new();
+    let mut state_cache = StateCache::default();
     loop {
         app.tick();
         if let Some(t)=pending.as_ref().filter(|_|app.connected() && app.me.is_some()) {
@@ -493,26 +583,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             let value = match path {
                 "/api/update" => update_status_at(&update_config()),
                 "/api/state" => {
-                    let body = {
-                    let channels: Vec<_> = app.channels.iter().map(|ch| {
-                        let k = ChatKey::Channel(ch.secret);
-                        let next = ids.len(); let id = *ids.entry(k).or_insert(next);
-                        let chat = app.chats.get(&k);
-                        let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id, m)).collect();
-                        json!({"id":id,"slot":ch.idx,"preferenceId":preference_seed.as_ref().map(|seed|channel_preference_id(seed,&ch.secret)),"name":app.chat_title(&k),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"messages":messages})
-                    }).collect();
-                    let contacts: Vec<_> = app.contacts.iter().filter_map(|c| {
-                        let kind = contact_kind(c.kind)?;
-                        let key = ChatKey::Contact(c.pubkey);
-                        let next = ids.len(); let id = *ids.entry(key).or_insert(next);
-                        let chat = app.chats.get(&key);
-                        let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id,m)).collect();
-                        let remote = app.remotes.get(&c.pubkey);
-                        Some(json!({"id":id,"preferenceId":preference_seed.as_ref().map(|seed|contact_preference_id(seed,&c.pubkey)),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())}))
-                    }).collect();
-                    let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
-                    json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session_id,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(&app,saved.as_ref(),paused),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
-                    }.to_string();
+                    let body = state_body(&app, &mut ids, &mut state_cache, preference_seed.as_ref(), session_id.as_deref(), saved.as_ref(), paused);
                     let tag = etag(body.as_bytes()); let len = body.len();
                     respond_validated(req, "application/json", &tag, std::io::Cursor::new(body), len); continue;
                 }
@@ -801,6 +872,64 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// /api/state as it was built before its messages were kept between polls.
+    fn reference_state(app: &App, ids: &mut HashMap<ChatKey, usize>, seed: Option<&[u8;32]>, session: Option<&str>, saved: Option<&Target>, paused: bool) -> Value {
+        let channels: Vec<_> = app.channels.iter().map(|ch| {
+            let k = ChatKey::Channel(ch.secret);
+            let next = ids.len(); let id = *ids.entry(k).or_insert(next);
+            let chat = app.chats.get(&k);
+            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id, m)).collect();
+            json!({"id":id,"slot":ch.idx,"preferenceId":seed.map(|seed|channel_preference_id(seed,&ch.secret)),"name":app.chat_title(&k),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"messages":messages})
+        }).collect();
+        let contacts: Vec<_> = app.contacts.iter().filter_map(|c| {
+            let kind = contact_kind(c.kind)?;
+            let key = ChatKey::Contact(c.pubkey);
+            let next = ids.len(); let id = *ids.entry(key).or_insert(next);
+            let chat = app.chats.get(&key);
+            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id,m)).collect();
+            let remote = app.remotes.get(&c.pubkey);
+            Some(json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&c.pubkey)),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())}))
+        }).collect();
+        let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
+        json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
+    }
+
+    #[test]
+    fn kept_state_messages_match_a_fresh_build_after_every_change() {
+        use crate::app::{Channel, Message, Status};
+        let (ann, ben) = ([0xA1; 32], [0xB2; 32]);
+        let mut app = crate::app::tests::app_with_contacts(&[(ann, "Ann"), (ben, "Ben")], &[]);
+        let (public, quiet) = ([1; 16], [2; 16]);
+        app.channels = vec![Channel { idx: 0, name: "Public".into(), secret: public }, Channel { idx: 1, name: "#quiet".into(), secret: quiet }];
+        let message = |id: u64, out: bool| Message { id, out, ts: 1_000 + id as u32, recv: 1_000 + id, author: format!("Sam {id}"), text: format!("text \"{id}\"\n"),
+            status: if out { Status::Sent } else { Status::Received }, txt_type: 0, snr: Some(-3.5), path_len: 2, ack: 0, attempt: 0, deadline: None, repeats: Vec::new() };
+        for id in 1..=300 { app.chats.entry(ChatKey::Channel(public)).or_default().msgs.push(message(id, id % 7 == 0)); }
+        for id in 301..=310 { app.chats.entry(ChatKey::Contact(ann)).or_default().msgs.push(message(id, id % 2 == 0)); }
+        let seed = [9; 32];
+        let (mut ids, mut fresh_ids, mut cache) = (HashMap::new(), HashMap::new(), StateCache::default());
+        let mut check = |app: &App, what: &str| {
+            let body: Value = serde_json::from_str(&state_body(app, &mut ids, &mut cache, Some(&seed), Some("session"), None, false)).unwrap();
+            assert_eq!(body, reference_state(app, &mut fresh_ids, Some(&seed), Some("session"), None, false), "{what}");
+            cache.messages.get(&ChatKey::Contact(ann)).map(|m| m.json.as_ptr())
+        };
+        let kept = check(&app, "first poll");
+        assert_eq!(check(&app, "unchanged"), kept, "an unchanged conversation reuses its JSON");
+        app.chats.get_mut(&ChatKey::Channel(public)).unwrap().msgs[290].status = Status::Delivered(1200);
+        check(&app, "a status change among the newest messages");
+        app.chats.get_mut(&ChatKey::Channel(public)).unwrap().msgs[3].status = Status::Failed;
+        check(&app, "a status change in a message too old to be sent");
+        app.chats.get_mut(&ChatKey::Contact(ann)).unwrap().msgs.push(message(311, true));
+        assert_ne!(check(&app, "a new message"), kept);
+        app.chats.get_mut(&ChatKey::Contact(ann)).unwrap().msgs.retain(|m| m.id != 305);
+        check(&app, "a message removed");
+        app.chats.entry(ChatKey::Channel(quiet)).or_default().msgs.push(message(400, false));
+        check(&app, "a first message in a quiet channel");
+        app.contacts.retain(|c| c.pubkey != ann);
+        assert_eq!(check(&app, "a contact removed"), None, "a conversation no longer listed is forgotten");
+        app.chats.remove(&ChatKey::Channel(public));
+        check(&app, "history deleted");
+    }
 
     #[test]
     fn updater_error_never_advertises_available() {

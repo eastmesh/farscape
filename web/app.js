@@ -722,7 +722,13 @@ function sidebar() {
 function dmDelivery(status) {
   return status === 'Failed' ? 'Failed' : '';
 }
+// Everything a bubble's content shows. A bubble kept between redraws is filled again only when this changes.
+function timelineClipContentKey(clip,message) {
+  const messages=clip.visibleMessages||clip.messages||[message];
+  return [messages.length,message[7]===true?dmDelivery(message[5]):'',(clip.messages||[message]).some(isFavoriteMessage)?favoriteEmoji:'',message[2]??'',message[3]??''].join('\u0000');
+}
 function renderTimelineClipContent(clip,message) {
+  clip.contentKey=timelineClipContentKey(clip,message);
   const status=message[7]===true ? dmDelivery(message[5]) : '';
   // Incoming direct messages carry no author name: show the text alone rather than an empty sender chip.
   const name=String(message[2] ?? '');
@@ -1414,17 +1420,20 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
     for(const {message:m,x,stack:originalStack,messages:group} of renderItems) {
       const stack=dense?0:originalStack;
       const key=`${m[0]}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
-      const b=reusable.get(key)?.shift()||element('button','','clip');
-      const contentChanged=!b.messages || b.messages.length!==group.length || b.messages.some((message,index)=>message!==group[index]);
+      const kept=reusable.get(key)?.shift(),b=kept||element('button','','clip');
       b.messages=group;b.visibleMessages=group;
-      if(contentChanged) renderTimelineClipContent(b,m);
+      if(b.contentKey!==timelineClipContentKey(b,m)) renderTimelineClipContent(b,m);
+      else b.renderedMessage=m;
       b.classList.toggle('dm-failed',m[7]===true && m[5]==='Failed');
       const messageKind=mergedGroup?trackKind(m[0]):kind;
       if(mergedGroup) {const color=trackColor(messageKind,m[0]);b.style.setProperty('--track',color);b.style.setProperty('--track-ink',trackInk(color));b.style.setProperty('--track-shade',trackShade(color));}
       setSenderBubbleColor(b.style,messageKind,m,contactPreferenceIds.get(m[0]));
       b.style.height='';
       b.style.left=liveTrack?`${x}px`:`${(m[1]-start)/span*100}%`;
-      b.style.top=`${clipInset}px`;b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
+      // A kept bubble stays where it was until its stack is placed below (its height does not depend on it), so an
+      // unmoved bubble is not restyled.
+      if(!kept) b.style.top=`${clipInset}px`;
+      b.style.zIndex=String(group.includes(selected)?1000000:20+(overlay?renderOrder++:stack));
       b.dataset.timelineKey=key;
       b.dataset.stack=String(stack);
       const previous=oldPositions?.get(b.dataset.timelineKey);
@@ -1507,11 +1516,33 @@ function timeline() {
   else if(followLive){const newest=newestTime(channel());if(Number.isFinite(newest))start=newest-span*.82;}
   const followTargets=[];
   const existingRuler=board.querySelector(':scope > .row:first-child');
+  // Track rows stay on the board between redraws, so their bubbles keep their computed styles: styling every bubble
+  // afresh cost far more than the rest of a redraw. Each kept row gets a new header; anything else is rebuilt.
+  const previousRows=new Map();
   if(existingRuler?.querySelector('#zoomSlider')) {
-    for(const child of [...board.children]) if(child!==existingRuler) child.remove();
+    for(const child of [...board.children]) {
+      if(child===existingRuler) continue;
+      if(child.dataset?.trackKey && !previousRows.has(child.dataset.trackKey)) previousRows.set(child.dataset.trackKey,child);
+      else child.remove();
+    }
   } else board.replaceChildren();
+  let rowCursor=null;
+  // Rows go on the board in display order. A kept row already in place is left there: moving it would restyle it.
+  function placeRow(r) {
+    if(r===rowCursor) rowCursor=r.nextElementSibling;
+    else board.insertBefore(r,rowCursor);
+  }
   function row(label, i, kind) {
-    const r=element('div','','row'),lane=element('div','','lane'),header=element('div','','track-header');
+    const kept=i===undefined?null:previousRows.get(trackKey(kind,i));
+    const r=kept||element('div','','row'),lane=kept?.querySelector(':scope > .lane')||element('div','','lane'),header=element('div','','track-header');
+    if(kept) {
+      kept.querySelector(':scope > .track-header')?.remove();
+      // Start the kept lane as a new one would: no pan offset and no remembered stack heights.
+      if(lane.style.getPropertyValue('--timeline-pan-x')) lane.style.removeProperty('--timeline-pan-x');
+      // The live frame keeps the live edge's place up to date; it means nothing once Live is off.
+      if(!liveTrack && lane.style.getPropertyValue('--live-marker-right')) lane.style.removeProperty('--live-marker-right');
+      lane.timelineStackHeights=undefined;
+    }
     const title=element(i===undefined?'div':'button',i===undefined?label:'','name');
     if(i!==undefined) {
       fillChannelTrackLabel(title,kind,i,label);
@@ -1566,7 +1597,8 @@ function timeline() {
       decrease.setAttribute('aria-label',`Decrease ${label} track height; currently ${trackLines} lines`);increase.setAttribute('aria-label',`Increase ${label} track height; currently ${trackLines} lines`);
       decrease.onclick=e=>{e.stopPropagation();setTrackHeight(kind,i,trackLines-1);};increase.onclick=e=>{e.stopPropagation();setTrackHeight(kind,i,trackLines+1);};
       heightControls.append(decrease,element('span',`${trackLines}L`,'track-height-value'),increase);
-      header.append(title,picker,actions,heightControls);r.append(header,lane);
+      header.append(title,picker,actions,heightControls);
+      if(kept) r.insertBefore(header,lane); else r.append(header,lane);
     } else r.append(title,lane);
     if(i!==undefined) {
       const resize=element('div','','track-resize-edge');
@@ -1577,7 +1609,8 @@ function timeline() {
       resize.onkeydown=e=>{if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;e.preventDefault();e.stopPropagation();setTrackHeight(kind,i,lines+(e.key==='ArrowDown'?1:-1));};
       header.append(resize);
     }
-    board.append(r);return lane;
+    if(i===undefined) board.append(r); else placeRow(r);
+    return lane;
   }
   // A focused group (double-click its bar) fills the timeline with one bar showing all its tracks' messages.
   function groupRow(id,items,focused=false) {
@@ -1634,7 +1667,7 @@ function timeline() {
     const names=items.map(t=>channelTrackLabel(t.kind,t.id,t.name));
     bar.append(element('span',`${group.emoji?`${group.emoji} `:''}${group.name} · ${collapsed?`${count} hidden: ${names.join(', ')}`:count}`,'track-group-summary'));
     // The bar is a lane like a track's: taps, drags, wheel and pinches work the timeline. The name collapses it.
-    r.append(header,bar);board.append(r);
+    r.append(header,bar);placeRow(r);
     if(!focused && (!collapsed || !showCollapsedGroupMessages)) return null;
     r.classList.add('group-message-row');bar.classList.add('track-group-messages');
     bar.title=`${group.name}: ${names.join(', ')}`;
@@ -1686,6 +1719,9 @@ function timeline() {
     if(unit.group) displayRows.push({groupBar:unit.group,items:unit.items});
     if(!unit.group || (!focusedGroup && !collapsedTrackGroups.has(unit.group))) for(const t of unit.items) displayRows.push({...t,group:unit.group});
   }
+  const shownRowKeys=new Set(displayRows.filter(entry=>!entry.groupBar).map(entry=>trackKey(entry.kind,entry.id)));
+  for(const [key,kept] of previousRows) if(!shownRowKeys.has(key)) {kept.remove();previousRows.delete(key);}
+  rowCursor=ruler.parentElement.nextElementSibling;
   const trackRows=[];
   for(const entry of displayRows) {
     if(entry.groupBar) {
@@ -1700,7 +1736,8 @@ function timeline() {
     }
     const {name,id:i,kind,group}=entry;
     const lane=row(name,i,kind);
-    if(group) {lane.parentElement.dataset.trackGroup=group;lane.parentElement.classList.add('grouped-track-row');}
+    if(group) lane.parentElement.dataset.trackGroup=group; else delete lane.parentElement.dataset.trackGroup;
+    lane.parentElement.classList.toggle('grouped-track-row',!!group);
     const trackLines=getTrackHeightLines(kind,i);
     const trackRow=lane.parentElement,compactTrackRow=!focusedTrackKey&&trackLines===1;
     trackRow.classList.toggle('compact-track-row',compactTrackRow);
@@ -1786,7 +1823,7 @@ function timeline() {
       return cached;
     });
     timelinePanLayout={board,ruler,span,width:board.clientWidth,viewportWidth:window.innerWidth,lanes};
-  }
+  } else for(const {lane} of trackRows) lane.classList.remove('timeline-pan-cache'); // kept lanes may still have it
   if(timedPlayback && trackRows.every((_,i)=>laneWidths[i]>0)) timedPlaybackLayout={board,start,span,nextBoundary:renderer.nextBoundary(),width:board.clientWidth,viewportWidth:window.innerWidth,lanes:trackRows.map(({lane},i)=>({lane,width:laneWidths[i]}))};
   board.scrollLeft=left;
   if(liveTrack) revealLiveMarker(board,ruler);

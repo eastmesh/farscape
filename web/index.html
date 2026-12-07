@@ -82,6 +82,7 @@ html :is(#controls,.ruler-clock-slot) #playheadClock#playheadClock[data-clock-st
 #board{--live-edge-gap:min(340px,calc(100vw - 170px));flex:1;min-height:160px;overflow-x:auto;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
 #board .row:first-child{position:sticky;top:0;z-index:3;background:#232323}
 #board :is(.lane,.clip,.track-reorder,.track-resize-edge){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* Only lanes draw the grid; non-inheriting registered properties keep bubbles from restyling when the ruler moves it. */@property --timeline-grid-spacing{syntax:"*";inherits:false}@property --timeline-grid-offset{syntax:"*";inherits:false}#board>.row,#board>.row>.lane{--timeline-grid-spacing:inherit;--timeline-grid-offset:inherit}
 #board .lane{cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;background-image:linear-gradient(90deg,#343e43 0px,#343e43 1px,transparent 1px,transparent 100%);background-size:var(--timeline-grid-spacing,20%) 100%;background-position:var(--timeline-grid-offset,0px) 0;background-repeat:repeat-x}
 #board.dragging :is(.lane,.track-group-bar){cursor:grabbing}.row.active .lane{background-color:#192737}#board .row.track-group-row.active .track-group-bar{box-shadow:inset 0 0 0 2px var(--track)}
 button.name{border-radius:0;text-align:left;overflow:hidden;text-overflow:ellipsis}

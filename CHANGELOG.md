@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-07
 
+- The timeline redraws much faster. Tracks and their messages are kept between redraws rather than built again, so new messages arriving, hiding a track or changing a favourite no longer restyle every bubble, and zooming no longer restyles the whole timeline to move the grid lines. On a busy day view a redraw takes about a seventh of the time and a zoom step under half.
+- The service answers the page's regular update checks about four times faster, as it keeps each conversation's messages ready to send until they change.
 - Settings → Advanced no longer clears the output of Read diagnostics, or a private key just exported, when the radio's readings change (the battery is read every minute). An exported key that arrived while the page was being redrawn could also go missing; it now always appears.
 - The service no longer stops if the radio reports a contact's route as longer than the route it stores, which could happen while matching relays heard repeating your direct messages.
 - The time ruler, the playhead clock and the chat view draw times much faster, so playback, panning and Live edge use less processor time, and a long chat opens faster.
