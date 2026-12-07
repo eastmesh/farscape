@@ -8,7 +8,7 @@ function harness(group=1,messageGestures='standard'){
  const b={renderedMessage:message,visibleMessages:Array(group).fill(message),addEventListener:(name,fn)=>handlers[name]=fn};
  const setTimeout=(fn,ms)=>{timers.set(++id,{fn,at:now+ms});return id},clearTimeout=id=>timers.delete(id);
  const zoom={open:false};
- const ctx={b,window:{setTimeout},clearTimeout,singleClickEnabled:true,doubleClickEnabled:true,messageGestures,$:id=>id==='messageZoomDialog'?zoom:null,openMessageZoom:m=>{zoom.open=true;actions.push(['zoom',m]);},showMessageActionsBubble:(m,anchor)=>actions.push(['bubble',m,anchor]),selectTimelineMessage:m=>actions.push(['select',m])};
+ const ctx={b,window:{setTimeout},clearTimeout,messageGestures,$:id=>id==='messageZoomDialog'?zoom:null,openMessageZoom:m=>{zoom.open=true;actions.push(['zoom',m]);},showMessageActionsBubble:(m,anchor)=>actions.push(['bubble',m,anchor]),selectTimelineMessage:m=>actions.push(['select',m])};
  vm.runInNewContext(source.slice(start,end),ctx);
  return {b,actions,emit:(type,props={})=>handlers[type]?.({button:0,pointerId:1,pointerType:'mouse',clientX:10,clientY:10,preventDefault(){},...props}),advance(ms){now+=ms;for(const [key,t] of [...timers])if(t.at<=now){timers.delete(key);t.fn()}}};
 }
@@ -32,7 +32,9 @@ test('the swap setting makes a hold open the actions and a double click enlarge,
 });
 test('the gesture setting is saved and offered in Settings',()=>{
  const html=fs.readFileSync(__dirname+'/index.html','utf8');
- assert.match(html,/<select id="messageGestures"><option value="standard">Hold to enlarge, double click for actions<\/option><option value="swap">Double click to enlarge, hold for actions<\/option><\/select>/);
+ assert.match(html,/<input id="swapMessageGestures" type="checkbox"> Swap click and hold with double click on messages<\/label>/);
+ assert.match(source,/\$\('swapMessageGestures'\)\.checked=messageGestures==='swap';/);
+ assert.match(source,/messageGestures=\$\('swapMessageGestures'\)\.checked\?'swap':'standard';/);
  assert.match(source,/messageGestures=localStorage\.getItem\('messageGestures'\)==='swap'\?'swap':'standard';/);
  assert.match(source,/localStorage\.setItem\('messageGestures',messageGestures\)/);
 });

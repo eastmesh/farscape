@@ -64,14 +64,13 @@ test('preserves the existing timeline controls and track header layout', () => {
   assert.match(html, /id="themeStyle"/);
   assert.match(html, /id="colorScheme"/);
   assert.match(html, /id="showBottomComposer"/);
-  assert.match(html, /id="singleClickEnabled"/);
-  assert.match(html, /id="doubleClickEnabled"/);
+  assert.match(html, /id="swapMessageGestures"/);
+  assert.doesNotMatch(html, /id="(single|double)ClickEnabled"/);
   assert.match(html, /id="hideChannelNamesMobile"/);
   assert.match(source, /hideChannelNamesMobile/);
   assert.match(source, /tap\.count===3/);
-  assert.match(source, /singleClickEnabled/);
-  assert.match(source, /doubleClickEnabled/);
-  assert.match(source, /setTimeout\([^\n]*single/);
+  assert.doesNotMatch(source, /(single|double)ClickEnabled/);
+  assert.match(source, /clickTimer=window\.setTimeout\(\(\)=>\{clickTimer=0;selectTimelineMessage\(b\.renderedMessage\);\},280\)/);
   assert.match(source, /b\.addEventListener\('dblclick'/);
   assert.match(source, /showMessageActionsBubble\(b\.renderedMessage,b\)/);
   assert.match(source, /openTimelineComposer\(state.channel,point\)/);

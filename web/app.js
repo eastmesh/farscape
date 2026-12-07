@@ -308,13 +308,11 @@ function storedAppearance(savedTheme,savedScheme,legacyChoice) {
   return {theme:appearanceThemes.includes(savedTheme)||customAppearance(savedTheme)?savedTheme:legacy.theme,scheme:colorSchemes.includes(savedScheme)||customAppearance(savedScheme)?savedScheme:legacy.scheme};
 }
 let themeStyle='leaf', colorScheme='field-dark';
-let showBottomComposer=true, singleClickEnabled=true, doubleClickEnabled=true, messageGestures='standard', trackClickAction='select', zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
+let showBottomComposer=true, messageGestures='standard', trackClickAction='select', zoomArrowsEnabled=true, messageStacking='individual', showTrackHeightButtons=false;
 try {
   showBottomComposer=localStorage.getItem('showBottomComposer')!=='off';
   showTrackHeightButtons=localStorage.getItem('showTrackHeightButtons')==='on';
   messageStacking=localStorage.getItem('messageStacking')==='grouped'?'grouped':'individual';
-  singleClickEnabled=localStorage.getItem('singleClickEnabled')!=='off';
-  doubleClickEnabled=localStorage.getItem('doubleClickEnabled')!=='off';
   messageGestures=localStorage.getItem('messageGestures')==='swap'?'swap':'standard';
   trackClickAction=localStorage.getItem('trackClickAction')==='compose'?'compose':'select';
   zoomArrowsEnabled=localStorage.getItem('zoomArrowsEnabled')!=='off';
@@ -1366,14 +1364,11 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointercancel',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointerleave',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
-      b.addEventListener('dblclick',e=>{e.preventDefault();if(doubleClickEnabled){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;doubleAction();}});
+      b.addEventListener('dblclick',e=>{e.preventDefault();if(clickTimer)clearTimeout(clickTimer);clickTimer=0;doubleAction();});
       b.onclick=()=>{
         if(b.longPressTriggered){b.longPressTriggered=false;return;}
-        if(!singleClickEnabled && !doubleClickEnabled) return;
-        const select=()=>selectTimelineMessage(b.renderedMessage);
-        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;if(doubleClickEnabled){doubleAction();return;}}
-        if(doubleClickEnabled) clickTimer=window.setTimeout(()=>{clickTimer=0;if(singleClickEnabled) selectTimelineMessage(b.renderedMessage);},280);
-        else if(singleClickEnabled) select();
+        if(clickTimer){clearTimeout(clickTimer);clickTimer=0;doubleAction();return;}
+        clickTimer=window.setTimeout(()=>{clickTimer=0;selectTimelineMessage(b.renderedMessage);},280);
       };
       }
       orderedClips.push(b);
@@ -3024,17 +3019,16 @@ function endDrag(e) {
         // that point, twice for the large one. The single click waits to see whether a second one follows.
         const channelId=Number(drag.channel),point={clientX:e.clientX,clientY:e.clientY};
         if(trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
-        if(tap.count>=2 && doubleClickEnabled){lastTrackTap=null;openMessageZoomCompose(channelId);zoomOpenedByPress=true;}
+        if(tap.count>=2){lastTrackTap=null;openMessageZoomCompose(channelId);zoomOpenedByPress=true;}
         else {
           selectTrack(channelId);
-          if(doubleClickEnabled)trackTapTimer=setTimeout(()=>{trackTapTimer=0;openTimelineComposer(channelId,point);},300);
-          else openTimelineComposer(channelId,point);
+          trackTapTimer=setTimeout(()=>{trackTapTimer=0;openTimelineComposer(channelId,point);},300);
         }
       } else if(tap.count===3) {
         if(trackTapTimer){clearTimeout(trackTapTimer);trackTapTimer=0;}
         const key=tap.key; drag=undefined; toggleTrackFocus(key);
       } else {
-        if(tap.count===2 && !drag.hasClip && doubleClickEnabled){
+        if(tap.count===2 && !drag.hasClip){
           const key=tap.key;
           trackTapTimer=setTimeout(()=>{trackTapTimer=0;lastTrackTap=null;toggleTrackFocus(key);},500);
         }
@@ -3522,7 +3516,7 @@ const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_S
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock',
-  'showBottomComposer','singleClickEnabled','doubleClickEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
+  'showBottomComposer','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
@@ -3648,14 +3642,10 @@ $('showCollapsedGroupMessages').onchange=()=>{setShowCollapsedGroupMessages($('s
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};
 $('zoomArrowsEnabled').checked=zoomArrowsEnabled;
 $('zoomArrowsEnabled').onchange=()=>{zoomArrowsEnabled=$('zoomArrowsEnabled').checked;$('messageZoomDialog').classList.toggle('no-arrows',!zoomArrowsEnabled);try{localStorage.setItem('zoomArrowsEnabled',zoomArrowsEnabled?'on':'off');}catch{}};
-$('messageGestures').value=messageGestures;
+$('swapMessageGestures').checked=messageGestures==='swap';
 $('trackClickAction').value=trackClickAction;
 $('trackClickAction').onchange=()=>{trackClickAction=$('trackClickAction').value==='compose'?'compose':'select';try{localStorage.setItem('trackClickAction',trackClickAction);}catch{}};
-$('messageGestures').onchange=()=>{messageGestures=$('messageGestures').value==='swap'?'swap':'standard';try{localStorage.setItem('messageGestures',messageGestures);}catch{}};
-for(const [id,key] of [['singleClickEnabled','singleClickEnabled'],['doubleClickEnabled','doubleClickEnabled']]) {
-  $(id).checked=key==='singleClickEnabled'?singleClickEnabled:doubleClickEnabled;
-  $(id).onchange=()=>{if(key==='singleClickEnabled')singleClickEnabled=$(id).checked;else doubleClickEnabled=$(id).checked;try{localStorage.setItem(key,$(id).checked?'on':'off');}catch{};};
-}
+$('swapMessageGestures').onchange=()=>{messageGestures=$('swapMessageGestures').checked?'swap':'standard';try{localStorage.setItem('messageGestures',messageGestures);}catch{}};
 $('playbackClockStyle').value=playbackClockStyle;
 $('playbackClockColor').value=playbackClockColor||'#f5e7bb';applyPlaybackClockColor();
 $('playbackClockColor').oninput=()=>{playbackClockColor=$('playbackClockColor').value.toLowerCase();try{localStorage.setItem(CLOCK_COLOR_STORAGE,playbackClockColor);}catch{}applyPlaybackClockColor();};

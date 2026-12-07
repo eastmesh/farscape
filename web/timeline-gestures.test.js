@@ -6,7 +6,7 @@ const source=fs.readFileSync(__dirname+'/app.js','utf8');
 function harness(){
  const code=source.slice(source.indexOf('function endDrag(e) {'),source.indexOf("for (const type of ['pointerup'"));
  let now=0, tasks=new Map(), next=0, opened=[], focused=[];
- const ctx={drag:null,liveTrack:false,reorderDrag:null,trackResize:null,lastTrackTap:null,trackClickAction:'select',trackTapTimer:0,doubleClickEnabled:true,performance:{now:()=>now},Math,JSON,board:{classList:{remove(){}},querySelectorAll:()=>[]},selectTrack(){},toggleTrackFocus:k=>focused.push(k),openTimelineComposer:(...args)=>opened.push(args),setTimeout:(fn,ms)=>{tasks.set(++next,{fn,at:now+ms});return next},clearTimeout:id=>tasks.delete(id)};
+ const ctx={drag:null,liveTrack:false,reorderDrag:null,trackResize:null,lastTrackTap:null,trackClickAction:'select',trackTapTimer:0,performance:{now:()=>now},Math,JSON,board:{classList:{remove(){}},querySelectorAll:()=>[]},selectTrack(){},toggleTrackFocus:k=>focused.push(k),openTimelineComposer:(...args)=>opened.push(args),setTimeout:(fn,ms)=>{tasks.set(++next,{fn,at:now+ms});return next},clearTimeout:id=>tasks.delete(id)};
  vm.createContext(ctx);vm.runInContext(code,ctx);
  return {ctx,opened,focused,tap(){ctx.drag={id:1,channel:'7',trackKey:'channel:7',hasClip:false,moved:false};ctx.endDrag({type:'pointerup',pointerId:1,clientX:40,clientY:60});now+=100;},flush(){now+=1000; for(const [id,t] of [...tasks]) if(t.at<=now){tasks.delete(id);t.fn();}}};
 }
@@ -39,7 +39,7 @@ test('a delayed send cannot erase a newly opened destination draft',async()=>{
 test('double click on ruler never opens a composer',()=>{
  const code=source.slice(source.indexOf('function handleTimelineBackgroundClick('),source.indexOf("board.addEventListener('pointerdown'"));
  let id=0,opened=0,positions=[]; const pending=new Map();
- const ctx={singleClickEnabled:false,doubleClickEnabled:false,timelineClickTimer:0,start:0,span:100,setRulerPosition(t){positions.push(t)},openTimelineComposer(){opened++},setTimeout(fn){pending.set(++id,fn);return id},clearTimeout(n){pending.delete(n)}};
+ const ctx={timelineClickTimer:0,start:0,span:100,setRulerPosition(t){positions.push(t)},openTimelineComposer(){opened++},setTimeout(fn){pending.set(++id,fn);return id},clearTimeout(n){pending.delete(n)}};
  vm.createContext(ctx);vm.runInContext(code,ctx);
  const lane={dataset:{},clientWidth:100,getBoundingClientRect:()=>({left:0})};
  ctx.handleTimelineBackgroundClick(lane,{clientX:40});ctx.handleTimelineBackgroundClick(lane,{clientX:40});for(const fn of pending.values())fn();assert.equal(opened,0);assert.deepEqual(positions,[40,40]);
