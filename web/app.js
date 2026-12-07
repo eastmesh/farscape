@@ -672,8 +672,27 @@ function showAllTracks() {
 
 const title = id => contacts.get(id)?.name || channels[id];
 const channel = () => activeChannel;
+// The chat last opened is reopened after a refresh. Conversation ids are numbered afresh each time the service
+// starts, so it is found again by its preference id when it has one, and by its number only when it has none.
+const LAST_CHAT_KEY='farscape.last-chat.v1';
+let lastChatPending=true;
+function rememberLastChat(storage,id,preferenceId){try{storage.setItem(LAST_CHAT_KEY,JSON.stringify(preferenceId?{id,preferenceId}:{id}));}catch{}}
+// The id to reopen, or null while the saved chat is not (yet) listed.
+function savedLastChat(storage,preferenceIds,exists){
+  let saved;try{saved=JSON.parse(storage.getItem(LAST_CHAT_KEY)||'null');}catch{return null;}
+  if(!saved||typeof saved!=='object')return null;
+  if(typeof saved.preferenceId==='string'){for(const map of preferenceIds)for(const [id,pref] of map)if(pref===saved.preferenceId&&exists(id))return id;return null;}
+  return Number.isInteger(saved.id)&&exists(saved.id)?saved.id:null;
+}
+function restoreLastChat(){
+  if(!lastChatPending)return;
+  const id=savedLastChat(localStorage,[channelPreferenceIds,contactPreferenceIds],id=>!!title(id));
+  if(id!==null){activeChannel=id;lastChatPending=false;}
+}
 function openConversation(id) {
   activeChannel=id;
+  lastChatPending=false;
+  if(live)rememberLastChat(localStorage,id,channelPreferenceIds.get(id)||contactPreferenceIds.get(id)||null);
 
   $('roomPassword').value='';
   $('roomStatus').textContent='';
@@ -838,6 +857,7 @@ function selectTrack(i, redraw=true) {
   if (activeChannel !== i) $('roomPassword').value='';
   selectedTrackGroup=null;
   activeChannel = i;
+  lastChatPending=false;
   $('timelineNotice').hidden=true;
   if(followLive){const newest=newestTime(i);if(Number.isFinite(newest))start=newest-span*.82;}
   syncComposer();
@@ -2018,6 +2038,7 @@ $('timelineChatForm').onsubmit = e => {
 // Gives a conversation a timeline track (shown even before it has messages), selects it and scrolls it into view.
 function showConversationTrack(id){
   activeChannel=id; const kind=trackKind(activeChannel),key=trackKey(kind,activeChannel);
+  lastChatPending=false;
   addedTimelineTracks.add(trackKey(kind,activeChannel));
   try { localStorage.setItem(ADDED_TRACKS_STORAGE,JSON.stringify([...addedTimelineTracks])); } catch {}
   hiddenTracks.delete(key); persistHiddenTracks(); focusedTrackKey=null; $('exitTrackFocus').hidden=true;
@@ -3368,6 +3389,7 @@ async function refresh() {
         const refreshedZoom=data.find(m=>m[0]===priorZoom[0] && m[4]===priorZoom[4]);
         if(refreshedZoom) {zoomMessage=refreshedZoom;if(!zoomReplying)renderMessageZoom();} else if(!zoomReplying) closeMessageZoom();
       }
+      restoreLastChat();
       if (!title(activeChannel)) activeChannel=state.channels[0]?.id ?? contacts.keys().next().value ?? 0;
       view(mode);
       signature=next;
