@@ -418,7 +418,7 @@ body:not(.header-collapsed) #board .timeline-logo{display:none}
 #board>.timeline-logo-space{position:sticky;left:0;width:100%;min-width:0;overflow:hidden;z-index:0;pointer-events:none}
 .track-group-bar{position:relative;overflow:hidden;z-index:0}
 @media(forced-colors:active){#board .timeline-logo{display:none}}
-#board .track-emoji{display:inline-block;font-size:var(--channel-emoji-size,1em);line-height:1;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif}
+#board .track-emoji{display:inline-block;flex:none;font-size:var(--channel-emoji-size,1em);line-height:1;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;transform:translateY(var(--emoji-ink-shift,0))}#board .track-header .name.has-track-emoji{display:flex;align-items:center;gap:.35em}#board .track-header .name.has-track-emoji .track-type-icon{flex:none;margin-right:0}#board .track-header .name.has-track-emoji .track-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 html:is([data-channel-emoji-size="large"],[data-channel-emoji-size="xlarge"],[data-channel-emoji-size="huge"],[data-channel-emoji-size="auto"]) #board :is(.row[data-track-key],.row.track-group-row):not(.compact-track-row) .track-header .name.has-track-emoji{height:auto}
 #board .track-actions{padding:0 3px}
 #board .track-reorder,#board .track-hide,#board .track-color-button{min-height:32px}

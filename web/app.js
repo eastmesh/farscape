@@ -1403,7 +1403,7 @@ function fillTrackGroupLabel(toggle,group,collapsed) {
   const emoji=channelLabelMode==='name'?'':group.emoji;
   if(!emoji){toggle.append(element('span',group.name,'track-group-name'));return;}
   toggle.classList?.add('has-track-emoji');
-  toggle.append(element('span',emoji,'track-emoji'));
+  toggle.append(trackEmojiMark(emoji));
   if(channelLabelMode==='emoji-name')toggle.append(element('span',group.name,'track-group-name'));
 }
 function channelTrackLabel(kind,id,name) {
@@ -1420,17 +1420,58 @@ function channelTrackEmoji(kind,id) {
 function fillChannelTrackLabel(title,kind,id,name) {
   const emoji=channelTrackEmoji(kind,id);
   if(!emoji){title.textContent=name;return;}
-  const mark=element('span',emoji,'track-emoji');
+  const mark=trackEmojiMark(emoji);
   // A class rather than :has(), which older Firefox, Safari and Chrome ignore along with the whole rule.
   title.classList?.add('has-track-emoji');
   title.replaceChildren(mark);
-  if(channelLabelMode==='emoji-name')title.append(` ${name}`);
+  // The name has its own box so the label can centre the emoji with flex layout and still cut a long name short.
+  if(channelLabelMode==='emoji-name')title.append(element('span',name,'track-name'));
+}
+// How far (in em) to move an emoji so its drawn shape, not its line box, is centred. Emoji fonts place their glyphs
+// differently (Apple Color Emoji sits high in its box), so each one is measured once with canvas text metrics. A
+// browser without those metrics leaves the emoji where the font puts it.
+const TRACK_EMOJI_FONT='"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+const emojiInkShifts=new Map();
+function emojiInkShift(emoji,measure){
+  if(emojiInkShifts.has(emoji))return emojiInkShifts.get(emoji);
+  let shift=0;
+  try{
+    const m=measure(emoji),fontA=m.fontBoundingBoxAscent,fontD=m.fontBoundingBoxDescent,inkA=m.actualBoundingBoxAscent,inkD=m.actualBoundingBoxDescent;
+    if([fontA,fontD,inkA,inkD].every(Number.isFinite)&&inkA+inkD>0){
+      // With line-height:1 the box is 1em tall and the baseline sits (1em + ascent - descent) / 2 below its top.
+      const baseline=(100+fontA-fontD)/2,inkCentre=baseline+(inkD-inkA)/2;
+      shift=(50-inkCentre)/100;
+      if(Math.abs(shift)>.3)shift=0;
+      shift=Math.round(shift*1000)/1000;
+    }
+  }catch{}
+  emojiInkShifts.set(emoji,shift);
+  return shift;
+}
+// Draws the emoji at 100px on its baseline and scans the pixels for where it is drawn: text metrics report the font's
+// box for colour emoji rather than the shape itself.
+let emojiMeasureContext=null;
+function measureEmojiAt100px(emoji){
+  if(!emojiMeasureContext){const canvas=document.createElement('canvas');canvas.width=canvas.height=240;emojiMeasureContext=canvas.getContext('2d',{willReadFrequently:true});}
+  const c=emojiMeasureContext,baseline=160;
+  c.clearRect(0,0,240,240);c.font=`100px ${TRACK_EMOJI_FONT}`;c.textBaseline='alphabetic';c.fillStyle='#000';c.fillText(emoji,20,baseline);
+  const font=c.measureText(emoji),pixels=c.getImageData(0,0,240,240).data;
+  let top=-1,bottom=-1;
+  for(let y=0;y<240;y++){for(let x=0;x<240;x++)if(pixels[(y*240+x)*4+3]>40){if(top<0)top=y;bottom=y;break;}}
+  if(top<0)return {};
+  return {fontBoundingBoxAscent:font.fontBoundingBoxAscent,fontBoundingBoxDescent:font.fontBoundingBoxDescent,actualBoundingBoxAscent:baseline-top,actualBoundingBoxDescent:bottom+1-baseline};
+}
+function trackEmojiMark(emoji){
+  const mark=element('span',emoji,'track-emoji'),shift=emojiInkShift(emoji,measureEmojiAt100px);
+  if(shift)mark.style?.setProperty('--emoji-ink-shift',`${shift}em`);
+  return mark;
 }
 // Auto emoji size: each track emoji fills the height its header leaves free (all of a one-line
 // track's label; the space above the track buttons on taller tracks), then shrinks if it would be
 // wider than the label. In emoji-and-name mode up to half the label width stays for the name.
 function fitAutoTrackEmojis(trackRows) {
-  if(channelEmojiSize!=='auto')return;
+  const auto=channelEmojiSize==='auto';
+  if(!auto&&CHANNEL_EMOJI_SIZES[channelEmojiSize]<=1)return;
   const px=value=>parseFloat(value)||0;
   for(const {lane} of trackRows) {
     const header=lane.previousElementSibling,label=header?.querySelector('.name'),mark=label?.querySelector('.track-emoji');
@@ -1453,6 +1494,8 @@ function fitAutoTrackEmojis(trackRows) {
     if(mark.nextSibling) {const range=document.createRange();range.setStartAfter(mark);range.setEndAfter(label.lastChild);nameWidth=range.getBoundingClientRect().width;}
     const width=contentWidth-Math.min(nameWidth,contentWidth/2);
     if(!(height>0 && width>0))continue;
+    // A chosen size stays as it is where it fits, and shrinks to fit a track too short or narrow for it.
+    if(!auto){const natural=mark.getBoundingClientRect();if(natural.height<=height && natural.width<=width)continue;height=Math.min(height,parseFloat(getComputedStyle(mark).fontSize)||height);}
     mark.style.fontSize=`${height}px`;
     const box=mark.getBoundingClientRect();
     let size=Math.max(8,Math.floor(height*Math.min(1,width/box.width,height/box.height)));
@@ -1468,7 +1511,7 @@ function fitAutoTrackEmojis(trackRows) {
 // Refit after layout changes that do not redraw the timeline (window resizes) and once late
 // emoji or label fonts arrive: measuring with a fallback font leaves the emoji the wrong size.
 function refitAutoTrackEmojis() {
-  if(channelEmojiSize!=='auto' || mode!=='timeline')return;
+  if(CHANNEL_EMOJI_SIZES[channelEmojiSize]<=1&&channelEmojiSize!=='auto' || mode!=='timeline')return;
   const board=$('board');if(!board)return;
   fitAutoTrackEmojis([...board.querySelectorAll('.row[data-track-key] > .lane,.row[data-track-group-row] > .track-group-bar')].map(lane=>({lane})));
 }
