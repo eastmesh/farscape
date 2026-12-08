@@ -66,7 +66,8 @@ fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate
         for m in app.chats.get(&key).into_iter().flat_map(|c| &c.msgs) {
             // Outgoing messages are only marked when they fail.
             let status = (m.out && m.status == Status::Failed).then_some("Failed");
-            snap.entries.push(Entry { track: id, time: message_time(m), id: m.id, author: &m.author, text: &m.text, out: m.out, status });
+            let delivery = m.out.then_some(match m.status { Status::Pending => "Sending", Status::Sent | Status::Received => "Sent", Status::Delivered(_) => "Delivered", Status::Failed => "Failed" });
+            snap.entries.push(Entry { track: id, time: message_time(m), id: m.id, author: &m.author, text: &m.text, out: m.out, status, delivery });
         }
     }
     snap
@@ -602,6 +603,14 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 }
                 continue;
             }
+            // The lite chat page, for browsers too old for the main page (the main page sends them here).
+            if path == "/lite" || path == "/lite/stamp" {
+                let query = req.url().split_once('?').map_or("", |(_, q)| q).to_string();
+                let snap = kindle_snapshot(&app, &mut ids);
+                if path == "/lite" { respond(req, 200, "text/html; charset=utf-8", crate::lite::render(&snap, &query, None, None, crate::util::now()).into_bytes()); }
+                else { respond(req, 200, "text/plain; charset=utf-8", crate::lite::stamp(&snap, &query, crate::util::now()).into_bytes()); }
+                continue;
+            }
             if path == "/api/profiles" { reply(req, 200, json!(list_profiles(&profile_dir))); continue; }
             if path == "/api/profile" {
                 // ?name= carries the name's UTF-8 bytes in hex, as the page sends it.
@@ -648,28 +657,39 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             continue;
         }
-        // A reply from the e-ink page is an ordinary form post; it is sent through the same checks as the main page's.
-        let eink_send = req.method() == &Method::Post && path == "/eink/send";
-        if req.method() != &Method::Post || (path != "/api/action" && !eink_send) {
+        // A reply from the e-ink page or a message from the lite chat page is an ordinary form post; it is sent
+        // through the same checks as the main page's.
+        let form_page = match path { "/eink/send" => Some("/eink"), "/lite/send" => Some("/lite"), _ => None }.filter(|_| req.method() == &Method::Post);
+        let eink_send = form_page == Some("/eink");
+        if req.method() != &Method::Post || (path != "/api/action" && form_page.is_none()) {
             reply(req,404,json!({"error":"Not found"})); continue;
         }
         // For a form, the reply page's address (to show it again if sending fails) and the text typed.
         let mut eink_form: Option<(String, String)> = None;
-        let value = if eink_send {
+        // For the lite page, the conversation (to return to it) and the text typed.
+        let mut lite_form: Option<(Option<u64>, String)> = None;
+        let value = if let Some(page) = form_page {
             let own = format!("http://{host}");
-            // Same-origin by the Origin header, or by the Referer for e-reader browsers that send no Origin.
-            let same_origin = match header("Origin") { Some(o) => o == own, None => header("Referer").is_some_and(|r| r.starts_with(&format!("{own}/eink"))) };
+            // Same-origin by the Origin header, or by the Referer for old browsers that send no Origin.
+            let same_origin = match header("Origin") { Some(o) => o == own, None => header("Referer").is_some_and(|r| r.starts_with(&format!("{own}{page}"))) };
             let form_type = header("Content-Type").is_some_and(|t| t.starts_with("application/x-www-form-urlencoded"));
             if !same_origin || !form_type || !matches!(req.body_length(), Some(1..=MAX_FORM_BYTES)) {
-                respond(req,403,"text/plain; charset=utf-8",b"Send replies from the e-ink page.".to_vec()); continue;
+                let refusal: &[u8] = if eink_send { b"Send replies from the e-ink page." } else { b"Send messages from the chat page." };
+                respond(req,403,"text/plain; charset=utf-8",refusal.to_vec()); continue;
             }
             let mut body = Vec::new();
             let _ = req.as_reader().take(MAX_FORM_BYTES as u64).read_to_end(&mut body);
             let form = form_fields(&body);
             let field = |k: &str| form.get(k).map_or("", String::as_str);
-            let (track, msg) = (field("track").parse::<u64>().ok(), field("msg").parse::<u64>().ok());
-            eink_form = Some((format!("track={}&msg={}", track.unwrap_or(u64::MAX), msg.unwrap_or(0)), field("text").to_string()));
-            json!({"op":"send","destination":track,"text":field("text")})
+            if eink_send {
+                let (track, msg) = (field("track").parse::<u64>().ok(), field("msg").parse::<u64>().ok());
+                eink_form = Some((format!("track={}&msg={}", track.unwrap_or(u64::MAX), msg.unwrap_or(0)), field("text").to_string()));
+                json!({"op":"send","destination":track,"text":field("text")})
+            } else {
+                let chat = field("c").parse::<u64>().ok();
+                lite_form = Some((chat, field("text").to_string()));
+                json!({"op":"send","destination":chat,"text":field("text")})
+            }
         } else {
             if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
@@ -899,6 +919,19 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             "name" if !text("name").trim().is_empty() && text("name").len()<=31 && !text("name").contains('\0') => {app.save_name(text("name"));Ok(())}
             _ => Err("Unsupported or invalid action"),
         };
+        if let Some((chat, typed)) = lite_form {
+            // Sent: back to the conversation, where the message appears. Not sent: the conversation with the reason
+            // and the text kept.
+            let chat = chat.map_or(String::new(), |c| c.to_string());
+            match result {
+                Ok(()) => see_other(req, &format!("/lite?c={chat}#end")),
+                Err(e) => {
+                    let page = crate::lite::render(&kindle_snapshot(&app, &mut ids), &format!("c={chat}"), Some(&typed), Some(e), crate::util::now());
+                    respond(req, 400, "text/html; charset=utf-8", page.into_bytes());
+                }
+            }
+            continue;
+        }
         if let Some((reply_query, typed)) = eink_form {
             // Sent: back to the latest page, where the reply appears. Not sent: the reply page again, with the reason
             // and the text kept.

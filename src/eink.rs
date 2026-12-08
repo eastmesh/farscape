@@ -79,7 +79,7 @@ fn raw_link(track: Option<usize>, page: Option<(&str, Cursor)>, auto: bool) -> S
     if parts.is_empty() { "/eink".into() } else { format!("/eink?{}", parts.join("&")) }
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -120,12 +120,12 @@ fn weekday(y: i64, m: u32, d: u32) -> usize {
     (y + y.div_euclid(4) - y.div_euclid(100) + y.div_euclid(400) + T[(m - 1) as usize] + d as i64).rem_euclid(7) as usize
 }
 
-fn day_key(t: u64) -> (i64, u32, u32) {
+pub(crate) fn day_key(t: u64) -> (i64, u32, u32) {
     let l = crate::util::local(t);
     (l.y, l.mo, l.d)
 }
 
-fn day_heading(t: u64, now: u64) -> String {
+pub(crate) fn day_heading(t: u64, now: u64) -> String {
     let (y, m, d) = day_key(t);
     if (y, m, d) == day_key(now) {
         return "Today".into();
@@ -137,7 +137,7 @@ fn day_heading(t: u64, now: u64) -> String {
     if y == day_key(now).0 { base } else { format!("{base} {y}") }
 }
 
-fn clock(t: u64) -> String {
+pub(crate) fn clock(t: u64) -> String {
     let l = crate::util::local(t);
     format!("{:02}:{:02}", l.h, l.mi)
 }
@@ -395,7 +395,7 @@ mod tests {
     use super::*;
 
     fn entry(track: usize, time: u64, id: u64, text: &'static str) -> Entry<'static> {
-        Entry { track, time, id, author: "Sam", text, out: false, status: None }
+        Entry { track, time, id, author: "Sam", text, out: false, status: None, delivery: None }
     }
 
     fn snapshot(entries: Vec<Entry<'static>>) -> Snapshot<'static> {
@@ -562,7 +562,7 @@ mod tests {
 
     #[test]
     fn the_reply_page_quotes_the_message_and_posts_a_plain_form() {
-        let s = snapshot(vec![entry(0, 1000, 7, "a <b>"), Entry { track: 1, time: 1001, id: 8, author: "Maya", text: "dm", out: false, status: None }]);
+        let s = snapshot(vec![entry(0, 1000, 7, "a <b>"), Entry { track: 1, time: 1001, id: 8, author: "Maya", text: "dm", out: false, status: None, delivery: None }]);
         let page = reply_page(&s, "track=0&msg=7", None, None).unwrap();
         assert!(page.contains("<h1>Reply in #public</h1>"));
         assert!(page.contains("<b>Sam:</b> a &lt;b&gt;"), "the message is escaped");

@@ -43,6 +43,8 @@ pub struct Entry<'a> {
     pub out: bool,
     /// Delivery note for outgoing messages ("Failed" only).
     pub status: Option<&'static str>,
+    /// Every outgoing message's delivery state, for the lite chat page: Sending, Sent, Delivered or Failed.
+    pub delivery: Option<&'static str>,
 }
 
 pub struct Snapshot<'a> {
@@ -374,7 +376,7 @@ mod tests {
     use super::*;
 
     fn entry(track: usize, time: u64, id: u64, text: &'static str) -> Entry<'static> {
-        Entry { track, time, id, author: "Sam", text, out: false, status: None }
+        Entry { track, time, id, author: "Sam", text, out: false, status: None, delivery: None }
     }
 
     fn snapshot(entries: Vec<Entry<'static>>) -> Snapshot<'static> {

@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-08
 
+- Older iPhones, iPads and Macs (iOS 9 to 14 and browsers of that age) can chat again: the main page needs a newer browser, so it now sends them to a lite chat page at /lite instead of showing a blank page. It lists the conversations and opens one as a chat with bubbles, delivery status and a box to send from, and shows new messages as they arrive without disturbing what you are typing. It has no timeline, settings or contacts.
 - A companion, repeater, room or sensor the radio adds from its advert now appears in the contact list straight away. The radio reports a newly added node the same way as one it heard but didn't save, so every new node was listed under Heard, not added, and only moved to the contacts after a reconnect. The service now asks the radio whether it saved the node.
 - The page no longer gets stuck loading, which showed as a blank page on older iPads, iPhones and Macs. When a browser opened several connections to the service at once, as it does while loading the page, the service answered only some of them until another connection closed, so a script, font or picture could wait indefinitely. Older Safari opens a new connection for each file it loads in parallel and hit this most often; every connection is now answered straight away.
 

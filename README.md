@@ -75,6 +75,8 @@ Current Safari, Chrome, Edge, Firefox and Brave get every feature natively. Olde
 
 The page records which fallbacks it used in `<html data-compat="…">`. Add `?compat=legacy` to the address to force all of them on a current browser for testing.
 
+Browsers older than that (**iOS/iPadOS 9 to 14**, Safari 9 to 14, and others from before about 2020) can't run the main page's scripts, so the main page sends them to the **lite chat page** at `/lite` instead of showing a blank page. It has no timeline: it lists the conversations, newest first, and opens one as a chat with message bubbles, delivery status (Sending, Sent, Delivered, Not sent) and a box to send from. It is plain HTML, so sending works even without script; a few lines of old-browser script show new messages as they arrive, but never reload over something you are typing ("New messages" appears instead). Settings, contacts and connecting the radio still need the main page on a newer browser. Any browser can open `/lite` directly.
+
 ## Themes
 
 Settings → Display has two independent menus. **Theme style** is shape and texture; **Color scheme** is the palette. Any style works with any scheme.

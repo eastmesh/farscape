@@ -7,6 +7,7 @@ mod app;
 mod eink;
 mod kindle;
 mod link;
+mod lite;
 mod proto;
 mod store;
 mod themes;
