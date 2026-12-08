@@ -75,3 +75,7 @@ ssl-rustls = [
     "rustls-pemfile",
     "zeroize",
 ]
+
+# Upstream code: its own warnings are not ours to fix (registry crates are built with them capped).
+[lints.rust]
+unused = { level = "allow", priority = -1 }

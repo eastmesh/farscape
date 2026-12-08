@@ -102,6 +102,8 @@ enum Expect {
     SelfInfo,
     Contacts,
     OneContact,
+    /// A node in a new-advert push: whether the radio saved it decides contact or heard-only.
+    HeardAdvert(Box<Contact>),
     Channel(u8),
     ChannelWrite(u8, String),
     Sync,
@@ -500,6 +502,7 @@ impl App {
         if let Frame::Disabled = frame {
             // Release whatever was waiting on this reply, as for an error, so it is not stuck.
             match expect {
+                Expect::HeardAdvert(c) => { self.heard_not_added(*c); return; }
                 Expect::Sync => self.syncing = false,
                 Expect::Dm(key, id) | Expect::ChannelMsg(key, id) => self.set_status(key, id, Status::Failed),
                 Expect::Login(pk) => {
@@ -573,6 +576,12 @@ impl App {
                 self.note(format!("{} contacts loaded", self.contacts.len()));
             }
             (Expect::OneContact, Frame::Contact(c)) => self.upsert_contact(c),
+            (Expect::HeardAdvert(heard), Frame::Contact(c)) => {
+                if c.pubkey == heard.pubkey {
+                    if self.contact(&c.pubkey).is_none() { self.note(format!("Added {} ({}) from its advert", c.name, proto::type_name(c.kind))); }
+                    self.upsert_contact(c);
+                } else { self.heard_not_added(*heard); }
+            }
             (Expect::Channel(i), Frame::ChannelInfo { idx, name, secret }) => {
                 if i != idx { self.note(format!("Ignoring mismatched channel response: expected {i}, received {idx}")); return; }
                 self.confirmed_channels.insert(idx);
@@ -665,6 +674,8 @@ impl App {
         let why = proto::err_text(code);
         match expect {
             Expect::Quiet => {}
+            // Not on the radio (or firmware without the look-up): heard, not added.
+            Expect::HeardAdvert(c) => self.heard_not_added(*c),
             Expect::Sync => self.syncing = false,
             Expect::Channel(_) => {}
             Expect::Dm(key, id) | Expect::ChannelMsg(key, id) => {
@@ -705,13 +716,16 @@ impl App {
                     self.set_status(k, id, Status::Delivered(rtt_ms));
                 }
             }
-            // Heard an advert from a node the radio did NOT add (manual mode, hop limit or full list).
+            // An advert from a node new to the radio. The radio sends this both when it has just saved the node as a
+            // contact (auto-add) and when its settings kept it from saving it (manual add, a type it doesn't
+            // auto-add, the hop limit or a full list), so ask it which: a saved node joins the contacts, others are
+            // listed as heard. Firmware without the look-up answers with an error, which also means heard.
             Frame::NewAdvert(c) => {
-                if self.contact(&c.pubkey).is_none() {
-                    self.note(format!("Discovered {} ({}), not added", c.name, proto::type_name(c.kind)));
-                    self.discovered.retain(|d| d.pubkey != c.pubkey);
-                    self.discovered.insert(0, c);
-                    self.discovered.truncate(100);
+                let pk = c.pubkey;
+                if self.contact(&pk).is_some() {
+                    self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pk), Expect::OneContact);
+                } else {
+                    self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pk), Expect::HeardAdvert(Box::new(c)));
                 }
             }
             // A contact was added or updated on the radio: fetch its current details.
@@ -1289,6 +1303,14 @@ impl App {
         self.remotes.entry(pk).or_default()
     }
 
+    /// Lists a node the radio heard advertising but did not save, newest first, unless it has become a contact.
+    fn heard_not_added(&mut self, c: Contact) {
+        if self.contact(&c.pubkey).is_some() { return; }
+        self.note(format!("Discovered {} ({}), not added", c.name, proto::type_name(c.kind)));
+        self.discovered.retain(|d| d.pubkey != c.pubkey);
+        self.discovered.insert(0, c);
+        self.discovered.truncate(100);
+    }
     fn upsert_contact(&mut self, c: Contact) {
         self.discovered.retain(|d| d.pubkey != c.pubkey);
         match self.contacts.iter_mut().find(|x| x.pubkey == c.pubkey) {
@@ -1403,11 +1425,19 @@ pub(crate) mod tests {
     pub(crate) fn app_with_contacts(saved: &[([u8; 32], &str)], heard: &[([u8; 32], &str)]) -> App {
         let mut app = test_app();
         let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
-        for &(pk, name) in saved.iter().chain(heard) { app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, pk, proto::ADV_CHAT, name, &[])); }
-        for c in std::mem::take(&mut app.discovered) {
-            if saved.iter().any(|(pk, _)| *pk == c.pubkey) { app.upsert_contact(c); } else { app.discovered.push(c); }
-        }
+        for &(pk, name) in saved { hear(&mut app, pk, proto::ADV_CHAT, name, &[], true); }
+        for &(pk, name) in heard { hear(&mut app, pk, proto::ADV_CHAT, name, &[], false); }
         app
+    }
+
+    /// The radio pushes a new node's advert, then answers the look-up that follows: with the contact when it saved
+    /// the node (`saved`), or not found when it didn't.
+    pub(crate) fn hear(app: &mut App, pk: [u8; 32], kind: u8, name: &str, path: &[u8], saved: bool) {
+        app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, pk, kind, name, path));
+        let i = app.queue.iter().rposition(|c| c.frame[0] == proto::CMD_GET_CONTACT_BY_KEY && c.frame[1..33] == pk).expect("the radio is asked whether it saved the node");
+        let cmd = app.queue.remove(i).unwrap();
+        app.inflight = Some((cmd.expect, Instant::now()));
+        if saved { app.on_frame(&contact_bytes(proto::RESP_CONTACT, pk, kind, name, path)); } else { app.on_frame(&[proto::RESP_ERR, 2]); }
     }
 
     /// The command codes waiting to go to the radio.
@@ -1424,11 +1454,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_new_advert_joins_the_contacts_when_the_radio_saved_the_node() {
+        let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
+        let (dan, rex, old) = ([0x31; 32], [0x32; 32], [0x33; 32]);
+        // Auto-add saved this companion: the radio pushes it as a new advert all the same.
+        hear(&mut app, dan, proto::ADV_CHAT, "Dan", &[], true);
+        assert_eq!(app.contacts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Dan"], "a saved companion is a contact");
+        assert!(app.discovered.is_empty(), "and not listed as heard, not added");
+        // A repeater the auto-add settings left out: the radio doesn't have it.
+        hear(&mut app, rex, proto::ADV_REPEATER, "Rex", &[], false);
+        assert_eq!(app.discovered.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Rex"]);
+        assert_eq!(app.contacts.len(), 1);
+        // Firmware without the look-up says the command is unsupported: listed as heard, as before.
+        app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, old, proto::ADV_CHAT, "Old", &[]));
+        let cmd = app.queue.pop_back().unwrap();
+        app.inflight = Some((cmd.expect, Instant::now()));
+        app.on_frame(&[proto::RESP_ERR, 1]);
+        assert_eq!(app.discovered.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Old", "Rex"]);
+        // A known contact's advert only refreshes it.
+        app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, dan, proto::ADV_CHAT, "Dan", &[]));
+        assert!(matches!(app.queue.back().map(|c| &c.expect), Some(Expect::OneContact)));
+        assert_eq!(app.discovered.len(), 2);
+    }
+
+    #[test]
     fn nodes_heard_but_not_added_can_be_added_with_their_route() {
         let mut app = test_app();
         let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
         let carol = [0x77; 32];
-        app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, carol, proto::ADV_CHAT, "Carol", &[0x5A]));
+        hear(&mut app, carol, proto::ADV_CHAT, "Carol", &[0x5A], false);
         assert_eq!(app.discovered.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Carol"], "heard, not added");
         assert!(app.add_discovered(carol));
         let add = app.queue.iter().find(|c| c.frame[0] == proto::CMD_ADD_UPDATE_CONTACT).expect("an add command");
@@ -1446,8 +1501,7 @@ pub(crate) mod tests {
         let mut app = test_app();
         let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
         let bob = [0x44; 32];
-        app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, bob, proto::ADV_CHAT, "Bob", &[]));
-        let c = app.discovered.remove(0); app.upsert_contact(c);
+        hear(&mut app, bob, proto::ADV_CHAT, "Bob", &[], true);
         assert!(app.set_favourite(bob, true));
         let add = app.queue.iter().rev().find(|c| c.frame[0] == proto::CMD_ADD_UPDATE_CONTACT).unwrap();
         assert_eq!(add.frame[34] & 1, 1);
@@ -1487,9 +1541,9 @@ pub(crate) mod tests {
     #[test]
     fn a_full_contact_reload_drops_contacts_the_radio_no_longer_has() {
         let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link);
         for (pk, name) in [([0x11; 32], "Alice"), ([0x22; 32], "Gone")] {
-            app.on_frame(&contact_bytes(proto::PUSH_NEW_ADVERT, pk, proto::ADV_CHAT, name, &[]));
-            let c = app.discovered.remove(0); app.upsert_contact(c);
+            hear(&mut app, pk, proto::ADV_CHAT, name, &[], true);
         }
         app.inflight = Some((Expect::Contacts, Instant::now()));
         app.on_frame(&[2, 1, 0, 0, 0]);
