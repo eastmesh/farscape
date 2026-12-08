@@ -920,6 +920,8 @@ $('messages').addEventListener('scroll',()=>{
 },{passive:true});
 document.addEventListener('visibilitychange',()=>{if(chatShown!==null)markVisibleChatRead(chatShown);});
 addEventListener('pagehide',()=>{if(chatShown!==null)saveChatScroll(chatShown);clearTimeout(chatPositionsTimer);try{localStorage.setItem(CHAT_POSITIONS_KEY,JSON.stringify(chatPositions));}catch{}});
+// A companion the radio dropped from its contact list keeps its conversation but cannot be sent to until added again.
+const OFF_RADIO_HINT='Not on the radio’s contact list: add it again from Contacts to send.';
 function syncComposer() {
   const c=contacts.get(channel()), room=c?.kind==='room';
   document.documentElement.style.setProperty('--active-track-color',trackColor(c?.kind||'channel',channel()));
@@ -934,7 +936,8 @@ function syncComposer() {
   const draftValue=drafts[channel()] || '';
   if($('draft').value!==draftValue) $('draft').value=draftValue;
   markMessageLength($('draft'),channel(),draftValue);
-  $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && (c?.kind!=='room' || c.joined));
+  $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && c?.onRadio!==false && (c?.kind!=='room' || c.joined));
+  if(live) $('draft').placeholder = c?.onRadio===false ? OFF_RADIO_HINT : 'Type a message…';
   syncMessageZoomReplyHint();
   syncByteNotice();
 }
@@ -2787,11 +2790,11 @@ function dismissMessageZoom(){
 // without the replied-to message quoted above it. Drafts are kept per message, like the floating reply composer's.
 function canSendTo(id){
   const c=contacts.get(id);
-  return !live || !!(radioReady && title(id) && (c?.kind!=='room' || c.joined));
+  return !live || !!(radioReady && title(id) && c?.onRadio!==false && (c?.kind!=='room' || c.joined));
 }
 function replyHintText(id){
   const contact=contacts.get(id);
-  return live && !radioReady ? 'Companion disconnected.' : contact?.kind==='room' && !contact.joined ? 'Log into the room in Chat before sending.' : trackKind(id)==='dm' ? `Reply privately to ${title(id)}.` : `Reply in ${title(id)}; channel messages are visible to its members.`;
+  return live && !radioReady ? 'Companion disconnected.' : contact?.onRadio===false ? OFF_RADIO_HINT : contact?.kind==='room' && !contact.joined ? 'Log into the room in Chat before sending.' : trackKind(id)==='dm' ? `Reply privately to ${title(id)}.` : `Reply in ${title(id)}; channel messages are visible to its members.`;
 }
 // Reply mode has no hint line or buttons: the box says why it cannot send in its placeholder and tooltip.
 function syncMessageZoomReplyHint(){

@@ -21,17 +21,60 @@ fn load_channels_at(dir: &Path, pubkey: &[u8; 32]) -> Vec<crate::app::Channel> {
     })).collect()
 }
 fn save_channels_at(dir: &Path, pubkey: &[u8; 32], channels: &[crate::app::Channel]) -> std::io::Result<()> {
-    let path = channel_cache_path(dir, pubkey);
-    let temp = path.with_extension("tmp");
     let records: Vec<_> = channels.iter().map(|c| serde_json::json!({"idx":c.idx,"name":c.name,"secret":hex(&c.secret)})).collect();
-    let bytes = serde_json::to_vec(&records)?;
+    write_private(&channel_cache_path(dir, pubkey), &serde_json::to_vec(&records)?)
+}
+/// Writes a file readable only by this user, replacing any old copy in one step.
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temp = path.with_extension("tmp");
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
     let mut file = options.open(&temp)?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; file.set_permissions(std::fs::Permissions::from_mode(0o600))?; }
-    file.write_all(&bytes)?; file.sync_all()?; drop(file);
+    file.write_all(bytes)?; file.sync_all()?; drop(file);
     std::fs::rename(temp, path)
+}
+
+// The radio's contact list, kept per radio so its companions and rooms are listed straight after a reconnect or a
+// restart, before (or without) the radio sending the list again.
+fn contact_cache_path(dir: &Path, pubkey: &[u8; 32]) -> PathBuf {
+    dir.join(format!("contacts-{}.json", hex(pubkey)))
+}
+fn load_contacts_at(dir: &Path, pubkey: &[u8; 32]) -> Vec<crate::proto::Contact> {
+    let data = std::fs::read(contact_cache_path(dir, pubkey)).ok().filter(|b| b.len() <= 4_194_304);
+    let Some(values) = data.and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()) else { return Vec::new() };
+    values.iter().filter_map(|v| crate::proto::contact_from_record(&unhex(v)?)).collect()
+}
+fn save_contacts_at(dir: &Path, pubkey: &[u8; 32], contacts: &[crate::proto::Contact]) -> std::io::Result<()> {
+    let records: Vec<String> = contacts.iter().map(|c| hex(&crate::proto::contact_record(c))).collect();
+    write_private(&contact_cache_path(dir, pubkey), &serde_json::to_vec(&records)?)
+}
+pub fn load_contacts(pubkey: &[u8; 32]) -> Vec<crate::proto::Contact> { load_contacts_at(&crate::util::data_dir(), pubkey) }
+pub fn save_contacts(pubkey: &[u8; 32], contacts: &[crate::proto::Contact]) -> std::io::Result<()> { save_contacts_at(&crate::util::data_dir(), pubkey, contacts) }
+
+// The number the web page knows each conversation by. Kept on disk so a conversation keeps its number when the service
+// restarts: the page stores track order, groups, hidden and added tracks by these numbers.
+fn conversation_ids_path(dir: &Path) -> PathBuf { dir.join("web-conversation-ids.json") }
+fn load_conversation_ids_at(dir: &Path) -> HashMap<ChatKey, usize> {
+    let data = std::fs::read(conversation_ids_path(dir)).ok().filter(|b| b.len() <= 4_194_304);
+    let Some(saved) = data.and_then(|b| serde_json::from_slice::<HashMap<String, usize>>(&b).ok()) else { return HashMap::new() };
+    let ids: HashMap<ChatKey, usize> = saved.iter().filter_map(|(k, &id)| Some((parse_key(k)?, id))).collect();
+    // New numbers are handed out as the count so far, so the saved ones must be exactly 0..count; anything else is
+    // a damaged file, and numbering starts again rather than giving two conversations one number.
+    let mut seen = vec![false; ids.len()];
+    if ids.len() != saved.len() || !ids.values().all(|&id| id < seen.len() && !std::mem::replace(&mut seen[id], true)) { return HashMap::new(); }
+    ids
+}
+fn save_conversation_ids_at(dir: &Path, ids: &HashMap<ChatKey, usize>) -> std::io::Result<()> {
+    let saved: HashMap<String, usize> = ids.iter().map(|(k, &id)| (key_str(k), id)).collect();
+    write_private(&conversation_ids_path(dir), &serde_json::to_vec(&saved)?)
+}
+pub fn load_conversation_ids() -> HashMap<ChatKey, usize> { load_conversation_ids_at(&crate::util::data_dir()) }
+pub fn save_conversation_ids(ids: &HashMap<ChatKey, usize>) -> std::io::Result<()> {
+    let dir = crate::util::data_dir();
+    std::fs::create_dir_all(&dir)?;
+    save_conversation_ids_at(&dir, ids)
 }
 pub fn load_channels(pubkey: &[u8; 32]) -> Vec<crate::app::Channel> { load_channels_at(&crate::util::data_dir(), pubkey) }
 pub fn save_channels(pubkey: &[u8; 32], channels: &[crate::app::Channel]) -> std::io::Result<()> { save_channels_at(&crate::util::data_dir(), pubkey, channels) }
@@ -369,6 +412,37 @@ mod tests {
         assert_eq!(loaded.len(), 1); assert_eq!(loaded[0].idx, 3); assert_eq!(loaded[0].name, "#field"); assert_eq!(loaded[0].secret, [9; 16]);
         assert!(load_channels_at(&dir, &b).is_empty());
         save_channels_at(&dir, &a, &[]).unwrap(); assert!(load_channels_at(&dir, &a).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn contact_cache_survives_reload_and_is_scoped_by_radio() {
+        let dir = std::env::temp_dir().join(format!("mc-contact-cache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let c = crate::proto::Contact { pubkey: [5; 32], kind: crate::proto::ADV_CHAT, flags: 0, out_path_len: crate::proto::OUT_PATH_UNKNOWN, out_path: [0; 64], name: "Ann".into(), last_advert: 7, lat: 0.0, lon: 0.0, lastmod: 0 };
+        save_contacts_at(&dir, &[1; 32], &[c]).unwrap();
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; assert_eq!(std::fs::metadata(contact_cache_path(&dir, &[1; 32])).unwrap().permissions().mode() & 0o777, 0o600); }
+        let loaded = load_contacts_at(&dir, &[1; 32]);
+        assert_eq!(loaded.iter().map(|c| (c.pubkey, c.name.as_str())).collect::<Vec<_>>(), [([5; 32], "Ann")]);
+        assert!(load_contacts_at(&dir, &[2; 32]).is_empty(), "another radio's contacts are not shown");
+        std::fs::write(contact_cache_path(&dir, &[1; 32]), "not json").unwrap();
+        assert!(load_contacts_at(&dir, &[1; 32]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn conversation_numbers_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("mc-conversation-ids-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(load_conversation_ids_at(&dir).is_empty());
+        let ids: HashMap<ChatKey, usize> = [(ChatKey::Channel([1; 16]), 0), (ChatKey::Contact([2; 32]), 1), (ChatKey::Channel([3; 16]), 2)].into();
+        save_conversation_ids_at(&dir, &ids).unwrap();
+        assert_eq!(load_conversation_ids_at(&dir), ids);
+        // Numbers that are not exactly 0..count would let a new conversation reuse one.
+        for damaged in [r#"{"c01010101010101010101010101010101":0,"c03030303030303030303030303030303":2}"#, r#"{"c01010101010101010101010101010101":0,"c03030303030303030303030303030303":0}"#, "[]"] {
+            std::fs::write(conversation_ids_path(&dir), damaged).unwrap();
+            assert!(load_conversation_ids_at(&dir).is_empty(), "{damaged}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

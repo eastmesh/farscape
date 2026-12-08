@@ -38,6 +38,17 @@ fn contact_kind(kind: u8) -> Option<&'static str> {
     match kind { crate::proto::ADV_CHAT => Some("dm"), crate::proto::ADV_ROOM => Some("room"), _ => None }
 }
 
+/// Companions whose messages are kept but who are no longer on the radio's contact list (the radio dropped them, for
+/// example to make room for new contacts), in a fixed order. They stay listed so their conversations are not lost.
+fn history_only_contacts(app: &App) -> Vec<[u8; 32]> {
+    let mut keys: Vec<[u8; 32]> = app.chats.iter().filter_map(|(key, chat)| match key {
+        ChatKey::Contact(pk) if !chat.msgs.is_empty() && app.contact(pk).is_none() => Some(*pk),
+        _ => None,
+    }).collect();
+    keys.sort();
+    keys
+}
+
 /// Everything the read-only e-reader page shows, using the same conversation ids as the main page.
 fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate::kindle::Snapshot<'a> {
     use crate::app::Status;
@@ -47,6 +58,7 @@ fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate
         let kind = match contact_kind(c.kind)? { "room" => Kind::Room, _ => Kind::Dm };
         Some((ChatKey::Contact(c.pubkey), kind))
     }));
+    conversations.extend(history_only_contacts(app).into_iter().map(|pk| (ChatKey::Contact(pk), Kind::Dm)));
     let mut snap = Snapshot { connection: match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"}, tracks: Vec::new(), entries: Vec::new() };
     for (key, kind) in conversations {
         let next = ids.len(); let id = *ids.entry(key).or_insert(next);
@@ -222,6 +234,13 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
         let (id, chat, remote) = (id_of(key), app.chats.get(&key), app.remotes.get(&c.pubkey));
         shown.insert(key);
         let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())});
+        contacts.push(with_raw_member(&meta, "messages", cache.messages(key, id, chat)));
+    }
+    for pk in history_only_contacts(app) {
+        let key = ChatKey::Contact(pk);
+        let (id, chat) = (id_of(key), app.chats.get(&key));
+        shown.insert(key);
+        let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":"dm","name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"joined":false,"busy":null,"login_error":null,"onRadio":false});
         contacts.push(with_raw_member(&meta, "messages", cache.messages(key, id, chat)));
     }
     cache.messages.retain(|key, _| shown.contains(key));
@@ -481,7 +500,9 @@ fn start_update(op:&str) -> Result<(), &'static str> {
 pub fn run(addr: SocketAddr) -> Result<(), String> {
     let server = Server::http(addr).map_err(|e| e.to_string())?;
     let mut app = App::new(Arc::new(|| {}));
-    let mut ids = HashMap::<ChatKey, usize>::new();
+    // Conversation numbers are kept between runs: the page stores its track layout by them.
+    let mut ids = crate::store::load_conversation_ids();
+    let mut saved_ids = ids.len();
     let preference_seed=preference_seed(&crate::util::data_dir().join("web-channel-preferences.key")).ok();
     let mut session_bytes=[0u8;16];
     let session_id=getrandom::fill(&mut session_bytes).ok().map(|_|crate::util::hex(&session_bytes));
@@ -505,6 +526,9 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     let mut state_cache = StateCache::default();
     loop {
         app.tick();
+        if ids.len() != saved_ids {
+            match crate::store::save_conversation_ids(&ids) { Ok(()) => saved_ids = ids.len(), Err(e) => { app.note(format!("Could not save conversation numbers: {e}")); saved_ids = ids.len(); } }
+        }
         if let Some(t)=pending.as_ref().filter(|_|app.connected() && app.me.is_some()) {
             if save_target(&profile,Some(t)).is_ok(){saved=pending.take();} else {pending=None; app.toast("Could not save companion connection".into());}
         }
@@ -668,7 +692,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             "send" | "retry" | "room-login" | "room-logout" | "room-resync" => (|| {
                 let id = value["destination"].as_u64().or(value["channel"].as_u64()).ok_or("Select a destination")?;
                 let key = ids.iter().find(|(_,i)| **i as u64==id).map(|(k,_)|*k).ok_or("Unknown destination")?;
-                let contact = match key { ChatKey::Contact(pk) => Some(app.contact(&pk).filter(|c|contact_kind(c.kind).is_some()).ok_or("Contact unavailable")?), _=>None };
+                let contact = match key { ChatKey::Contact(pk) => Some(app.contact(&pk).filter(|c|contact_kind(c.kind).is_some()).ok_or("This contact is no longer on the radio; add it again from Contacts to send")?), _=>None };
                 if !matches!(text("op"), "send" | "retry") {
                     let pk=contact.filter(|c|c.kind==crate::proto::ADV_ROOM).ok_or("Select a room")?.pubkey;
                     let pass=text("password");
@@ -882,7 +906,7 @@ mod tests {
             let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id, m)).collect();
             json!({"id":id,"slot":ch.idx,"preferenceId":seed.map(|seed|channel_preference_id(seed,&ch.secret)),"name":app.chat_title(&k),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"messages":messages})
         }).collect();
-        let contacts: Vec<_> = app.contacts.iter().filter_map(|c| {
+        let mut contacts: Vec<_> = app.contacts.iter().filter_map(|c| {
             let kind = contact_kind(c.kind)?;
             let key = ChatKey::Contact(c.pubkey);
             let next = ids.len(); let id = *ids.entry(key).or_insert(next);
@@ -891,6 +915,13 @@ mod tests {
             let remote = app.remotes.get(&c.pubkey);
             Some(json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&c.pubkey)),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())}))
         }).collect();
+        contacts.extend(history_only_contacts(app).into_iter().map(|pk| {
+            let key = ChatKey::Contact(pk);
+            let next = ids.len(); let id = *ids.entry(key).or_insert(next);
+            let chat = app.chats.get(&key);
+            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id,m)).collect();
+            json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&pk)),"kind":"dm","name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":false,"busy":null,"login_error":null,"onRadio":false})
+        }));
         let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
         json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
     }
@@ -926,7 +957,11 @@ mod tests {
         app.chats.entry(ChatKey::Channel(quiet)).or_default().msgs.push(message(400, false));
         check(&app, "a first message in a quiet channel");
         app.contacts.retain(|c| c.pubkey != ann);
-        assert_eq!(check(&app, "a contact removed"), None, "a conversation no longer listed is forgotten");
+        assert!(check(&app, "a contact removed").is_some(), "a companion dropped from the radio keeps its conversation");
+        app.contacts.retain(|c| c.pubkey != ben);
+        check(&app, "a contact with no messages removed");
+        app.chats.remove(&ChatKey::Contact(ann));
+        assert_eq!(check(&app, "its history deleted"), None, "a conversation no longer listed is forgotten");
         app.chats.remove(&ChatKey::Channel(public));
         check(&app, "history deleted");
     }

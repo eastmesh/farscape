@@ -155,6 +155,8 @@ pub struct App {
     pub me: Option<SelfInfo>,
     pub batt: Option<(u16, u32, u32)>,
     pub contacts: Vec<Contact>,
+    /// The contact list changed since it was last written to the radio's contact cache.
+    contacts_dirty: bool,
     pub channels: Vec<Channel>,
     channel_cache_identity: Option<[u8; 32]>,
     confirmed_channels: HashSet<u8>,
@@ -230,6 +232,7 @@ impl App {
             me: None,
             batt: None,
             contacts: Vec::new(),
+            contacts_dirty: false,
             channels: Vec::new(),
             channel_cache_identity: None,
             confirmed_channels: HashSet::new(),
@@ -311,7 +314,7 @@ impl App {
         self.connected_since = Some(now());
         self.last_error = None;
         self.note("Link up, querying device".into());
-        self.contacts.clear();
+        // Contacts stay listed through a reconnect; the radio's list replaces them once it has arrived in full.
         self.channels.clear();
         self.channel_cache_identity = None;
         self.confirmed_channels.clear();
@@ -389,6 +392,7 @@ impl App {
 
     /// Called every UI frame: process link events, timers and the queue.
     pub fn tick(&mut self) {
+        self.save_contact_cache();
         while let Ok((gen, ev)) = self.events.try_recv() {
             if gen != self.link_gen {
                 continue;
@@ -536,6 +540,10 @@ impl App {
                     self.channel_cache_identity = Some(s.pubkey);
                 }
                 if self.me.as_ref().map(|m| m.pubkey) != Some(s.pubkey) {
+                    // Another radio (or the first since starting): list the contacts it had last time until its own
+                    // list arrives.
+                    self.contacts = crate::store::load_contacts(&s.pubkey);
+                    self.contacts_dirty = false;
                     let (store, hist, next) = Store::open(&s.pubkey);
                     self.store = Some(store);
                     self.chats = hist.into_iter().map(|(k, msgs)| (k, Chat { msgs, unread: 0 })).collect();
@@ -551,12 +559,16 @@ impl App {
             (Expect::Label(l), Frame::Ok) | (Expect::ChannelWrite(_, l), Frame::Ok) => self.toast(format!("{l}: done")),
             (Expect::ContactRemoved(pk, name), Frame::Ok) => {
                 self.contacts.retain(|c| c.pubkey != pk);
+                self.contacts_dirty = true;
                 self.toast(format!("{name} removed from the radio"));
             }
             (Expect::Contacts, Frame::EndOfContacts) => {
                 if let Some(list) = self.contact_stream.take() {
                     self.discovered.retain(|d| !list.iter().any(|c| c.pubkey == d.pubkey));
+                    let dropped: Vec<_> = self.contacts.iter().filter(|c| !list.iter().any(|n| n.pubkey == c.pubkey)).map(|c| (c.pubkey, c.name.clone())).collect();
+                    self.remember_dropped_names(dropped);
                     self.contacts = list;
+                    self.contacts_dirty = true;
                 }
                 self.note(format!("{} contacts loaded", self.contacts.len()));
             }
@@ -707,7 +719,11 @@ impl App {
                 self.discovered.retain(|d| d.pubkey != pk);
                 self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pk), Expect::OneContact);
             }
-            Frame::ContactDeleted(pk) => self.contacts.retain(|c| c.pubkey != pk),
+            Frame::ContactDeleted(pk) => {
+                let dropped: Vec<_> = self.contacts.iter().filter(|c| c.pubkey == pk).map(|c| (c.pubkey, c.name.clone())).collect();
+                self.remember_dropped_names(dropped);
+                self.contacts.retain(|c| c.pubkey != pk); self.contacts_dirty = true;
+            }
             Frame::ContactsFull => self.toast("The radio's contact list is full".into()),
             Frame::LoginSuccess { admin, prefix } => {
                 if let Some(pk) = self.contact_by_prefix(&prefix).map(|c| c.pubkey) {
@@ -775,11 +791,16 @@ impl App {
         } else {
             let pk = match self.contact_by_prefix(&m.prefix) {
                 Some(c) => c.pubkey,
-                None => {
+                // A companion the radio dropped keeps its conversation under its full key; a new message from it goes
+                // there rather than starting a second conversation under the six bytes the radio reports.
+                None => self.chats.keys().find_map(|k| match k {
+                    ChatKey::Contact(pk) if pk.starts_with(&m.prefix) && pk[6..].iter().any(|&b| b != 0) => Some(*pk),
+                    _ => None,
+                }).unwrap_or_else(|| {
                     let mut pk = [0u8; 32];
                     pk[..6].copy_from_slice(&m.prefix);
                     pk
-                }
+                }),
             };
             let author = match m.author {
                 Some(a) if self.me.as_ref().map(|me| me.pubkey[..4] == a).unwrap_or(false) => "me".to_string(),
@@ -1261,6 +1282,21 @@ impl App {
             Some(x) => *x = c,
             None => self.contacts.push(c),
         }
+        self.contacts_dirty = true;
+    }
+    /// A companion the radio drops keeps its conversation, so its name is kept with the history to go on titling it.
+    fn remember_dropped_names(&mut self, dropped: Vec<([u8; 32], String)>) {
+        for (pk, name) in dropped {
+            let key = ChatKey::Contact(pk);
+            if self.chats.get(&key).is_some_and(|c| !c.msgs.is_empty()) { if let Some(s) = &mut self.store { s.remember_name(&key, &name); } }
+        }
+    }
+    /// Writes the contact list to this radio's cache. Only once a radio's history is open, so tests never write.
+    fn save_contact_cache(&mut self) {
+        if !self.contacts_dirty || self.store.is_none() { return; }
+        let Some(pubkey) = self.me.as_ref().map(|m| m.pubkey) else { return };
+        self.contacts_dirty = false;
+        if let Err(e) = crate::store::save_contacts(&pubkey, &self.contacts) { self.note(format!("Could not save the contact list: {e}")); }
     }
 
     fn msg_ref(&self, key: ChatKey, id: u64) -> Option<&Message> {
@@ -1403,6 +1439,27 @@ pub(crate) mod tests {
         let add = app.queue.iter().rev().find(|c| c.frame[0] == proto::CMD_ADD_UPDATE_CONTACT).unwrap();
         assert_eq!(add.frame[34] & 1, 1);
         assert!(!app.set_favourite([0x55; 32], true), "only saved contacts");
+    }
+
+    #[test]
+    fn a_message_from_a_dropped_companion_joins_its_kept_conversation() {
+        let mut app = app_with_contacts(&[], &[]);
+        let ann = [0x11; 32];
+        app.chats.entry(ChatKey::Contact(ann)).or_default().msgs.push(Message { id: 1, out: false, ts: 1, recv: 1, author: "Ann".into(), text: "kept".into(),
+            status: Status::Received, txt_type: 0, snr: None, path_len: 0, ack: 0, attempt: 0, deadline: None, repeats: Vec::new() });
+        let mut frame = vec![16, 28, 0, 0]; frame.extend_from_slice(&ann[..6]); frame.extend_from_slice(&[0xFF, 0]); frame.extend_from_slice(&1000u32.to_le_bytes()); frame.extend_from_slice(b"back again");
+        app.inflight = Some((Expect::Sync, Instant::now()));
+        app.on_frame(&frame);
+        assert_eq!(app.chats[&ChatKey::Contact(ann)].msgs.last().map(|m| m.text.as_str()), Some("back again"));
+        assert_eq!(app.chats.len(), 1, "no second conversation under the short key");
+    }
+
+    #[test]
+    fn contacts_stay_listed_through_a_reconnect() {
+        let mut app = app_with_contacts(&[([0x11; 32], "Alice")], &[]);
+        app.on_connected();
+        assert_eq!(app.contacts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Alice"], "a reconnect does not empty the list");
+        assert!(queued_commands(&app).contains(&proto::CMD_GET_CONTACTS), "the radio's list is still fetched to replace it");
     }
 
     #[test]

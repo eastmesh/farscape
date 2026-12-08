@@ -536,6 +536,10 @@ pub fn with_key(code: u8, pubkey: &[u8; 32]) -> Vec<u8> {
     v.extend_from_slice(pubkey);
     v
 }
+/// A contact as the radio lists it (the add/update command without its command byte), for the contact cache.
+pub fn contact_record(c: &Contact) -> Vec<u8> { update_contact(c)[1..].to_vec() }
+/// A contact read back from `contact_record`.
+pub fn contact_from_record(b: &[u8]) -> Option<Contact> { parse_contact(&mut Rd::new(b)) }
 /// Add a contact to the radio, or update one it already has.
 pub fn update_contact(c: &Contact) -> Vec<u8> {
     let mut v = with_key(CMD_ADD_UPDATE_CONTACT, &c.pubkey);
@@ -864,6 +868,14 @@ pub mod tests {
         assert_eq!(got, vec![vec![0x0a, 0x0b], vec![0x00]]);
     }
 
+    #[test]
+    fn contact_records_round_trip() {
+        let c = Contact { pubkey: [7; 32], kind: ADV_ROOM, flags: 1, out_path_len: 2, out_path: [3; 64], name: "Hut".into(), last_advert: 99, lat: 51.5, lon: -0.12, lastmod: 0 };
+        let back = contact_from_record(&contact_record(&c)).unwrap();
+        assert_eq!((back.pubkey, back.kind, back.flags, back.out_path_len, back.name.as_str(), back.last_advert), (c.pubkey, c.kind, c.flags, c.out_path_len, "Hut", 99));
+        assert!((back.lat - 51.5).abs() < 1e-6 && (back.lon + 0.12).abs() < 1e-6);
+        assert!(contact_from_record(&[1, 2, 3]).is_none());
+    }
     #[test]
     fn parse_contact_frame() {
         let mut f = vec![RESP_CONTACT];
