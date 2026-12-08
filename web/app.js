@@ -762,8 +762,29 @@ function renderTimelineClipContent(clip,message) {
   else clip.removeAttribute('aria-label');
   clip.renderedMessage=message;clip.dataset.visibleCount=String(count);
 }
+// A MeshCore business card: meshcore:// and the hex of a contact's signed advert packet, as the MeshCore app's Share
+// contact and meshcore-cli's export_contact give. Read for its key, name and type; the server reads it again itself.
+function parseContactCard(text) {
+  try {
+    const match=/^meshcore:\/\/([0-9a-f]+)$/i.exec(String(text??'').trim());
+    if(!match || match[1].length%2 || match[1].length>512) return null;
+    const b=match[1].match(/../g).map(h=>parseInt(h,16));let i=0;
+    const header=b[i++];if(((header>>2)&15)!==4) return null;
+    if((header&3)===0 || (header&3)===3) i+=4;
+    const path=b[i++];if(path===undefined) return null;i+=(path&63)*((path>>6)+1);
+    if(b.length<i+32+4+64+2) return null;
+    const keyBytes=b.slice(i,i+32);i+=32+4+64;
+    const flags=b[i++];if(flags&0x10)i+=8;if(flags&0x20)i+=2;if(flags&0x40)i+=2;
+    if(!(flags&0x80) || i>=b.length) return null;
+    const name=new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(b.slice(i))).replace(/\0+$/,'').trim();
+    if(!name || new TextEncoder().encode(name).length>31 || /[\u0000-\u001f\u007f-\u009f]/.test(name) || keyBytes.every(x=>x===0)) return null;
+    return {key:keyBytes.map(x=>x.toString(16).padStart(2,'0')).join(''),name,typeCode:flags&15};
+  } catch { return null; }
+}
 function parseMeshcoreInvite(invite) {
   try {
+    const card=parseContactCard(invite);
+    if(card) return {name:card.name,type:`Contact card (type ${card.typeCode})`,contact:true};
     if(invite.length>2048 || /%(?![0-9a-fA-F]{2})/.test(invite)) return null;
     const match=/^meshcore:\/\/(channel|contact)\/add\?([^#]+)$/.exec(invite);
     if(!match) return null;
@@ -773,13 +794,18 @@ function parseMeshcoreInvite(invite) {
     const name=params.get('name');
     if(!name.trim() || new TextEncoder().encode(name).length>31 || /[\u0000-\u001f\u007f-\u009f\ufffd]/.test(name)) return null;
     if(match[1]==='channel' ? !/^[a-f\d]{32}$/i.test(params.get('secret')) : !/^[a-f\d]{64}$/i.test(params.get('public_key')) || !/^[1-4]$/.test(params.get('type'))) return null;
-    return {name,type:match[1]==='channel'?'Channel':`Contact (type ${params.get('type')})`};
+    return {name,type:match[1]==='channel'?'Channel':`Contact (type ${params.get('type')})`,contact:match[1]==='contact'};
   } catch { return null; }
 }
-// Accepts a bare 64-hex public key (spaces and colons ignored) or a meshcore://contact/add link.
+// Accepts a bare 64-hex public key (spaces and colons ignored), a meshcore://contact/add link or a business card.
 function parseContactKeyInput(text) {
   text=String(text??'').trim();
   if(/^meshcore:\/\//i.test(text)) {
+    const card=parseContactCard(text);
+    if(card) {
+      if(card.typeCode!==1 && card.typeCode!==3) return {link:true,error:'Only companion and room server contacts can be added here.'};
+      return {link:true,card:text,key:card.key,name:card.name,type:card.typeCode===3?'room':'dm'};
+    }
     if(!text.startsWith('meshcore://contact/add?') || !parseMeshcoreInvite(text)) return {link:true,error:'That is not a valid MeshCore contact link.'};
     const params=new URLSearchParams(text.slice(text.indexOf('?')+1)), type=params.get('type');
     if(type!=='1' && type!=='3') return {link:true,error:'Only companion and room server contacts can be added here.'};
@@ -795,24 +821,62 @@ function contactNameError(name) {
   if(/[\u0000-\u001f\u007f-\u009f]/.test(name)) return 'Contact names cannot contain control characters.';
   return '';
 }
+// Message text with its links made live: web links open in a new tab, and MeshCore invitations and contact cards open
+// a dialog to review them. Taps and double-clicks on a link do not reach the message under it.
+const MESSAGE_LINK_PATTERN=/meshcore:\/\/(?:(?:channel|contact)\/add\?[^\s<>"']+|[0-9a-f]{200,512}(?![0-9a-z]))|https?:\/\/[^\s<>"']+/gi;
+// A link ends before closing punctuation, keeping a closing bracket that has its opening one inside the link.
+function trimMessageLink(link) {
+  for(;;) {
+    const last=link.slice(-1),open={')':'(',']':'[','}':'{'}[last];
+    if(/[.,;:!?'"]/.test(last) || (open && link.split(open).length<=link.split(last).length-1)) link=link.slice(0,-1);
+    else return link;
+  }
+}
+function webLinkHref(link) {
+  try { const url=new URL(link); return url.protocol==='http:'||url.protocol==='https:'?url.href:null; } catch { return null; }
+}
+function guardMessageLink(el) {
+  el.addEventListener('dblclick',e=>e.stopPropagation());
+  el.addEventListener('pointerdown',e=>e.stopPropagation());
+  el.addEventListener('click',e=>e.stopPropagation());
+}
 function renderInviteText(target,text) {
   text=String(text??'');target.replaceChildren();
-  const pattern=/meshcore:\/\/(?:channel|contact)\/add\?[^\s<>"']+/g;let last=0,match;
+  const pattern=new RegExp(MESSAGE_LINK_PATTERN.source,'gi');let last=0,match;
   while((match=pattern.exec(text))) {
-    // A link ends in a hex digit or its type, so closing brackets and sentence punctuation are not part of it.
-    const invite=match[0].replace(/[.,;:!?)\]}]+$/,''),parsed=parseMeshcoreInvite(invite);if(!parsed || (match.index>0 && !/[\s(\[{]/.test(text[match.index-1])))continue;
-    pattern.lastIndex=match.index+invite.length;
+    if(match.index>0 && !/[\s(\[{<'"]/.test(text[match.index-1])) continue;
+    const link=trimMessageLink(match[0]);
+    if(/^https?:/i.test(link)) {
+      const href=webLinkHref(link);if(!href) continue;
+      pattern.lastIndex=match.index+link.length;
+      target.append(document.createTextNode(text.slice(last,match.index)));
+      const a=document.createElement('a');a.className='message-link';a.href=href;a.target='_blank';a.rel='noopener noreferrer';a.textContent=link;
+      guardMessageLink(a);target.append(a);last=pattern.lastIndex;continue;
+    }
+    const parsed=parseMeshcoreInvite(link);if(!parsed) continue;
+    pattern.lastIndex=match.index+link.length;
     target.append(document.createTextNode(text.slice(last,match.index)));
-    const button=document.createElement('button');button.type='button';button.className='meshcore-invite-link';button.textContent=invite;
-    button.addEventListener('dblclick',e=>e.stopPropagation());
-    button.addEventListener('pointerdown',e=>e.stopPropagation());
-    button.addEventListener('click',e=>{e.stopPropagation();$('inviteName').textContent=parsed.name;$('inviteType').textContent=parsed.type;$('inviteOpen').setAttribute('href',invite);$('inviteDialog').showModal();$('inviteCancel').focus();});
+    const button=document.createElement('button');button.type='button';button.className='meshcore-invite-link';button.textContent=link;
+    guardMessageLink(button);
+    button.addEventListener('click',()=>openInviteDialog(link,parsed));
     target.append(button);last=pattern.lastIndex;
   }
   target.append(document.createTextNode(text.slice(last)));
 }
+let inviteDialogLink='';
+function openInviteDialog(invite,parsed) {
+  $('inviteName').textContent=parsed.name;$('inviteType').textContent=parsed.type;$('inviteOpen').setAttribute('href',invite);
+  $('inviteAdd').hidden=!parsed.contact;inviteDialogLink=invite;
+  $('inviteDialog').showModal();$('inviteCancel').focus();
+}
+// Adding a contact from an invitation fills in the Add contact form, where it is reviewed and sent to the radio.
+$('inviteAdd').onclick=()=>{
+  const invite=inviteDialogLink;$('inviteDialog').close();
+  $('timelineNewChat').onclick();
+  $('addContactKey').value=invite;$('addContactKey').oninput();$('addContactSubmit').focus();
+};
 $('inviteCancel').onclick=()=>$('inviteDialog').close();
-$('inviteDialog').addEventListener('close',()=>$('inviteOpen').removeAttribute('href'));
+$('inviteDialog').addEventListener('close',()=>{$('inviteOpen').removeAttribute('href');inviteDialogLink='';});
 // END MESHCORE INVITES
 // Each chat keeps its scroll position and the newest message read in it, across refreshes. A chat is keyed by its
 // preference id where it has one, since conversation numbers change when the service restarts.
@@ -2180,11 +2244,15 @@ function showConversationTrack(id){
 }
 let addingContact=false;
 function setAddContactStatus(text,error=false){ const status=$('addContactStatus'); status.textContent=text; status.classList.toggle('error',error); }
+// A pasted business card fills in the form like a link does, and is kept to send with the key: the server adds the
+// contact from it and hands the radio its signed advert.
+let pendingContactCard=null;
 $('addContactKey').oninput = () => {
   const parsed=parseContactKeyInput($('addContactKey').value);
   if(!parsed.link || parsed.error) return;
+  pendingContactCard=parsed.card?{card:parsed.card,key:parsed.key}:null;
   $('addContactKey').value=parsed.key; $('addContactName').value=parsed.name; $('addContactType').value=parsed.type;
-  setAddContactStatus(`Filled in from the ${parsed.type==='room'?'room server':'companion'} link for ${parsed.name}.`);
+  setAddContactStatus(`Filled in from the ${parsed.type==='room'?'room server':'companion'} ${parsed.card?'contact card':'link'} for ${parsed.name}.`);
 };
 $('addContactForm').onsubmit = async e => {
   e.preventDefault(); if(addingContact) return;
@@ -2195,7 +2263,9 @@ $('addContactForm').onsubmit = async e => {
   if(!radioReady) { setAddContactStatus('Connect a companion before adding contacts.',true); return; }
   addingContact=true; $('addContactSubmit').disabled=true; setAddContactStatus('Adding contact…');
   try {
-    const result=await action('add-contact',{key:parsed.key,name,type:parsed.link?parsed.type:$('addContactType').value});
+    const card=pendingContactCard && pendingContactCard.key===parsed.key ? pendingContactCard.card : null;
+    const result=await action('add-contact',card?{card}:{key:parsed.key,name,type:parsed.link?parsed.type:$('addContactType').value});
+    pendingContactCard=null;
     const id=Number(result.id), deadline=Date.now()+20000;
     while(!contacts.has(id) && Date.now()<deadline) { await new Promise(resolve=>setTimeout(resolve,1000)); await refresh(); }
     if(!contacts.has(id)) { setAddContactStatus("The companion didn't confirm the contact. Check the connection and try again.",true); return; }
@@ -4543,7 +4613,10 @@ document.addEventListener('scroll',hideMessageTooltip,{capture:true,passive:true
 // the mouse is over an element its title is held in data-tooltip-title, so the browser does not show its small one
 // as well; it is put back when the mouse leaves. Text written to `title` meanwhile is moved there too. Like message
 // tooltips, they hide when the mouse moves and come back once it rests.
-let titleTooltipElement=null,titleTooltipTimer=0,titleTooltipPoint={x:0,y:0};
+// Over a message the message's own tooltip shows: a title held from the bar or lane under it waits until the mouse
+// leaves the message, so the two never show together.
+let titleTooltipElement=null,titleTooltipTimer=0,titleTooltipPoint={x:0,y:0},titleTooltipOverClip=false;
+function pauseTitleTooltip(){clearTimeout(titleTooltipTimer);titleTooltipTimer=0;$('titleTooltip').hidden=true;}
 const titleTooltipObserver=new MutationObserver(()=>{
   const el=titleTooltipElement;if(!el)return;
   if(el.hasAttribute('title')){el.setAttribute('data-tooltip-title',el.getAttribute('title'));el.removeAttribute('title');}
@@ -4566,18 +4639,22 @@ function hideTitleTooltip(){
 }
 document.addEventListener('pointerover',e=>{
   if(e.pointerType!=='mouse')return;
+  titleTooltipOverClip=!!e.target?.closest?.('.clip');
+  if(titleTooltipOverClip && titleTooltipElement)pauseTitleTooltip();
   const el=e.target.closest?.('[title]');
   if(!el || el===titleTooltipElement || el.closest('.clip'))return;
   hideTitleTooltip();titleTooltipElement=el;titleTooltipPoint={x:e.clientX,y:e.clientY};
   el.setAttribute('data-tooltip-title',el.getAttribute('title'));el.removeAttribute('title');
   titleTooltipObserver.observe(el,{attributes:true,attributeFilter:['title']});
-  titleTooltipTimer=setTimeout(()=>{titleTooltipTimer=0;showTitleTooltip();},450);
+  if(!titleTooltipOverClip)titleTooltipTimer=setTimeout(()=>{titleTooltipTimer=0;showTitleTooltip();},450);
 },true);
 document.addEventListener('pointerout',e=>{const el=titleTooltipElement;if(el && e.target.closest?.('[data-tooltip-title]')===el && !el.contains(e.relatedTarget))hideTitleTooltip();},true);
 document.addEventListener('pointermove',e=>{
   const el=titleTooltipElement;if(!el)return;
   if(!el.isConnected){hideTitleTooltip();return;}
   if(e.pointerType!=='mouse')return;
+  titleTooltipOverClip=!!e.target?.closest?.('.clip');
+  if(titleTooltipOverClip){pauseTitleTooltip();return;}
   const tip=$('titleTooltip');
   if(!tip.hidden && Math.hypot(e.clientX-titleTooltipPoint.x,e.clientY-titleTooltipPoint.y)<=TOOLTIP_MOVE_SLOP)return;
   tip.hidden=true;clearTimeout(titleTooltipTimer);titleTooltipPoint={x:e.clientX,y:e.clientY};

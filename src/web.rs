@@ -73,6 +73,16 @@ fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate
 }
 
 /// Validate an "add contact" request: 64 hex digit public key, optional name, companion or room.
+/// A business card sent with a new contact: `meshcore://` and the hex of its advert, read and checked here rather
+/// than trusting the page's reading of it. Only companions and room servers can be added.
+fn parse_contact_card_link(v: &Value) -> Option<Result<(crate::proto::ContactCard, Vec<u8>), &'static str>> {
+    let link = v["card"].as_str()?.trim();
+    let raw = link.strip_prefix("meshcore://").filter(|h| h.len() <= 512).and_then(crate::util::unhex);
+    let Some(card) = raw.as_deref().and_then(crate::proto::parse_contact_card) else { return Some(Err("That is not a valid MeshCore contact card")) };
+    if !matches!(card.kind, crate::proto::ADV_CHAT | crate::proto::ADV_ROOM) { return Some(Err("Only companion and room server contacts can be added here")); }
+    Some(Ok((card, raw.unwrap_or_default())))
+}
+
 fn parse_new_contact(v: &Value) -> Result<([u8;32], String, u8), &'static str> {
     let pk: [u8;32] = v["key"].as_str().map(str::trim).filter(|k|k.len()==64).and_then(crate::util::unhex)
         .and_then(|b|b.try_into().ok()).filter(|k|*k!=[0u8;32]).ok_or("Enter the contact's public key: 64 hexadecimal digits")?;
@@ -829,6 +839,18 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             "read-clock" => {app.read_device_clock();Ok(())}
             "refresh-contacts" => {app.refresh_contacts();Ok(())}
+            "add-contact" if value["card"].is_string() => match parse_contact_card_link(&value).unwrap_or(Err("Missing card")) {
+                Ok((card,raw)) => {
+                    if app.me.as_ref().is_some_and(|m|m.pubkey==card.pubkey) {Err("That is this companion's own card")}
+                    else {
+                        let existing=app.contact(&card.pubkey).is_some();
+                        app.add_contact_card(&card,&raw);
+                        let key=ChatKey::Contact(card.pubkey); let next=ids.len(); let id=*ids.entry(key).or_insert(next);
+                        reply(req,202,json!({"accepted":true,"id":id,"existing":existing}));continue;
+                    }
+                }
+                Err(e) => Err(e),
+            },
             "add-contact" => match parse_new_contact(&value) {
                 Ok((pk,name,kind)) => {
                     if app.me.as_ref().is_some_and(|m|m.pubkey==pk) {Err("That is this companion's own key")}

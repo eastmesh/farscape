@@ -1213,6 +1213,19 @@ impl App {
     }
 
     /// Add a contact to the radio from its public key, then read it back so it appears once stored.
+/// Adds the contact a business card describes, then hands the radio the card's signed advert so it keeps it as if
+    /// heard over the air (with its location and the advert it can share on). Adding first means the contact is saved
+    /// whatever the radio's own rules for adding new contacts.
+    pub fn add_contact_card(&mut self, card: &proto::ContactCard, raw: &[u8]) {
+        if self.contact(&card.pubkey).is_none() {
+            let c = Contact { pubkey: card.pubkey, kind: card.kind, flags: 0, out_path_len: proto::OUT_PATH_UNKNOWN, out_path: [0; 64], name: card.name.clone(),
+                last_advert: 0, lat: card.lat, lon: card.lon, lastmod: 0 };
+            self.push(proto::update_contact(&c), Expect::Label(format!("Contact {} added", c.name)));
+        }
+        self.push(proto::import_contact(raw), Expect::Quiet);
+        self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &card.pubkey), Expect::OneContact);
+    }
+
     pub fn add_contact(&mut self, pubkey: [u8; 32], name: &str, kind: u8) {
         let c = Contact {
             pubkey,
@@ -1452,6 +1465,15 @@ pub(crate) mod tests {
         app.on_frame(&frame);
         assert_eq!(app.chats[&ChatKey::Contact(ann)].msgs.last().map(|m| m.text.as_str()), Some("back again"));
         assert_eq!(app.chats.len(), 1, "no second conversation under the short key");
+    }
+
+    #[test]
+    fn a_business_card_adds_the_contact_and_imports_its_advert() {
+        let mut app = app_with_contacts(&[], &[]);
+        let raw = proto::tests::sample_card("Ann");
+        app.add_contact_card(&proto::parse_contact_card(&raw).unwrap(), &raw);
+        assert_eq!(queued_commands(&app), [proto::CMD_ADD_UPDATE_CONTACT, proto::CMD_IMPORT_CONTACT, proto::CMD_GET_CONTACT_BY_KEY]);
+        assert_eq!(app.queue.iter().find(|c| c.frame[0] == proto::CMD_IMPORT_CONTACT).unwrap().frame[1..], raw[..]);
     }
 
     #[test]
