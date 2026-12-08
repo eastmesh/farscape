@@ -1168,6 +1168,28 @@ mod tests {
     }
 
     #[test]
+    fn connection_burst_is_answered() {
+        // A browser loading the page opens several keep-alive connections at once and keeps them
+        // open. Each must be served without waiting for another to close (vendor/tiny_http).
+        use std::io::{Read as _, Write as _};
+        let server = std::sync::Arc::new(Server::http("127.0.0.1:0").unwrap());
+        let port = server.server_addr().to_ip().unwrap().port();
+        let responder = server.clone();
+        std::thread::spawn(move || { for req in responder.incoming_requests() { send(req, Response::from_string("ok")); } });
+        for round in 0..3 {
+            let mut socks: Vec<_> = (0..8).map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+            for s in &mut socks {
+                s.write_all(format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: keep-alive\r\n\r\n").as_bytes()).unwrap();
+                s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            }
+            let answered = socks.iter_mut().map(|s| { let mut b = [0u8; 12]; s.read_exact(&mut b).is_ok() && b.starts_with(b"HTTP/1.1 200") }).filter(|&ok| ok).count();
+            assert_eq!(answered, 8, "round {round}: only {answered} of 8 connections were answered");
+            // Keep the connections open into the next round, as a browser would.
+            std::mem::forget(socks);
+        }
+    }
+
+    #[test]
     fn etags_follow_the_body_and_match_conditional_requests() {
         let a=etag(b"{\"x\":1}");
         assert_eq!(a,etag(b"{\"x\":1}"));

@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-08
+
+- The page no longer gets stuck loading, which showed as a blank page on older iPads, iPhones and Macs. When a browser opened several connections to the service at once, as it does while loading the page, the service answered only some of them until another connection closed, so a script, font or picture could wait indefinitely. Older Safari opens a new connection for each file it loads in parallel and hit this most often; every connection is now answered straight away.
+
 ## 2026-12-07
 
 - On a touch screen, a vertical two-finger pinch on a track changes its height: spread the fingers apart to make it taller, or pinch them together to make it shorter. It grows a line at a time as the gap between the fingers widens, and is kept when you lift them. A closed group's bar works the same way. A sideways pinch still zooms the time scale. The way the fingers first move decides which a pinch does.
