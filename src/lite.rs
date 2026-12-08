@@ -6,8 +6,9 @@
 //! the main page's messages, that comes back to the conversation; no script is needed for it.
 //!
 //! A few lines of old-browser-safe script keep a page current: they ask for a short stamp of what it shows
-//! (`/lite/stamp`) and reload when it changes. A conversation is not reloaded while something is typed in its
-//! text box; a "New messages" link appears instead. Without script, Refresh links stand in.
+//! (`/lite/stamp`) every few seconds and reload when it changes. A conversation is not reloaded while something is
+//! typed in its text box or earlier messages are being read; a "New messages" link appears instead. Without script,
+//! the conversation list refreshes once a minute and a conversation has a Refresh link.
 //!
 //! The styles use only what Safari 9 has: prefixed flexbox, no custom properties, no grid and no gap.
 
@@ -19,6 +20,11 @@ use std::fmt::Write;
 const PAGE_SIZE: usize = 50;
 /// How often the page checks for changes, in seconds.
 const WATCH_SECS: u32 = 5;
+/// Without script, the conversation list reloads this often, in seconds. A conversation does not: it would throw
+/// away what is being typed.
+const LIST_REFRESH_SECS: u32 = 60;
+/// A conversation scrolled further than this from its end, in CSS pixels, is being read and is not reloaded.
+const READING_PX: u32 = 150;
 
 #[derive(Debug, Default, PartialEq)]
 struct Query {
@@ -133,13 +139,24 @@ fn head(h: &mut String, title: &str) {
     let _ = write!(h, "<title>{} · {}</title><style>{STYLE}</style>", esc(title), crate::APP_NAME);
 }
 
-/// Old-browser script (ES3) that reloads `url` when the stamp of the page changes. On a conversation, a draft in the
-/// text box is never thrown away: the "New messages" link shows instead. Errors wait for the next check.
+/// Old-browser script (ES3) that reloads the page at `url` when its stamp changes. On a conversation, a draft in the
+/// text box is never thrown away and earlier messages being read are not scrolled away from: the "New messages" link
+/// shows instead, and the page reloads once the reader is back at the end with nothing typed. Errors wait for the
+/// next check.
+///
+/// The reload goes to `url` with a fresh `r` parameter: a conversation's address ends in `#end`, and sending a
+/// browser to the address it is already on with a fragment only scrolls to the fragment, without reloading.
 fn watch(h: &mut String, stamp: &str, chat: Option<usize>, url: &str) {
     let stamp_url = format!("/lite/stamp{}", chat.map_or(String::new(), |c| format!("?c={c}")));
-    let _ = write!(h, "<script>(function(){{var s=\"{stamp}\";function busy(){{var t=document.getElementById(\"text\");return t&&(t.value!==\"\"||document.activeElement===t);}}\
+    let (base, frag) = url.split_once('#').map_or((url, String::new()), |(b, f)| (b, format!("#{f}")));
+    let sep = if base.contains('?') { '&' } else { '?' };
+    let _ = write!(h, "<script>(function(){{var s=\"{stamp}\";function busy(){{var t=document.getElementById(\"text\");if(!t)return false;\
+if(t.value!==\"\"||document.activeElement===t)return true;var d=document.documentElement,b=document.body;\
+var y=window.pageYOffset||d.scrollTop||b.scrollTop||0;var v=window.innerHeight||d.clientHeight;\
+return y+v<Math.max(d.scrollHeight,b.scrollHeight)-{READING_PX};}}\
 function check(){{var x;try{{x=new XMLHttpRequest();}}catch(e){{return;}}x.onreadystatechange=function(){{if(x.readyState!==4)return;\
-if(x.status===200&&x.responseText&&x.responseText!==s){{if(!busy()){{location.replace(\"{url}\");return;}}var n=document.getElementById(\"fresh\");if(n)n.style.display=\"block\";}}\
+if(x.status===200&&x.responseText&&x.responseText!==s){{if(!busy()){{location.replace(\"{base}{sep}r=\"+new Date().getTime()+\"{frag}\");return;}}\
+var n=document.getElementById(\"fresh\");if(n)n.style.display=\"block\";}}\
 setTimeout(check,{ms});}};x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"t=\"+new Date().getTime(),true);x.send(null);}}\
 setTimeout(check,{ms});}})();</script>", ms = WATCH_SECS * 1000);
 }
@@ -158,6 +175,7 @@ fn render_list(snap: &Snapshot, error: Option<&str>, now: u64) -> String {
     let mut h = String::with_capacity(8192);
     head(&mut h, "Chats");
     watch(&mut h, &stamp_of(snap, None, now), None, "/lite");
+    let _ = write!(h, "<noscript><meta http-equiv=\"refresh\" content=\"{LIST_REFRESH_SECS}; url=/lite\"></noscript>");
     let _ = write!(h, "</head><body><header><h1>{} chats</h1><p class=\"sub\">Radio: {}</p></header>", crate::APP_NAME, esc(snap.connection));
     if let Some(err) = error {
         let _ = write!(h, "<p class=\"error\" role=\"alert\">Not sent: {}</p>", esc(err));
@@ -198,6 +216,9 @@ fn render_chat(snap: &Snapshot, t: &Track, before: Option<(u64, u64)>, draft: Op
     let page = &all[from..end];
     let latest = end == all.len();
     let here = format!("/lite?c={}#end", t.id);
+    // Links that show the latest messages again from this very page: a fresh `r` makes their address differ from the
+    // page's own, or following them would only scroll to `#end` (see `watch`).
+    let reload = format!("/lite?c={}&amp;r={now}#end", t.id);
 
     let mut h = String::with_capacity(16384);
     head(&mut h, &t.name);
@@ -243,7 +264,7 @@ fn render_chat(snap: &Snapshot, t: &Track, before: Option<(u64, u64)>, draft: Op
     if !latest {
         let _ = write!(h, "<a class=\"more\" href=\"{}\">Latest messages</a>", here.replace('&', "&amp;"));
     }
-    let _ = write!(h, "<a id=\"fresh\" class=\"notice\" href=\"{}\" style=\"display:none\">New messages · tap to show</a>", here);
+    let _ = write!(h, "<a id=\"fresh\" class=\"notice\" href=\"{reload}\" style=\"display:none\">New messages · tap to show</a>");
     if let Some(err) = error {
         let _ = write!(h, "<p class=\"error\" role=\"alert\">Not sent: {}</p>", esc(err));
     }
@@ -255,7 +276,7 @@ fn render_chat(snap: &Snapshot, t: &Track, before: Option<(u64, u64)>, draft: Op
         t.id,
         esc(&t.name),
         esc(draft.unwrap_or("")),
-        here
+        reload
     );
     h
 }
@@ -354,6 +375,27 @@ mod tests {
         s.entries.push(entry(0, 1001, 2, "b", false));
         assert_eq!(stamp(&s, "c=1", 1000), stamp(&s, "c=1", 1000));
         assert_ne!(other, stamp(&s, "c=0", 1000), "a new message in that conversation shows");
+    }
+
+    #[test]
+    fn a_conversation_reloads_to_a_new_address() {
+        // Going to the address the page is already on, `#end` and all, would only scroll: every way back to the
+        // latest messages carries a fresh `r`.
+        let s = snapshot(vec![entry(1, 1000, 1, "a", false)]);
+        let h = render(&s, "c=1", None, None, 1234);
+        assert!(h.contains("location.replace(\"/lite?c=1&r=\"+new Date().getTime()+\"#end\")"));
+        assert!(h.contains("id=\"fresh\" class=\"notice\" href=\"/lite?c=1&amp;r=1234#end\""));
+        assert!(h.contains("<footer><a href=\"/lite?c=1&amp;r=1234#end\">Refresh</a>"));
+        assert!(h.contains("pageYOffset"), "earlier messages being read are not scrolled away");
+        assert!(!h.contains("http-equiv=\"refresh\""), "without script a conversation does not reload over typing");
+        assert_eq!(parse_query("c=1&r=1234"), Query { chat: Some(1), before: None });
+    }
+
+    #[test]
+    fn the_list_reloads_with_or_without_script() {
+        let h = render(&snapshot(vec![]), "", None, None, 1000);
+        assert!(h.contains("location.replace(\"/lite?r=\"+new Date().getTime()+\"\")"));
+        assert!(h.contains("<noscript><meta http-equiv=\"refresh\" content=\"60; url=/lite\"></noscript>"));
     }
 
     #[test]
