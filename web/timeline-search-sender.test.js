@@ -7,7 +7,7 @@ const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 test('header search was removed while the chat conversation search remains',()=>{
  assert.doesNotMatch(app,/\$\('trackSearch'\)/);
  assert.doesNotMatch(html,/id="trackSearch"/);
- assert.match(html,/id="search" type="search" aria-label="Search conversations"/);
+ assert.match(html,/id="chatSidebarSearch" type="search" aria-label="Search chats and devices"/);
 });
 test('message sender is rendered as a separately shaded element',()=>{
  assert.match(app,/function renderTimelineClipContent\(/);

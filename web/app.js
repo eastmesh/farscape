@@ -850,39 +850,9 @@ function destinationEntries() {
 function destinationLabel(entry) {
   return entry.kind==='channel'?entry.name:`${entry.kind==='room'?'Room':'Companion'} · ${entry.name}`;
 }
+// The timeline's destination list. (Chat lists its conversations in the side panel, on phones in the full-screen
+// Conversations view.)
 function sidebar() {
-  const query = $('search').value.trim().toLowerCase();
-  const entries=destinationEntries().filter(entry=>destinationLabel(entry).toLowerCase().includes(query));
-  const groups={channel:[],room:[],dm:[]};
-  entries.forEach(entry=>(groups[entry.kind] ||= []).push(entry));
-  const recent=entries.map(entry=>({entry,time:newestTime(entry.id)})).filter(item=>Number.isFinite(item.time)).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,8).map(item=>item.entry);
-  const focused=document.activeElement;
-  const focusedResult=focused?.dataset?.pickerGroup ? {...focused.dataset} : null;
-  let replacement=null;
-  const children=[];
-  // Your track groups come after Recent, each listing its chats (a group whose name matches lists them all).
-  const trackGroupLists=trackGroups.map(group=>{
-    const members=destinationEntries().filter(entry=>trackGroupOf(trackKey(entry.kind,entry.id))===group.id);
-    const label=group.emoji?`${group.emoji} ${group.name}`:group.name;
-    return [`group:${group.id}`,label,label.toLowerCase().includes(query)?members:members.filter(entry=>destinationLabel(entry).toLowerCase().includes(query))];
-  });
-  const lists={recent,...groups,...Object.fromEntries(trackGroupLists.map(([kind,,items])=>[kind,items]))};
-  for(const [kind,label] of [['recent','Recent'],...trackGroupLists.map(([kind,label])=>[kind,label]),['channel','Channels'],['room','Rooms'],['dm','Companions']]) {
-    const items=lists[kind]||[];
-    if(!items.length) continue;
-    children.push(element('h2',label));
-    for(const entry of items) {
-      const b=element('button',destinationLabel(entry));
-      b.dataset.kind=entry.kind;b.dataset.destination=String(entry.id);b.dataset.pickerGroup=kind;
-      if(focusedResult && focusedResult.pickerGroup===kind && focusedResult.kind===entry.kind && focusedResult.destination===String(entry.id)) replacement=b;
-      b.setAttribute('aria-pressed',String(entry.id===activeChannel));
-      if(chatIsMuted(entry.id))b.append(' ',mutedIcon());
-      const unread=chatUnreadCount(entry.id);if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);b.append(' ',badge);}
-      b.onclick=()=>{ openConversation(entry.id); if($('chatPickerDialog').open) $('chatPickerDialog').close(); };children.push(b);
-    }
-  }
-  $('conversations').replaceChildren(...(children.length?children:[element('p','No conversations found.','muted')]));
-  if(replacement) replacement.focus();
   for(const target of [$('timelineChatTarget')].filter(Boolean)) {
     const current=$('timelineChatDialog')?.open ? target.value : String(activeChannel);
     target.replaceChildren(element('option','Choose a destination…'));
@@ -2483,7 +2453,7 @@ $('collapseToolbar').onclick=()=>{
   syncCollapseControlPlacement();
 };
 $('chatMute').onclick=()=>{const id=channel();if(id!=null)setChatMuted(id,!chatIsMuted(id));};
-$('chatPickerOpen').onclick = () => { sidebar(); $('chatPickerDialog').showModal(); $('search').focus(); };
+$('chatPickerOpen').onclick = openChatPicker;
 $('chatPickerClose').onclick = () => $('chatPickerDialog').close();
 $('timelineNewChat').onclick = () => { sidebar(); if(!addingContact) setAddContactStatus(''); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
 $('timelineChatCancel').onclick = () => $('timelineChatDialog').close();
@@ -2536,7 +2506,6 @@ $('addContactForm').onsubmit = async e => {
   } catch(err) { setAddContactStatus(err.message || 'Could not add the contact.',true); }
   finally { addingContact=false; $('addContactSubmit').disabled=false; }
 };
-$('search').oninput = sidebar;
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; markMessageLength($('draft'),channel(),$('draft').value); };
 function syncByteNotice() {
   if(!live) return;
@@ -4229,7 +4198,28 @@ try{const saved=JSON.parse(localStorage.getItem(CHAT_SIDE_COLLAPSED_KEY)||'[]');
 function sanitizeChatSideHidden(value){return Array.isArray(value)?value.filter(id=>CHAT_SIDE_SECTIONS.some(([key])=>key===id)):[];}
 try{chatSideHidden=new Set(sanitizeChatSideHidden(JSON.parse(localStorage.getItem(CHAT_SIDE_HIDDEN_STORAGE)||'[]')));}catch{}
 try{const saved=localStorage.getItem(CHAT_SIDE_SORT_STORAGE);if(CHAT_SIDE_SORTS.includes(saved))chatSideSort=saved;}catch{}
-function chatSidePanelShown(){return mode==='chat' && !!chatSidePanelQuery?.matches;}
+function chatSidePanelShown(){return mode==='chat' && (!!chatSidePanelQuery?.matches || !!$('chatPickerDialog')?.open);}
+// Phones and small windows have no room beside the chat, so the same panel (search, filter and sections by type)
+// moves into the full-screen Conversations view instead.
+function placeChatSidebar(){
+  const side=$('chatSidebar'),dialog=$('chatPickerDialog'),wide=!!chatSidePanelQuery?.matches;
+  if(wide){
+    if(dialog.open)dialog.close();
+    if(side.parentElement!==$('chat'))$('chat').insertBefore(side,$('chat').querySelector('.conversation'));
+  } else if(side.parentElement!==dialog)dialog.append(side);
+}
+function openChatPicker(){
+  placeChatSidebar();
+  const dialog=$('chatPickerDialog');if(dialog.open)return;
+  dialog.showModal();chatSideSignature='';renderChatSidePanel();
+  // Start at the top, with the current chat in view if it is listed there.
+  $('chatSidebarList').scrollTop=0;
+  $('chatSidebarList').querySelector('.side-row[aria-pressed=true]')?.scrollIntoView?.({block:'nearest'});
+  // Focusing the search would raise the keyboard over the list on a phone; there, start on the close button instead.
+  (matchMedia('(pointer:coarse)').matches?$('chatPickerClose'):$('chatSidebarSearch')).focus();
+}
+// Choosing a chat from the full-screen list returns to it.
+function closeChatPicker(){if($('chatPickerDialog').open)$('chatPickerDialog').close();}
 async function loadSideDevices(force=false){
   if(!live || sideDevicesLoading || (!force && Date.now()-sideDevicesAt<10000))return;
   sideDevicesLoading=true;sideDevicesAt=Date.now();
@@ -4344,7 +4334,7 @@ function renderChatSidePanel(){
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
   const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
     name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
-    sub,onclick:()=>openConversation(entry.id)});
+    sub,onclick:()=>{openConversation(entry.id);closeChatPicker();}});
   const sections=[];
   for(const [id,label] of CHAT_SIDE_SECTIONS){
     if(chatSideHidden.has(id))continue;
@@ -4374,7 +4364,7 @@ function renderChatSidePanel(){
         return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
           color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),
           hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
-          onclick:chattable?()=>openConversation(d.id):()=>openDeviceInContacts(d)});
+          onclick:chattable?()=>{openConversation(d.id);closeChatPicker();}:()=>{closeChatPicker();openDeviceInContacts(d);}});
       });
       const noun=label.toLowerCase();
       sections.push(sideSection(id,label,rows,query?`No ${noun} match.`:live?`No ${noun} on the radio.`:`Connect a radio to see its ${noun}.`));
@@ -4405,7 +4395,8 @@ $('chatSidebarSort').onchange=()=>{
   renderChatSidePanel();
 };
 syncChatSideFilters();
-chatSidePanelQuery?.addEventListener?.('change',()=>{chatSideSignature='';renderChatSidePanel();});
+chatSidePanelQuery?.addEventListener?.('change',()=>{placeChatSidebar();chatSideSignature='';renderChatSidePanel();});
+placeChatSidebar();
 setInterval(()=>{if(chatSidePanelShown()&&!document.hidden)loadSideDevices();},10000);
 renderChatSide=renderChatSidePanel;renderChatSidePanel();
 // Chat: the empty space either side of the centred chat glows in the colour of the conversation a message arrived in.
