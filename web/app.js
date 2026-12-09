@@ -946,7 +946,8 @@ function contactNameError(name) {
 }
 // Message text with its links made live: web links open in a new tab, and MeshCore invitations and contact cards open
 // a dialog to review them. Taps and double-clicks on a link do not reach the message under it.
-const MESSAGE_LINK_PATTERN=/meshcore:\/\/(?:(?:channel|contact)\/add\?[^\s<>"']+|[0-9a-f]{200,512}(?![0-9a-z]))|https?:\/\/[^\s<>"']+/gi;
+// A #name starting with a letter is a hashtag channel: it opens that chat, or the radio's channel list to add it.
+const MESSAGE_LINK_PATTERN=/meshcore:\/\/(?:(?:channel|contact)\/add\?[^\s<>"']+|[0-9a-f]{200,512}(?![0-9a-z]))|https?:\/\/[^\s<>"']+|#[a-z][a-z0-9_-]*/gi;
 // A link ends before closing punctuation, keeping a closing bracket that has its opening one inside the link.
 function trimMessageLink(link) {
   for(;;) {
@@ -976,6 +977,15 @@ function renderInviteText(target,text) {
       const a=document.createElement('a');a.className='message-link';a.href=href;a.target='_blank';a.rel='noopener noreferrer';a.textContent=link;
       guardMessageLink(a);target.append(a);last=pattern.lastIndex;continue;
     }
+    if(link.startsWith('#')) {
+      if(utf8Length(link)>31) continue;
+      pattern.lastIndex=match.index+link.length;
+      target.append(document.createTextNode(text.slice(last,match.index)));
+      const button=document.createElement('button');button.type='button';button.className='meshcore-invite-link channel-tag-link';button.textContent=link;
+      button.title=`Open or add the ${link} channel`;
+      guardMessageLink(button);button.addEventListener('click',()=>openChannelLink(link));
+      target.append(button);last=pattern.lastIndex;continue;
+    }
     const parsed=parseMeshcoreInvite(link);if(!parsed) continue;
     pattern.lastIndex=match.index+link.length;
     target.append(document.createTextNode(text.slice(last,match.index)));
@@ -985,6 +995,16 @@ function renderInviteText(target,text) {
     target.append(button);last=pattern.lastIndex;
   }
   target.append(document.createTextNode(text.slice(last)));
+}
+// A #channel link opens the chat when the radio already has that channel; otherwise Settings → Advanced → Channels
+// opens with the free slot's name filled in, ready to add (the radio derives a #name's key from the name).
+let pendingChannelLink='';
+function openChannelLink(name) {
+  const wanted=name.toLowerCase(),id=channels.findIndex(n=>typeof n==='string'&&n.toLowerCase()===wanted);
+  if($('messageZoomDialog').open)closeMessageZoom();
+  if(id>=0){if(mode==='chat')openConversation(id);else showConversationTrack(id);return;}
+  pendingChannelLink=name;settingsSignature='';
+  $('radioButton').onclick();selectSettingsPage('advanced');
 }
 let inviteDialogLink='';
 function openInviteDialog(invite,parsed) {
@@ -2535,7 +2555,7 @@ $('addContactForm').onsubmit = async e => {
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; markMessageLength($('draft'),channel(),$('draft').value); };
 function syncByteNotice() {
   if(!live) return;
-  $('demoNotice').textContent=radioReady ? `Messages over ${messageByteLimit(channel())} UTF-8 bytes are sent in parts` : 'Connect a companion to send and receive.';
+  $('demoNotice').textContent=radioReady ? '' : 'Connect a companion to send and receive.';
 }
 let composerSending = false;
 $('composer').onsubmit = async e => {
@@ -5257,7 +5277,8 @@ async function loadSettings() {
     const hops=cfg.autoadd?field(node,'Maximum hops (0 = unlimited)',cfg.autoadd[1],'number'):null;
     run(node,'Save preferences','preferences',()=>({manual:+m.checked,share:+l.checked,acks:+a.checked,basic:+modes[0].value,location:+modes[1].value,sensor:+modes[2].value,config:types.reduce((v,e,i)=>v|(+e.checked<<i),0),hops:hops?.valueAsNumber}));
   }
-  const ch=group('Channels');
+  const ch=group('Channels'),channelLink=pendingChannelLink;let channelLinkButton=null;
+  if(channelLink){pendingChannelLink='';ch.open=true;if(cfg.free===null)ch.append(element('p',`No free channel slot for ${channelLink}: remove a channel first.`,'muted'));}
   for(const [slot,name] of [...cfg.channels,...(cfg.free===null?[]:[[cfg.free,'']])]){
     const row=element('div','','channel-slot');row.dataset.shortcutScope=`Channels:slot:${slot}`;ch.append(row);
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
@@ -5266,7 +5287,9 @@ async function loadSettings() {
       button(row,'Remove from radio',async()=>{const answer=await confirmRemoval({title:`Remove ${name}?`,text:`${name} is removed from the radio; you can add it again with its key or #name.`,history:'Also delete its message history from this service'});if(answer) await queue('channel',{slot,remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});});}
     // Keep a slot's buttons together beside its fields instead of wrapping under the name.
     const actions=element('div','','channel-slot-actions');actions.append(...row.querySelectorAll(':scope>button'));row.append(actions);
+    if(channelLink&&!name&&slot===cfg.free){n.value=channelLink;n.dataset.edited='1';channelLinkButton=actions.querySelector('button');}
   }
+  if(channelLink){const target=channelLinkButton||ch;setTimeout(()=>{target.scrollIntoView?.({block:'center'});channelLinkButton?.focus();},0);}
   if(cfg.custom.length){const custom=group('Sensor settings');for(const [name,value] of cfg.custom){const fieldValue=field(custom,name,value);run(custom,'Save '+name,'custom',()=>({name,value:fieldValue.value}));}}
   const identity=group('Identity (private key)'); identity.append(element('p','Anyone who obtains this key can impersonate your node. This LAN connection is not encrypted.'));
   const imported=field(identity,'Import key','','password');

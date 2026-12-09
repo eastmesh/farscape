@@ -4,7 +4,7 @@ const source=fs.readFileSync(__dirname+'/app.js','utf8');
 function harness(){
  const nodes={};for(const id of ['inviteDialog','inviteName','inviteType','inviteOpen','inviteCancel','inviteAdd','timelineNewChat','addContactKey','addContactSubmit'])nodes[id]={textContent:'',showModal(){this.open=true},close(){this.open=false},focus(){},setAttribute(k,v){this[k]=v},removeAttribute(k){delete this[k]},addEventListener(){}};
  const document={createTextNode:text=>({textContent:text}),createElement:tag=>({tag,addEventListener(type,fn){(this.listeners??={})[type]=fn},append(){}})};
- const ctx={document,URL,URLSearchParams,TextEncoder,TextDecoder,$:id=>nodes[id]};vm.createContext(ctx);
+ const ctx={document,URL,URLSearchParams,TextEncoder,TextDecoder,$:id=>nodes[id],utf8Length:t=>new TextEncoder().encode(String(t)).length};vm.createContext(ctx);
  vm.runInContext(source.slice(source.indexOf('function parseContactCard('),source.indexOf('// END MESHCORE INVITES')),ctx);
  return {ctx,nodes};
 }
@@ -38,6 +38,20 @@ test('a business card is read for its key, name and type, and offered as a conta
  assert.equal(nodes.inviteDialog.open,true);assert.equal(nodes.inviteAdd.hidden,false,'contacts can be added here');assert.equal(nodes.inviteName.textContent,'Ann');
  const channel=render(ctx,'meshcore://channel/add?name=Ops&secret='+'a'.repeat(32)).find(p=>p.tag==='button');
  channel.listeners.click();assert.equal(nodes.inviteAdd.hidden,true,'channels are only handed to the app');
+});
+test('#channel names become links that open the chat, or Settings with the name ready to add',()=>{
+ const {ctx,nodes}=harness();
+ const calls=[];nodes.messageZoomDialog={open:false};nodes.radioButton={onclick(){calls.push('settings')}};
+ Object.assign(ctx,{channels:['Public','#EastMesh'],mode:'chat',settingsSignature:'x',openConversation:id=>calls.push(['chat',id]),showConversationTrack:id=>calls.push(['track',id]),selectSettingsPage:page=>calls.push(page),closeMessageZoom(){}});
+ const parts=render(ctx,'join #eastmesh, or (#new-one).'),links=parts.filter(p=>p.tag==='button');
+ assert.deepEqual(links.map(b=>b.textContent),['#eastmesh','#new-one'],'trailing punctuation stays outside');
+ assert.equal(parts[parts.indexOf(links[0])+1].textContent,', or (');
+ for(const type of ['pointerdown','dblclick','click'])assert.ok(links[0].listeners[type]);
+ links[0].listeners.click();assert.deepEqual(calls,[['chat',1]],'a channel already on the radio opens its chat');
+ vm.runInContext("mode='timeline'",ctx);calls.length=0;links[0].listeners.click();assert.deepEqual(calls,[['track',1]]);
+ calls.length=0;links[1].listeners.click();
+ assert.deepEqual(calls,['settings','advanced']);assert.equal(vm.runInContext('pendingChannelLink',ctx),'#new-one');
+ for(const text of ['issue #1','a#b','https://example.com/#top','#'+'x'.repeat(31)])assert.ok(!render(ctx,text).some(p=>p.tag==='button'),text);
 });
 test('hovering a message in a group bar shows only the message tooltip',()=>{
  const app=source,tip={hidden:true,style:{},offsetWidth:100,offsetHeight:30,parentNode:null,classList:new Set()};tip.classList.remove=tip.classList.delete;
