@@ -455,7 +455,7 @@ try {
 } catch {}
 // Switches for newer features (Settings → Appearance, Messages, Timeline and Clocks). Sender colours and the colour picker keep their own beside their
 // code. These are declared before the settings page wires them up.
-let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false,chatArrivalAnimation=true,chatSideGlow=true;
+let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false,chatArrivalAnimation=true,chatSideGlow=true,chatCentredBubbles=true;
 try {
   tooltipFade=localStorage.getItem('tooltipFade')!=='off';
   largeBubblesOnly=localStorage.getItem('largeBubblesOnly')==='on';
@@ -467,6 +467,7 @@ try {
   chatTrackBackground=localStorage.getItem('chatTrackBackground')==='on';
   chatArrivalAnimation=localStorage.getItem('chatArrivalAnimation')!=='off';
   chatSideGlow=localStorage.getItem('chatSideGlow')!=='off';
+  chatCentredBubbles=localStorage.getItem('chatCentredBubbles')!=='off';
 } catch {}
 try {
   const saved=storedAppearance(localStorage.getItem('themeStyle'),localStorage.getItem('colorScheme'),localStorage.getItem('themeChoice'));
@@ -5112,7 +5113,7 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
-  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
+  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
@@ -5332,12 +5333,15 @@ const featureSwitches={
   chatTrackBackground:{get:()=>chatTrackBackground,set:v=>{chatTrackBackground=v;document.documentElement.dataset.chatTrackBackground=v?'on':'off';if(mode==='chat')chat();}},
   chatArrivalAnimation:{get:()=>chatArrivalAnimation,set:v=>{chatArrivalAnimation=v;}},
   chatSideGlow:{get:()=>chatSideGlow,set:v=>{chatSideGlow=v;if(!v)hideChatGlow();}},
+  chatCentredBubbles:{get:()=>chatCentredBubbles,set:v=>{chatCentredBubbles=v;document.documentElement.dataset.chatCentredBubbles=v?'on':'off';}},
 };
 document.documentElement.dataset.headerClockPhones=headerClockPhones?'on':'off';
 // Chat can take the timeline's sender colours for its bubbles and its track colour for its background; CSS reads these.
 document.documentElement.dataset.chatBubbleColors=chatBubbleColors?'on':'off';
 document.documentElement.dataset.chatTrackBackground=chatTrackBackground?'on':'off';
-for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground'],['chatArrivalAnimation','chatArrivalAnimation'],['chatSideGlow','chatSideGlow']]) {
+// Chat's bubbles sit in the middle of the column (on by default) or at its sides: yours on the right, others' on the left.
+document.documentElement.dataset.chatCentredBubbles=chatCentredBubbles?'on':'off';
+for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground'],['chatCentredBubbles','chatCentredBubbles'],['chatArrivalAnimation','chatArrivalAnimation'],['chatSideGlow','chatSideGlow']]) {
   const control=$(id),feature=featureSwitches[id];
   control.checked=feature.get();
   control.onchange=()=>{try{localStorage.setItem(key,control.checked?'on':'off');}catch{}feature.set(control.checked);};

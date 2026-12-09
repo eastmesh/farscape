@@ -65,3 +65,11 @@ test('holding a chat message opens the copy, reply and favourite actions; Reply 
  ctx.replyInChat([0,1,'Ann','hi']);assert.equal(drafts[0],'@[Ann] hello','the mention goes before what was typed');assert.deepEqual(focused,['draft']);
  assert.match(app,/if\(mode==='chat'\)\{replyInChat\(message\);return;\}/);
 });
+
+test('Chat centres its messages by default, as a saved option that turns off',()=>{
+ assert.match(html,/<input id="chatCentredBubbles" type="checkbox" checked> Centre messages in the chat column<\/label>/);
+ assert.match(html,/html\[data-chat-centred-bubbles="on"\] #messages article\{margin-left:auto;margin-right:auto\}/);
+ assert.match(app,/chatCentredBubbles=localStorage\.getItem\('chatCentredBubbles'\)!=='off';/,'on unless turned off');
+ assert.match(app,/\['chatCentredBubbles','chatCentredBubbles'\]/,'the checkbox saves it');
+ assert.match(app,/'chatSideGlow','chatCentredBubbles',/,'profiles carry it');
+});

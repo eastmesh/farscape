@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Chat's messages sit in the middle of the column. Settings → Messages → **Centre messages in the chat column** turns this off, to put yours on the right and everyone else's on the left as before. It is saved in profiles.
 - Tracks can be dragged into and out of groups on the timeline: drag a track's handle among a group's tracks (or onto the lower half of its bar, which is outlined) to add it, or beside an ungrouped track to take it out.
 - Holding a message in Chat (or right-clicking it) brings up Copy, Reply and Favourite, as on the timeline. Reply starts the message box with the sender's mention.
 - **W** hides or shows the timeline's toolbar, and **Q** the header (in Chat too). Both can be changed in Settings → Shortcuts.
