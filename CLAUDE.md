@@ -21,6 +21,7 @@ through `web/compat.js` (see "Browser support" in README.md). When adding or cha
 ## Tests
 
 - Web: `cd web && node --test *.test.js`
+- Root tests (also read `web/app.js`): `node --test tests/*.test.js`
 - Rust: `cargo test`
 
 Many web tests run a slice of `web/app.js` in a `vm` sandbox; a new global the slice reads must be
