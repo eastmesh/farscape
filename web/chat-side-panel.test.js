@@ -217,7 +217,7 @@ test('polls do not redraw the panel while it is being scrolled, but your own cha
 test('the chat message box can be dragged up the column, leaving empty space below, and stays where it was left', () => {
   assert.match(html, /<div id="chatComposer"><div id="chatComposerHandle" role="slider" tabindex="0" aria-orientation="vertical"/);
   assert.match(html, /#chatComposerHandle\{[^}]*cursor:ns-resize;touch-action:none/);
-  assert.match(app, /'farscape\.chat-muted\.v1',CHAT_COMPOSER_LIFT_STORAGE\];/, 'saved in profiles');
+  assert.match(app, /'farscape\.chat-muted\.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'\];/, 'saved in profiles');
   const code = app.slice(app.indexOf("const CHAT_COMPOSER_LIFT_STORAGE="), app.indexOf('{\n  const handle=$(\'chatComposerHandle\')'));
   const store = {}, attrs = {};
   const host = {style: {marginBottom: ''}, getClientRects: () => [1]};
@@ -236,4 +236,14 @@ test('the chat message box can be dragged up the column, leaving empty space bel
   ctx.setChatComposerLift(-50);
   assert.equal(host.style.marginBottom, '', 'down to the bottom and no further');
   assert.equal(attrs['aria-valuetext'], 'At the bottom');
+});
+
+test('Chat has a text size setting that scales its messages and message box', () => {
+  assert.match(html, /<label class="field-setting" for="chatTextSize"><span>Chat text size<\/span><select id="chatTextSize">/);
+  assert.match(html, /#messages article\{font-size:calc\(16px \* var\(--chat-text-scale,1\)\)\}/);
+  assert.match(html, /#chatComposer #draft\{font-size:calc\(16px \* var\(--chat-text-scale,1\)\)\}/);
+  assert.match(html, /@media\(pointer:coarse\)\{#chatComposer #draft\{font-size:max\(16px,/, 'never below 16px on touch screens, where iOS would zoom in');
+  const code = app.slice(app.indexOf('const CHAT_TEXT_SIZES='), app.indexOf('let chatTextSize='));
+  const ctx = {}; vm.createContext(ctx); vm.runInContext(code + ';this.s=sanitizeChatTextSize;', ctx);
+  assert.equal(ctx.s('150'), 150); assert.equal(ctx.s('37'), 100); assert.equal(ctx.s(null), 100);
 });

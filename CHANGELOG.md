@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Settings → Messages → **Chat text size** makes Chat's messages and message box smaller or larger (85% to 200%). It is remembered and saved in profiles.
 - Chat's message box can be moved up the column: drag the grip above it (or focus it and use the arrow keys), and the space below it is left empty. Where you leave it is remembered (as a share of the column, so it suits other screens) and saved in profiles; double-click or double-tap the grip to put it back at the bottom.
 - Fixed an empty strip at the bottom of Chat on phones.
 - Swiping an enlarged message sideways brings the next (or previous) message in behind it as you drag, growing and fading in as far as you have dragged; let go and it settles into place as the old one flies off, or slides back out if you didn't swipe far enough.

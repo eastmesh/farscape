@@ -4580,6 +4580,23 @@ function setChatComposerLift(px,save=true){
   addEventListener('resize',applyChatComposerLift);
 }
 syncChatComposerLift=applyChatComposerLift;applyChatComposerLift();
+// Chat's text size (Settings → Messages): scales the messages and Chat's message box, as a percentage.
+const CHAT_TEXT_SIZES=[85,100,115,130,150,175,200];
+function sanitizeChatTextSize(value){const size=Number(value);return CHAT_TEXT_SIZES.includes(size)?size:100;}
+let chatTextSize=100;
+try{chatTextSize=sanitizeChatTextSize(localStorage.getItem('chatTextSize')??100);}catch{}
+function applyChatTextSize(){
+  document.documentElement.style.setProperty('--chat-text-scale',String(chatTextSize/100));
+  $('chatTextSize').value=String(chatTextSize);
+}
+$('chatTextSize').onchange=()=>{
+  const log=$('messages'),atBottom=log.scrollHeight-log.clientHeight-log.scrollTop<4;
+  chatTextSize=sanitizeChatTextSize($('chatTextSize').value);
+  try{localStorage.setItem('chatTextSize',String(chatTextSize));}catch{}
+  applyChatTextSize();applyChatComposerLift();
+  if(atBottom)log.scrollTop=log.scrollHeight;
+};
+applyChatTextSize();
 // "Select all" ticks every row it covers, or clears them when they are all ticked already.
 function selectAllRows(set,keys,on){for(const k of keys){if(on)set.add(k);else set.delete(k);}renderContacts();}
 $('contactsSelectAll').onchange=()=>selectAllRows(contactSelection,contactsShown.map(c=>c.key),$('contactsSelectAll').checked);
@@ -4935,7 +4952,7 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
-  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE];
+  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
