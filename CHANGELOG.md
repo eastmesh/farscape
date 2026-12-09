@@ -9,6 +9,9 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- The time ruler can show day and night: Settings → Display → Show day and night on the time ruler. It turns light by day and dark by night, dusky at dawn and dusk, with a sun at midday and a moon at midnight, and its times stay readable over it.
+- The ruler's buttons and the playback clock no longer overlap on small phones. With the toolbar collapsed and the clock on the ruler, the clock could cover the buttons on phones 375 pixels wide or narrower, and push the live button off the screen with the header collapsed too. The zoom slider and buttons take a little less room there.
+- The time range (10m, 24h) now sits under the zoom slider, without making the ruler taller, which leaves the slider more width.
 - The clock in the header shows hours and minutes, without seconds, and is hidden on phones, where the playback clock already shows the time.
 - AM and PM on the playback clock are drawn at half height, like the milliseconds, in every clock face: in segments on the seven-segment clock and in LEDs on the LED clock, instead of full-size plain text that didn't match.
 - Colour settings open a picker of the page's own in every browser, straight away: a colour square, a hue bar, a hex box, preset swatches and your recent colours. Safari had started showing a box of swatches first. System picker… still opens the browser's own picker.

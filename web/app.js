@@ -454,7 +454,7 @@ function playheadClockText(t) {
 function playheadSmallParts(text,milliseconds) {
   const parts=[];
   const fraction=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
-  if(fraction) parts.push({start:fraction.index,end:fraction.index+3,className:'playhead-milliseconds'});
+  if(fraction) parts.push({start:fraction.index,end:fraction.index+fraction[0].length,className:'playhead-milliseconds'});
   const period=text.match(/\s*\p{Letter}[\p{Letter}.]*/u);
   if(period) parts.push({start:period.index,end:period.index+period[0].length,className:'playhead-meridiem'});
   return parts.sort((a,b)=>a.start-b.start);
@@ -1427,9 +1427,86 @@ function rulerTickStep(width) {
   const raw=span/desired;
   return [1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400].find(n=>n>=raw);
 }
+// Day and night on the time ruler (Settings → Display → Time format). The ruler's sky follows the time of day on
+// the clock the ruler shows (local time when live; the sample timeline's own day otherwise): dark at midnight, light at
+// midday, dusky in between, with a sun at each midday and a moon at each midnight. The sky is a band laid out in time
+// like the ticks, drawn when the ticks are and only moved while the timeline pans or plays.
+let rulerDayNight=false;
+try { rulerDayNight=localStorage.getItem('rulerDayNight')==='on'; } catch {}
+function rulerDayStart(t) {
+  if(!live) return t-(((14*3600+t)%86400)+86400)%86400;
+  const d=new Date(t*1000);return new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()/1000;
+}
+function rulerNextDayStart(dayStart) {
+  if(!live) return dayStart+86400;
+  const d=new Date(dayStart*1000);return new Date(d.getFullYear(),d.getMonth(),d.getDate()+1).getTime()/1000;
+}
+// 0 at midnight, 1 at midday, following the sun's height through the day.
+function rulerDaylight(t) {
+  const from=rulerDayStart(t),length=rulerNextDayStart(from)-from;
+  return (1-Math.cos(2*Math.PI*(t-from)/length))/2;
+}
+const RULER_NIGHT=[16,24,52],RULER_DUSK=[132,86,120],RULER_DAY=[176,214,242];
+function rulerSkyRgb(light) {
+  const [from,to,f]=light<.5?[RULER_NIGHT,RULER_DUSK,light*2]:[RULER_DUSK,RULER_DAY,light*2-1];
+  return from.map((v,i)=>Math.round(v+(to[i]-v)*f));
+}
+function rulerSkyIcon(kind) {
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+  const path=document.createElementNS(ns,'path');
+  path.setAttribute('d',kind==='sun'
+    ?'M12 7a5 5 0 1 0 0 10a5 5 0 1 0 0-10Z M12 1v3 M12 20v3 M1 12h3 M20 12h3 M4.2 4.2l2.1 2.1 M17.7 17.7l2.1 2.1 M4.2 19.8l2.1-2.1 M17.7 6.3l2.1-2.1'
+    :'M15.5 3.2A9 9 0 1 0 20.8 15 7 7 0 0 1 15.5 3.2Z');
+  svg.append(path);return svg;
+}
+function renderRulerSky(lane,from,to) {
+  let sky=lane.querySelector(':scope>.ruler-sky');
+  if(!rulerDayNight){sky?.remove();return;}
+  if(!sky){sky=element('div','','ruler-sky');sky.setAttribute('aria-hidden','true');sky.append(element('div','','ruler-sky-band'));lane.prepend(sky);}
+  const band=sky.firstChild,length=to-from,sample=length<=2*86400?1800:length/96,stops=[];
+  for(let t=from;;t=Math.min(to,t+sample)){
+    const [r,g,b]=rulerSkyRgb(rulerDaylight(t));
+    stops.push(`rgb(${r},${g},${b}) ${((t-from)/length*100).toFixed(3)}%`);
+    if(t>=to)break;
+  }
+  band.dataset.skyFrom=String(from);band.dataset.skyTo=String(to);
+  band.style.backgroundImage=`linear-gradient(to right,${stops.join(',')})`;
+  // A sun at each midday and a moon at each midnight in the band.
+  const icons=new Map([...sky.querySelectorAll('[data-sky-time]')].map(icon=>[icon.dataset.skyTime+icon.dataset.sky,icon]));
+  for(let day=rulerDayStart(from);day<=to;day=rulerNextDayStart(day)){
+    const midday=(day+rulerNextDayStart(day))/2;
+    for(const [kind,t] of [['moon',day],['sun',midday]]){
+      if(t<from||t>to)continue;
+      let icon=icons.get(t+kind);icons.delete(t+kind);
+      if(!icon){icon=element('span','',`ruler-sky-icon ruler-${kind}`);icon.dataset.sky=kind;icon.dataset.skyTime=String(t);icon.title=kind==='sun'?'Midday':'Midnight';icon.append(rulerSkyIcon(kind));sky.append(icon);}
+    }
+  }
+  for(const icon of icons.values())icon.remove();
+}
+// Tick labels and marks over the sky take the ink that reads on it at their time.
+function rulerTickInk(tick) {
+  if(!rulerDayNight){if(tick.style.color)tick.style.color='';return;}
+  const ink=readableInk(...rulerSkyRgb(rulerDaylight(Number(tick.dataset.tickTime))));
+  if(tick.style.color!==ink)tick.style.color=ink;
+}
+function positionRulerSky(lane,at,width) {
+  const sky=lane.querySelector(':scope>.ruler-sky');if(!sky||!width)return;
+  const band=sky.firstChild,from=Number(band.dataset.skyFrom),to=Number(band.dataset.skyTo);
+  const left=`${(from-at)/span*width}px`,bandWidth=`${(to-from)/span*width}px`;
+  if(band.style.left!==left)band.style.left=left;
+  if(band.style.width!==bandWidth)band.style.width=bandWidth;
+  for(const icon of sky.querySelectorAll('[data-sky-time]')){
+    const fraction=(Number(icon.dataset.skyTime)-at)/span,position=`${fraction*width}px`,hidden=fraction<-.1||fraction>1.1;
+    if(icon.style.left!==position)icon.style.left=position;
+    if(icon.hidden!==hidden)icon.hidden=hidden;
+  }
+}
 function renderRulerTicks(lane,at=start) {
   const step=rulerTickStep(lane.clientWidth),base=Math.floor(at/step)*step;
   lane.dataset.tickBase=String(base);lane.dataset.tickStep=String(step);lane.dataset.tickSpan=String(span);lane.dataset.tickTimeFormat=timeFormat;
+  lane.dataset.tickDayNight=rulerDayNight?'on':'off';
+  renderRulerSky(lane,base-step,base+span+2*step);
   const existing=new Map([...lane.querySelectorAll('[data-tick-time]')].map(tick=>[tick.dataset.tickTime,tick]));
   for(let t=base;t<=at+span+step;t+=step) {
     for(let part=0;part<4;part++) {
@@ -1442,6 +1519,7 @@ function renderRulerTicks(lane,at=start) {
         if(part) tick.setAttribute('aria-hidden','true');
         lane.append(tick);
       }else if(!part){const label=tickLabel(tickTime);if(tick.textContent!==label)tick.textContent=label;}
+      rulerTickInk(tick);
       existing.delete(key);
     }
   }
@@ -1453,7 +1531,7 @@ function renderRulerTicks(lane,at=start) {
 }
 function syncRulerTicks(lane,at=start) {
   const step=rulerTickStep(lane.clientWidth),base=Math.floor(at/step)*step;
-  if(Number(lane.dataset.tickBase)!==base || Number(lane.dataset.tickStep)!==step || Number(lane.dataset.tickSpan)!==span || lane.dataset.tickTimeFormat!==timeFormat || !!lane.querySelector('.now-marker')!==liveTrack) renderRulerTicks(lane,at);
+  if(Number(lane.dataset.tickBase)!==base || Number(lane.dataset.tickStep)!==step || Number(lane.dataset.tickSpan)!==span || lane.dataset.tickTimeFormat!==timeFormat || !!lane.querySelector('.now-marker')!==liveTrack || lane.dataset.tickDayNight!==(rulerDayNight?'on':'off')) renderRulerTicks(lane,at);
   else positionRulerTicks(lane,at);
 }
 function timelineGridGeometry(start,span,width,step) {
@@ -1472,6 +1550,7 @@ function positionRulerTicks(lane,at=start) {
     if(board.style.getPropertyValue?.('--timeline-grid-spacing')!==gridSpacing) board.style.setProperty('--timeline-grid-spacing',gridSpacing);
     if(board.style.getPropertyValue?.('--timeline-grid-offset')!==gridOffset) board.style.setProperty('--timeline-grid-offset',gridOffset);
   }
+  positionRulerSky(lane,at,width);
   for(const tick of lane.querySelectorAll('[data-tick-time]')) {
     const tickTime=Number(tick.dataset.tickTime),fraction=(tickTime-at)/span;
     const left=liveTrack?`${rulerPixelPosition(fraction*width,pixelRatio,true)}px`:`${fraction*100}%`;
@@ -2745,8 +2824,9 @@ function positionRulerClock(host=$('board').querySelector('.ruler-collapse-contr
   const natural=rulerClockSlot.offsetWidth,left=boardBox.left+board.clientLeft-timelineBox.left,width=board.clientWidth;
   const controls=[host,board.querySelector('.ruler-zoom')].filter(Boolean).map(el=>el.getBoundingClientRect().right-timelineBox.left);
   const floor=controls.length?Math.max(left,...controls)+6:left+4,ceiling=left+width-4;
-  // Narrow screens: shrink the clock to the room beside the ruler controls rather than cover them.
-  const scale=natural>0?Math.max(.6,Math.min(1,(ceiling-floor)/natural)):1,half=natural*scale/2;
+  // Narrow screens: shrink the clock to the room beside the ruler controls rather than cover them (to half size, which
+  // the narrowest phones with every ruler button showing need).
+  const scale=natural>0?Math.max(.5,Math.min(1,(ceiling-floor)/natural)):1,half=natural*scale/2;
   rulerClockSlot.style.setProperty('--ruler-clock-scale',String(Math.round(scale*100)/100));
   let centre=Math.max(left+width/2,floor+half);
   centre=Math.min(centre,ceiling-half);
@@ -4301,7 +4381,7 @@ const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_S
   TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE,COLLAPSED_GROUP_MESSAGES_STORAGE,
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
-  'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock',
+  'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
@@ -4509,6 +4589,8 @@ $('playbackClockColor').oninput=()=>{playbackClockColor=$('playbackClockColor').
 $('playbackClockColorReset').onclick=()=>{playbackClockColor='';$('playbackClockColor').value='#f5e7bb';try{localStorage.removeItem(CLOCK_COLOR_STORAGE);}catch{}applyPlaybackClockColor();};
 $('playbackClockStyle').onchange=()=>{ playbackClockStyle=playbackClockStyles.includes($('playbackClockStyle').value)?$('playbackClockStyle').value:'classic'; try{localStorage.setItem('meshcore.timeline.clock-style.v1',playbackClockStyle);}catch{} updateTimeReadout(); };
 $('timeFormat').value=timeFormat;
+$('rulerDayNight').checked=rulerDayNight;
+$('rulerDayNight').onchange=()=>{rulerDayNight=$('rulerDayNight').checked;try{localStorage.setItem('rulerDayNight',rulerDayNight?'on':'off');}catch{}const ruler=$('board').querySelector('.row:first-child .lane');if(ruler)renderRulerTicks(ruler);};
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };
 $('transport').onchange=transport;
 window.addEventListener('storage',refreshConversationPreferences);

@@ -60,6 +60,7 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 - Drag a track's handle to reorder it, or use Alt+Up/Down while the handle is focused. Alt with the + and - keys (Alt+= / Alt+-) makes every track one line taller or shorter (custom heights keep their difference), and adding Shift (Alt++ / Alt+_) does the same for the selected track or group; all four can be changed in Settings → Shortcuts. Use its eye to hide or unhide it; **Show all** temporarily reveals hidden tracks without clearing their saved choices. Track display preferences are local to the browser.
 - **Follow latest** follows the selected conversation's newest message; **Live edge** tracks the current time. They keep running when you change the time range, and playback keeps running when tracks are hidden or shown.
 - With the toolbar collapsed, the playhead clock can be shown centred on the ruler (Settings → Display).
+- **Day and night** (Settings → Display) colours the time ruler by the time of day: light by day, dark by night, with a sun at midday and a moon at midnight.
 
 ## E-reader (Kindle) view
 
