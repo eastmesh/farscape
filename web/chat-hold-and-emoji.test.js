@@ -33,3 +33,14 @@ test('holding a chat row opens its menu once, and the click that ends the hold i
  assert.match(app,/\$\('chatRowMenuHistory'\)\.onclick=\(\)=>runChatRowMenu\(deleteConversationHistory\);/);
  assert.match(app,/\$\('chatRowMenuRemove'\)\.onclick=\(\)=>runChatRowMenu\(target=>removeConversation\(target\)\);/);
 });
+
+test('a group hidden on the timeline is left out of Chat’s groups, and W and Q hide the toolbar and header',()=>{
+ const groups=app.slice(app.indexOf("} else if(id==='groups'){"),app.indexOf("} else if(id==='channels'){"));
+ assert.match(groups,/if\(!showAllOverride && trackGroupHidden\(members\.map\(item=>\(\{kind:kindOf\(item\.entry\),id:item\.entry\.id\}\)\)\)\)continue;/);
+ assert.match(groups,/trackGroups\.length\?'Every group is hidden on the timeline\.'/);
+ const shortcuts=require('./button-shortcuts.js');
+ assert.equal(shortcuts.defaults['id:collapseToolbar'],'W');assert.equal(shortcuts.defaults['id:collapseHeader'],'Q');
+ assert.equal(new Set(Object.entries(shortcuts.defaults).filter(([k])=>!/^(reader|compose|reply|global|track|height):/.test(k)).map(([,v])=>v)).size,
+  Object.entries(shortcuts.defaults).filter(([k])=>!/^(reader|compose|reply|global|track|height):/.test(k)).length,'no two timeline shortcuts share a key');
+ assert.match(app,/if\(mode==='chat' && window\.handleChatShortcut && window\.handleChatShortcut\(e\)\) return;/);
+});

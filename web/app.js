@@ -2508,7 +2508,7 @@ function setHeaderCollapsed(collapsed){
   document.body.classList.toggle('header-collapsed',collapsed);
   $('collapseHeader').setAttribute('aria-expanded',String(!collapsed));
   $('collapseHeader').innerHTML=collapsed?headerExpandIcon:headerCollapseIcon;
-  $('collapseHeader').title=collapsed?'Expand header':'Collapse header';
+  $('collapseHeader').title=collapsed?'Expand header':'Collapse header';$('collapseHeader').setAttribute('aria-label',$('collapseHeader').title);
   syncCollapseControlPlacement();
   scheduleTimelineLogo();
 }
@@ -2517,7 +2517,7 @@ $('collapseToolbar').onclick=()=>{
   const collapsed=document.body.classList.toggle('toolbar-collapsed');
   $('collapseToolbar').setAttribute('aria-expanded',String(!collapsed));
   $('collapseToolbar').innerHTML=collapsed?toolbarExpandIcon:toolbarCollapseIcon;
-  $('collapseToolbar').title=collapsed?'Expand toolbar':'Collapse toolbar';
+  $('collapseToolbar').title=collapsed?'Expand toolbar':'Collapse toolbar';$('collapseToolbar').setAttribute('aria-label',$('collapseToolbar').title);
   syncCollapseControlPlacement();
 };
 $('chatMute').onclick=()=>{const id=channel();if(id!=null)setChatMuted(id,!chatIsMuted(id));};
@@ -3982,6 +3982,7 @@ document.addEventListener('keydown',e=>{
   if($('messageZoomDialog').open) return;
   if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;
   if(mode==='timeline' && window.handleTimelineShortcut && window.handleTimelineShortcut(e)) return;
+  if(mode==='chat' && window.handleChatShortcut && window.handleChatShortcut(e)) return;
   if(e.key==='Escape' && !e.defaultPrevented && !$('messageActionsBubble').hidden){closeMessageActionsBubble();e.preventDefault();return;}
   if(e.key==='Escape' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && exitFullscreenFromKeyboard()) e.preventDefault();
 });
@@ -4532,6 +4533,8 @@ function renderChatSidePanel(){
       const blocks=[];
       for(const group of trackGroups){
         const members=[...chats.values()].filter(item=>trackGroupOf(trackKey(kindOf(item.entry),item.entry.id))===group.id);
+        // A group hidden on the timeline is left out here too, unless the timeline is showing hidden tracks.
+        if(!showAllOverride && trackGroupHidden(members.map(item=>({kind:kindOf(item.entry),id:item.entry.id}))))continue;
         const shown=match(group.name)?members:members.filter(item=>match(destinationLabel(item.entry)));
         if(query && !shown.length)continue;
         const items=sortSideItems(shown.map(item=>({...item,name:item.entry.name})),chatSideSort);
@@ -4539,7 +4542,7 @@ function renderChatSidePanel(){
         const color=group.color || (members[0]?trackColor(kindOf(members[0].entry),members[0].entry.id):null);
         blocks.push(sideGroup(group,items.map(item=>chatRow(`group-${group.id}`,item)),members.reduce((n,item)=>n+chatUnreadCount(item.entry.id),0),color));
       }
-      sections.push(sideSection(id,label,blocks,query?'No groups match.':'No groups yet. Make one in Settings → Groups, or from a track’s palette button on the timeline.'));
+      sections.push(sideSection(id,label,blocks,query?'No groups match.':trackGroups.length?'Every group is hidden on the timeline.':'No groups yet. Make one in Settings → Groups, or from a track’s palette button on the timeline.'));
     } else if(id==='channels'){
       const items=sortSideItems([...chats.values()].filter(item=>item.entry.kind==='channel' && match(item.entry.name)).map(item=>({...item,name:item.entry.name})),chatSideSort);
       sections.push(sideSection(id,label,items.map(item=>chatRow('channel',item,'')),query?'No channels match.':'No channels yet.'));

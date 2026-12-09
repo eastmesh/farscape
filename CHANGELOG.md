@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- **W** hides or shows the timeline's toolbar, and **Q** the header (in Chat too). Both can be changed in Settings → Shortcuts.
+- A group hidden on the timeline no longer shows in Chat's Groups list.
 - The header can be hidden in Chat too. While it is hidden, the button to bring it back sits beside the chat's mute bell. Chat and the timeline each remember whether their header is hidden.
 - Chat's message box grows as you type, so long messages wrap instead of scrolling sideways, up to two-fifths of the window; then it scrolls. Enter still sends, and Shift+Enter starts a new line.
 - In Chat, a sender's name shows the emoji you chose for their DM track on the timeline.

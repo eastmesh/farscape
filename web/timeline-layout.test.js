@@ -78,8 +78,8 @@ test('preserves the existing timeline controls and track header layout', () => {
   assert.match(html, /height:0;padding:0/);
   assert.match(html, /#board \.row:first-child \.lane\{overflow:visible\}/);
   assert.match(html, /\.ruler-collapse-controls\{position:sticky;left:8px/);
-  assert.match(html, /title="Expand header"/);
-  assert.match(html, /title="Expand toolbar"/);
+  assert.match(html, /title="Collapse header" aria-label="Collapse header"/);
+  assert.match(html, /title="Collapse toolbar" aria-label="Collapse toolbar"/);
   assert.match(html, /value="modern"/);
   assert.match(html, /value="standard-light"/);
   assert.match(source, /localStorage\.getItem\('themeChoice'\)/);

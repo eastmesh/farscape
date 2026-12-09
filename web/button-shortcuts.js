@@ -5,7 +5,7 @@
     'context:previous':'J','id:previousMessage':'ArrowLeft',
     'id:playToggle':'K','alternate:playToggle':'Space',
     'context:next':'L','id:nextMessage':'ArrowRight',
-    'op:earlier':'Home','op:reset':'End','id:liveToggle':'T','id:followToggle':'F','id:fullscreenToggle':'E',
+    'op:earlier':'Home','op:reset':'End','id:liveToggle':'T','id:followToggle':'F','id:fullscreenToggle':'E','id:collapseToolbar':'W','id:collapseHeader':'Q',
     'context:zoomIn':'+','alternate:zoomIn':'=','context:zoomOut':'-','alternate:zoomOut':'_',
     'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
@@ -75,7 +75,7 @@
     'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,
     'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton'
   };
-  function toolbarButtons(){return [...document.querySelectorAll('#controls button'),document.getElementById('fullscreenToggle'),document.getElementById('collapseToolbar')].filter(Boolean);}
+  function toolbarButtons(){return [...document.querySelectorAll('#controls button'),document.getElementById('fullscreenToggle'),document.getElementById('collapseToolbar'),document.getElementById('collapseHeader')].filter(Boolean);}
   function keyFor(button){return button.id?`id:${button.id}`:button.dataset.op?`op:${button.dataset.op}`:null;}
   function baseLabel(button){return button.getAttribute('aria-label')||button.textContent.trim()||button.getAttribute('title')||button.getAttribute('data-tooltip-title')||'Toolbar button';}
   // While the page draws an element's tooltip, its title is held in data-tooltip-title (see app.js); write there then.
@@ -173,6 +173,13 @@
     else if(action.button && !action.button.disabled && !action.button.hidden)action.button.click();
     else return false;
     event.preventDefault();return true;
+  };
+  // Chat has no toolbar, but its header can be hidden too: the header key works there as well.
+  window.handleChatShortcut=function(event){
+    if(!shortcutMayActivate(event)||document.querySelector('dialog[open]'))return false;
+    const chord=shortcutFromKey(event),button=document.getElementById('collapseHeader');
+    if(!chord || !button || chord!==effectiveBinding(toolbarBindings(),'id:collapseHeader'))return false;
+    button.click();event.preventDefault();return true;
   };
   // The 'reader:*' keys (kept so saved bindings carry over) now drive the enlarged message view.
   window.handleReaderShortcut=function(event){
