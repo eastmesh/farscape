@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- The chat list's Companions section (and its filter) is now called **DMs**.
 - Settings → Messages → **Chat text size** makes Chat's messages and message box smaller or larger (85% to 200%). It is remembered and saved in profiles.
 - Chat's message box can be moved up the column: drag the grip above it (or focus it and use the arrow keys), and the space below it is left empty. Where you leave it is remembered (as a share of the column, so it suits other screens) and saved in profiles; double-click or double-tap the grip to put it back at the bottom.
 - Fixed an empty strip at the bottom of Chat on phones.

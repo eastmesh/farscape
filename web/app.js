@@ -4246,7 +4246,7 @@ const CHAT_SIDE_PANEL_MEDIA='(min-width:700px) and (min-height:501px)';
 const CHAT_SIDE_COLLAPSED_KEY='farscape.chat-side-collapsed.v1';
 const CHAT_SIDE_HIDDEN_STORAGE='farscape.chat-side-hidden.v1',CHAT_SIDE_SORT_STORAGE='farscape.chat-side-sort.v1';
 // The panel's sections, in order. The filter box turns each on or off.
-const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','Companions'],['rooms','Rooms'],['others','Repeaters and sensors']];
+const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','DMs'],['rooms','Rooms'],['others','Repeaters and sensors']];
 const CHAT_SIDE_SORTS=['activity','name','heard'];
 const chatSidePanelQuery=typeof window!=='undefined' && window.matchMedia ? window.matchMedia(CHAT_SIDE_PANEL_MEDIA) : null;
 let sideDevices=null,sideDevicesAt=0,sideDevicesLoading=false,chatSideSignature='';
@@ -4440,7 +4440,7 @@ function renderChatSidePanel(){
           hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
           onclick:chattable?()=>{openConversation(d.id);closeChatPicker();}:()=>{closeChatPicker();openDeviceInContacts(d);}});
       });
-      const noun=label.toLowerCase();
+      const noun=id==='companions'?'companions':label.toLowerCase();
       sections.push(sideSection(id,label,rows,query?`No ${noun} match.`:live?`No ${noun} on the radio.`:`Connect a radio to see its ${noun}.`));
     }
   }
