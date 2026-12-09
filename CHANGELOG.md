@@ -9,6 +9,11 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- The header can be hidden in Chat too. While it is hidden, the button to bring it back sits beside the chat's mute bell. Chat and the timeline each remember whether their header is hidden.
+- Chat's message box grows as you type, so long messages wrap instead of scrolling sideways, up to two-fifths of the window; then it scrolls. Enter still sends, and Shift+Enter starts a new line.
+- In Chat, a sender's name shows the emoji you chose for their DM track on the timeline.
+- Holding a chat in Chat's list (or the phone Conversations view), or right-clicking it, offers to delete its message history or remove the contact, channel or room from the radio. Each asks first.
+- Chat no longer lists repeaters and sensors, which can't be chatted with. They are still in Settings → Contacts.
 - Links in timeline bubbles work with a tap, without enlarging the message first: web links open in a new tab, MeshCore invitations open the invitation, and `#channel` names open the channel. Tapping elsewhere on the bubble works as before.
 - A `#name` in a message is now a link: it opens that channel's chat if the radio has it, otherwise Settings → Advanced → Channels with the name filled in a free slot, ready to **Add channel**.
 - Long lines with no spaces (such as long links or keys) now wrap inside their bubble on iPhones and iPads with iOS 15.0 to 15.3, where they ran off the side.

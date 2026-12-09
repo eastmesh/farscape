@@ -6,7 +6,7 @@ test('phone composer keeps long names and controls inside one row',()=>{
  const responsive=html.slice(html.indexOf('/* Responsive viewport shell */'));
  assert.match(responsive,/#destination\{[^}]*overflow:hidden;[^}]*text-overflow:ellipsis/);
  assert.match(responsive,/#composer\{[^}]*flex-wrap:nowrap/);
- assert.match(responsive,/#composer input,#composer button\{[^}]*min-height:44px/);
+ assert.match(responsive,/#composer input,#composer button,#composer textarea\.draft-input\{[^}]*min-height:44px/);
 });
 test('short landscape phones use a compact, viewport-bounded layout',()=>{
  assert.match(html,/@media\s*\(max-height:\s*500px\)\s*and\s*\(orientation:\s*landscape\)/);

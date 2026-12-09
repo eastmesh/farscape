@@ -66,7 +66,7 @@ test('the filter box offers every section, and the sort orders', () => {
   const offered = [...filters.matchAll(/data-side-filter="(\w+)" checked/g)].map(m => m[1]);
   const sections = [...app.split('const CHAT_SIDE_SECTIONS=')[1].split(';')[0].matchAll(/\['(\w+)'/g)].map(m => m[1]);
   assert.deepEqual(offered, sections);
-  assert.deepEqual(sections, ['recent', 'groups', 'channels', 'companions', 'rooms', 'others'], 'companions and rooms are listed separately');
+  assert.deepEqual(sections, ['recent', 'groups', 'channels', 'companions', 'rooms'], 'companions and rooms are listed separately; repeaters and sensors are not listed');
   assert.deepEqual([...filters.matchAll(/<option value="(\w+)">/g)].map(m => m[1]), ['activity', 'name', 'heard']);
   assert.match(app, /CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground'[,\]]/, 'the choices travel in profiles');
 });
@@ -76,7 +76,7 @@ test('devices go to companions, rooms, or repeaters and sensors', () => {
   assert.deepEqual(['companion', 'room', 'repeater', 'sensor', 'unknown'].map(type => ctx.sideDeviceSection({type})), ['companions', 'rooms', 'others', 'others', 'others']);
   const hidden = {};vm.createContext(hidden);
   vm.runInContext(app.split('\n').find(line => line.startsWith('const CHAT_SIDE_SECTIONS=')) + app.split('\n').find(line => line.startsWith('function sanitizeChatSideHidden(')) + ';this.sanitize=sanitizeChatSideHidden;', hidden);
-  assert.deepEqual(JSON.parse(JSON.stringify(hidden.sanitize(['rooms', 'nope', 3, 'others']))), ['rooms', 'others']);
+  assert.deepEqual(JSON.parse(JSON.stringify(hidden.sanitize(['rooms', 'nope', 3, 'others']))), ['rooms']);
   assert.deepEqual(JSON.parse(JSON.stringify(hidden.sanitize('rooms'))), []);
 });
 

@@ -12,7 +12,7 @@ test('on narrow screens the side panel opens full screen as the Conversations vi
   assert.match(html, /#chatPickerDialog\{position:fixed;top:0;right:0;bottom:0;left:0;width:auto;height:auto;max-width:none;max-height:none;margin:0;/);
   const source = fs.readFileSync(__dirname + '/app.js', 'utf8');
   assert.match(source, /\$\('chatPickerOpen'\)\.onclick = openChatPicker;/);
-  assert.match(source, /sub,onclick:\(\)=>\{openConversation\(entry\.id\);closeChatPicker\(\);\}\}\);/, 'choosing a chat returns to it');
+  assert.match(source, /sub,onclick:\(\)=>\{openConversation\(entry\.id\);closeChatPicker\(\);\},onhold:/, 'choosing a chat returns to it');
 });
 
 test('the panel moves between the side of Chat and the Conversations view as the window changes', () => {

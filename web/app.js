@@ -1129,7 +1129,7 @@ function chat() {
   // One is added later only for messages that arrive while the reader is scrolled up.
   if(chatDividerKey===null&&!(same&&record?.scroll?.bottom)){const index=firstUnreadIndex(messages,record?.read,stableMessageKey,isOutgoingMessage);if(index>=0)chatDividerKey=stableMessageKey(messages[index]);}
   let divider=null;
-  const items=[],sigs=[];
+  const items=[],sigs=[],byName=companionIdsByName();
   messages.forEach((m,index) => {
     const outgoing = isOutgoingMessage(m);
     const key=stableMessageKey(m);
@@ -1137,7 +1137,7 @@ function chat() {
     const item = element('article', '', outgoing ? 'outgoing' : '');
     item.dataset.key=key;item.message=m;
     if(chatBubbleColors)setSenderBubbleColor(item.style,kind,m,contactPreferenceIds.get(m[0]));
-    const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
+    const senderEmoji=senderTrackEmoji(kind,m,byName),authorLine=element('strong',senderEmoji&&String(m[2]??'').trim()?`${senderEmoji} ${m[2]}`:m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
     const body=element('p','');renderInviteText(body,m[3]);
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
     if (outgoing) {
@@ -1199,7 +1199,7 @@ function syncComposer() {
   if (room) $('roomStatus').textContent=radioReady ? (c.busy || (c.joined ? 'Logged in' : c.login_error || 'Not logged in')) : 'Companion disconnected';
   $('destination').textContent = title(channel()) || 'No conversation';
   const draftValue=drafts[channel()] || '';
-  if($('draft').value!==draftValue) $('draft').value=draftValue;
+  if($('draft').value!==draftValue) {$('draft').value=draftValue;fitDraft();}
   markMessageLength($('draft'),channel(),draftValue);
   $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && c?.onRadio!==false && (c?.kind!=='room' || c.joined));
   if(live) $('draft').placeholder = c?.onRadio===false ? OFF_RADIO_HINT : 'Type a message…';
@@ -1759,6 +1759,19 @@ function channelTrackLabel(kind,id,name) {
 function channelTrackEmoji(kind,id) {
   if(channelLabelMode==='name')return '';
   return trackChosenEmoji(kind,id);
+}
+// The emoji of the person who wrote a message, from their DM track, for Chat to show before their name: in a DM the
+// conversation's own, elsewhere that of the companion with the sender's name. Your own messages have none.
+function senderTrackEmoji(kind,message,byName) {
+  if(isOutgoingMessage(message))return '';
+  if(kind==='dm')return trackChosenEmoji('dm',message[0]);
+  const id=byName.get(String(message[2]??'').trim().toLowerCase());
+  return id===undefined?'':trackChosenEmoji(contacts.get(id)?.kind||'dm',id);
+}
+function companionIdsByName() {
+  const ids=new Map();
+  for(const [id,c] of contacts) if((c.kind||'dm')==='dm'){const name=String(c.name??'').trim().toLowerCase();if(name && !ids.has(name))ids.set(name,id);}
+  return ids;
 }
 // The emoji chosen for a track with its palette button, whatever the timeline's label setting. Chat shows it too.
 function trackChosenEmoji(kind,id) {
@@ -2423,23 +2436,20 @@ function moveComposerTo(host) {
   if(composer.parentElement!==host) host.append(composer);
   if(notice.parentElement!==host) host.append(notice);
 }
-let timelineHeaderCollapsed=false;
+// Chat and Timeline each keep whether their header is collapsed.
+const headerCollapsedIn={timeline:false,chat:false};
 const VIEW_KEY='farscape.view.v1';
 function savedView(storage){try{return storage.getItem(VIEW_KEY)==='chat'?'chat':'timeline';}catch{return 'timeline';}}
 // A link can ask for a view (the e-ink page's Back to timeline opens /?view=timeline); otherwise the remembered one.
 function startView(search,storage){const asked=new URLSearchParams(search).get('view');return asked==='chat'||asked==='timeline'?asked:savedView(storage);}
 function view(next) {
-  if(next==='chat' && mode==='timeline') {
-    timelineHeaderCollapsed=document.body.classList.contains('header-collapsed');
-    setHeaderCollapsed(false);
-  }
-  if(next==='timeline' && mode==='chat') setHeaderCollapsed(timelineHeaderCollapsed);
+  if(mode in headerCollapsedIn)headerCollapsedIn[mode]=document.body.classList.contains('header-collapsed');
   if(next!=='timeline') closeMessageZoom();
   if(next!=='chat'){chatShown=null;chatRendered={look:'',items:[]};}
   mode = next;
   // A refresh returns to the view last used; the first visit opens on the timeline.
   try{localStorage.setItem(VIEW_KEY,mode);}catch{}
-  $('collapseHeader').disabled=mode==='chat';
+  if(mode in headerCollapsedIn)setHeaderCollapsed(headerCollapsedIn[mode]);
   if(mode==='chat' && $('roomControls').nextElementSibling!==$('messages')) $('messages').before($('roomControls'));
   if(mode==='timeline') $('timelineComposer').prepend($('roomControls'));
   for (const name of ['chat','timeline']) {
@@ -2449,6 +2459,7 @@ function view(next) {
   moveComposerTo($(mode === 'chat' ? 'chatComposer' : 'timelineComposer'));
   $('timelineComposer').hidden=mode==='timeline' && !showBottomComposer;
   if(mode === 'chat') {chat();syncChatComposerLift();} else { syncComposer(); timeline(); }
+  fitDraft();
 }
 $('chatTab').onclick = () => view('chat');
 $('timelineTab').onclick = () => view('timeline');
@@ -2501,7 +2512,7 @@ function setHeaderCollapsed(collapsed){
   syncCollapseControlPlacement();
   scheduleTimelineLogo();
 }
-$('collapseHeader').onclick=()=>{if(mode==='timeline') setHeaderCollapsed(!document.body.classList.contains('header-collapsed'));};
+$('collapseHeader').onclick=()=>{setHeaderCollapsed(!document.body.classList.contains('header-collapsed'));};
 $('collapseToolbar').onclick=()=>{
   const collapsed=document.body.classList.toggle('toolbar-collapsed');
   $('collapseToolbar').setAttribute('aria-expanded',String(!collapsed));
@@ -2563,7 +2574,22 @@ $('addContactForm').onsubmit = async e => {
   } catch(err) { setAddContactStatus(err.message || 'Could not add the contact.',true); }
   finally { addingContact=false; $('addContactSubmit').disabled=false; }
 };
-$('draft').oninput = () => { drafts[channel()] = $('draft').value; markMessageLength($('draft'),channel(),$('draft').value); };
+$('draft').oninput = () => { drafts[channel()] = $('draft').value; markMessageLength($('draft'),channel(),$('draft').value); fitDraft(); };
+// The message box is a text area so long messages wrap. Enter sends, as it did when it was one line; Shift+Enter starts
+// a new line. In Chat it grows with what is typed, up to two-fifths of the window, then scrolls; on the timeline it
+// stays one line tall.
+$('draft').addEventListener('keydown',e=>{
+  if(e.key!=='Enter' || e.shiftKey || e.isComposing || e.keyCode===229)return;
+  e.preventDefault();$('demoMessageSend').click();
+});
+function fitDraft(){
+  const draft=$('draft');
+  if(mode!=='chat' || !draft.value){draft.style.height='';draft.style.overflowY='';return;}
+  draft.style.height='auto';
+  const borders=draft.offsetHeight-draft.clientHeight,limit=Math.max(44,Math.round((window.innerHeight||0)*.4)),height=draft.scrollHeight+borders;
+  draft.style.height=`${Math.min(height,limit)}px`;draft.style.overflowY=height>limit?'auto':'hidden';
+}
+window.addEventListener('resize',()=>fitDraft());
 function syncByteNotice() {
   if(!live) return;
   $('demoNotice').textContent=radioReady ? '' : 'Connect a companion to send and receive.';
@@ -2792,27 +2818,53 @@ function conversationMessageCount(kind,id){
 }
 // Removing a channel, room or contact from the radio asks once more in a confirmation box, which can also delete its
 // message history, then takes its track off the timeline.
+// Both ask first and resolve to whether it was done; a failure throws. target is {kind,id,name}. A removal goes ahead
+// only if proceed() still agrees once it is confirmed.
+async function deleteConversationHistory(target){
+  const count=conversationMessageCount(target.kind,target.id);
+  if(!await confirmRemoval({title:`Delete the messages in ${target.name}?`,text:`${count?`Every message stored for ${target.name}`:'Any messages stored'} is deleted from this service, for every browser using it. The ${target.kind==='channel'?'channel':'contact'} stays on the radio. This cannot be undone.`,action:'Delete history'}))return false;
+  await action('clear-history',{destination:target.id,confirm:'CLEAR'});refresh();return true;
+}
+function conversationOnRadio(target){return target.kind==='channel'?channelSlots.has(target.id):contacts.get(target.id)?.kind===target.kind;}
+async function removeConversation(target,proceed=()=>true){
+  if(!conversationOnRadio(target))return false;
+  const isChannel=target.kind==='channel';
+  const answer=await confirmRemoval({title:`Remove ${target.name}?`,text:`${target.name} is removed from the radio${isChannel?'; you can add the channel again with its key or #name':' and can be added again when it next advertises'}.`,history:'Also delete its message history from this service'});
+  if(!answer || !conversationOnRadio(target) || !proceed())return false;
+  if(isChannel)await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});
+  else await action('remove-contact',{destination:target.id,confirm:'REMOVE',clearHistory:answer.clearHistory});
+  refresh();return true;
+}
 $('channelSettingsClearHistory').onclick=async()=>{
   const target=channelSettingsTarget;if(!target)return;
-  const count=conversationMessageCount(target.kind,target.id);
-  if(!await confirmRemoval({title:`Delete the messages in ${target.name}?`,text:`${count?`Every message stored for ${target.name}`:'Any messages stored'} is deleted from this service, for every browser using it. The ${target.kind==='channel'?'channel':'contact'} stays on the radio. This cannot be undone.`,action:'Delete history'}))return;
-  try{await action('clear-history',{destination:target.id,confirm:'CLEAR'});$('channelSettingsStatus').textContent='Message history deleted.';refresh();}
+  try{if(await deleteConversationHistory(target) && channelSettingsTarget===target)$('channelSettingsStatus').textContent='Message history deleted.';}
   catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to delete the history: ${error.message||error}`;}
 };
 $('channelSettingsDelete').onclick=async()=>{
   const target=channelSettingsTarget;if(!target)return;
-  const isChannel=target.kind==='channel';
-  if(isChannel?!channelSlots.has(target.id):contacts.get(target.id)?.kind!==target.kind)return;
-  const answer=await confirmRemoval({title:`Remove ${target.name}?`,text:`${target.name} is removed from the radio${isChannel?'; you can add the channel again with its key or #name':' and can be added again when it next advertises'}.`,history:'Also delete its message history from this service'});
-  if(!answer || channelSettingsTarget!==target)return;
-  $('channelSettingsDelete').disabled=true;
   try{
-    if(isChannel)await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});
-    else await action('remove-contact',{destination:target.id,confirm:'REMOVE',clearHistory:answer.clearHistory});
-    if(channelSettingsTarget===target)$('channelSettingsDialog').close();refresh();
+    const removed=await removeConversation(target,()=>{if(channelSettingsTarget!==target)return false;$('channelSettingsDelete').disabled=true;return true;});
+    if(removed && channelSettingsTarget===target)$('channelSettingsDialog').close();
   }
   catch(error){if(channelSettingsTarget===target){$('channelSettingsStatus').textContent=`Unable to remove ${target.name}: ${error.message||error}`;$('channelSettingsDelete').disabled=false;}}
 };
+// Holding a chat in Chat's list (or right-clicking it) offers to delete its message history or remove it from the radio.
+let chatRowMenuTarget=null;
+function openChatRowMenu(target){
+  chatRowMenuTarget=target;
+  $('chatRowMenuTitle').textContent=target.name;
+  const noun=target.kind==='channel'?'channel':target.kind==='room'?'room':'contact';
+  $('chatRowMenuRemove').textContent=`Remove ${noun}`;$('chatRowMenuRemove').hidden=!conversationOnRadio(target);
+  $('chatRowMenu').showModal();$('chatRowMenuCancel').focus();
+}
+function runChatRowMenu(task){
+  const target=chatRowMenuTarget;$('chatRowMenu').close();if(!target)return;
+  task(target).catch(error=>{const notice=$('demoNotice');notice.textContent=`Unable to change ${target.name}: ${error.message||error}`;notice.hidden=false;});
+}
+$('chatRowMenuHistory').onclick=()=>runChatRowMenu(deleteConversationHistory);
+$('chatRowMenuRemove').onclick=()=>runChatRowMenu(target=>removeConversation(target));
+$('chatRowMenuCancel').onclick=()=>$('chatRowMenu').close();
+$('chatRowMenu').addEventListener('close',()=>{chatRowMenuTarget=null;});
 $('channelSettingsColor').addEventListener('input',()=>{
   const target=channelSettingsTarget;if(!target)return;
   if(((target.kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(target.id)||null)!==target.identity)return;
@@ -2889,6 +2941,13 @@ function rulerLiveToggleButton(){
   return button;
 }
 function syncCollapseControlPlacement() {
+  // In Chat the expand button sits in the chat's heading, beside the mute bell.
+  if(mode==='chat'){
+    const button=$('collapseHeader');
+    if(document.body.classList.contains('header-collapsed')){if(button.previousElementSibling!==$('chatMute'))$('chatMute').after(button);}
+    else if(button.parentElement!==$('headerCollapseSlot'))$('headerCollapseSlot').append(button);
+    return;
+  }
   const rulerLane=$('board').querySelector('.row:first-child .lane');
   if(!rulerLane) return;
   const rulerRow=rulerLane.parentElement;
@@ -4282,7 +4341,8 @@ const CHAT_SIDE_PANEL_MEDIA='(min-width:700px) and (min-height:501px)';
 const CHAT_SIDE_COLLAPSED_KEY='farscape.chat-side-collapsed.v1';
 const CHAT_SIDE_HIDDEN_STORAGE='farscape.chat-side-hidden.v1',CHAT_SIDE_SORT_STORAGE='farscape.chat-side-sort.v1';
 // The panel's sections, in order. The filter box turns each on or off.
-const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','DMs'],['rooms','Rooms'],['others','Repeaters and sensors']];
+const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','DMs'],['rooms','Rooms']];
+// Repeaters and sensors cannot be chatted with, so Chat does not list them; Settings → Contacts does.
 const CHAT_SIDE_SORTS=['activity','name','heard'];
 const chatSidePanelQuery=typeof window!=='undefined' && window.matchMedia ? window.matchMedia(CHAT_SIDE_PANEL_MEDIA) : null;
 let sideDevices=null,sideDevicesAt=0,sideDevicesLoading=false,chatSideSignature='';
@@ -4365,9 +4425,10 @@ function mutedIcon(){
   icon.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 16v-5a6 6 0 0 0-9.7-4.7M6.3 8.6A6 6 0 0 0 6 11v5l-2 2h13M10 20a2 2 0 0 0 4 0M3 3l18 18"/></svg>';
   return icon;
 }
-function sideRow(key,{name,sub,time,unread,muted,emoji,color,pressed,onclick,tag='button',freshness,hint}){
+function sideRow(key,{name,sub,time,unread,muted,emoji,color,pressed,onclick,onhold,tag='button',freshness,hint}){
   const row=element(tag,'','side-row');row.dataset.sideKey=key;if(hint)row.title=hint;
   if(tag==='button'){row.type='button';row.onclick=onclick;row.setAttribute('aria-pressed',String(!!pressed));}
+  if(tag==='button' && onhold)holdSideRow(row,onclick,onhold);
   const text=element('span','','side-text'),top=element('span','','side-top');
   top.append(element('strong',name,'side-name'));
   if(muted)top.append(mutedIcon());
@@ -4378,6 +4439,22 @@ function sideRow(key,{name,sub,time,unread,muted,emoji,color,pressed,onclick,tag
   if(freshness){const dot=element('span','',`side-dot ${freshness}`);dot.setAttribute('aria-hidden','true');row.append(dot);}
   if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);row.append(badge);}
   return row;
+}
+// A hold of half a second (or a right-click) runs onhold instead of the click. Moving the finger, as when scrolling the
+// list, cancels it. Touch browsers can also send contextmenu for the same hold, so it runs once.
+function holdSideRow(row,onclick,onhold){
+  let timer=0,held=false,x=0,y=0;
+  const cancel=()=>{if(timer){clearTimeout(timer);timer=0;}};
+  const hold=()=>{cancel();if(!held){held=true;onhold();}};
+  row.addEventListener('pointerdown',e=>{
+    cancel();held=false;
+    if(e.button!==0 && e.pointerType==='mouse')return;
+    x=e.clientX;y=e.clientY;timer=setTimeout(hold,550);
+  });
+  row.addEventListener('pointermove',e=>{if(timer && Math.hypot(e.clientX-x,e.clientY-y)>8)cancel();});
+  for(const type of ['pointerup','pointercancel','pointerleave'])row.addEventListener(type,cancel);
+  row.addEventListener('contextmenu',e=>{e.preventDefault();hold();});
+  row.onclick=e=>{if(held){held=false;return;}onclick?.(e);};
 }
 function rememberSideCollapsed(id,open){
   if(open)chatSideCollapsed.delete(id);else chatSideCollapsed.add(id);
@@ -4444,7 +4521,7 @@ function renderChatSidePanel(){
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
   const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
     name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),emoji:trackChosenEmoji(kindOf(entry),entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
-    sub,onclick:()=>{openConversation(entry.id);closeChatPicker();}});
+    sub,onclick:()=>{openConversation(entry.id);closeChatPicker();},onhold:()=>openChatRowMenu({kind:kindOf(entry),id:entry.id,name:entry.name})});
   const sections=[];
   for(const [id,label] of CHAT_SIDE_SECTIONS){
     if(chatSideHidden.has(id))continue;
@@ -4474,7 +4551,8 @@ function renderChatSidePanel(){
         return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
           color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),emoji:chattable?trackChosenEmoji(kind,d.id):'',
           hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
-          onclick:chattable?()=>{openConversation(d.id);closeChatPicker();}:()=>{closeChatPicker();openDeviceInContacts(d);}});
+          onclick:chattable?()=>{openConversation(d.id);closeChatPicker();}:()=>{closeChatPicker();openDeviceInContacts(d);},
+          onhold:chattable?()=>openChatRowMenu({kind,id:d.id,name}):null});
       });
       const noun=id==='companions'?'companions':label.toLowerCase();
       sections.push(sideSection(id,label,rows,query?`No ${noun} match.`:live?`No ${noun} on the radio.`:`Connect a radio to see its ${noun}.`));

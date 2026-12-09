@@ -1,0 +1,35 @@
+// Chat: a sender's name carries their DM track's emoji, and holding a chat in the list offers to delete or remove it.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const app=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
+const slice=(from,to)=>app.slice(app.indexOf(from),app.indexOf(to));
+
+test('a sender name takes the emoji of the companion with that name, and a DM its own',()=>{
+ const contacts=new Map([[5,{kind:'dm',name:'Ann'}],[6,{kind:'room',name:'Base'}],[7,{kind:'dm',name:'Bob'}]]);
+ const emojis={5:'🚲',6:'🏠'};
+ const ctx={contacts,isOutgoingMessage:m=>m[7]===true,trackChosenEmoji:(kind,id)=>emojis[id]||''};vm.createContext(ctx);
+ vm.runInContext(slice('function senderTrackEmoji(','// The emoji chosen for a track with its palette button'),ctx);
+ const byName=ctx.companionIdsByName();
+ assert.equal(ctx.senderTrackEmoji('channel',[0,0,' ann ','hi'],byName),'🚲','matched by name, ignoring case and spaces');
+ assert.equal(ctx.senderTrackEmoji('channel',[0,0,'Base','hi'],byName),'','rooms are not senders');
+ assert.equal(ctx.senderTrackEmoji('channel',[0,0,'Bob','hi'],byName),'','no emoji chosen');
+ assert.equal(ctx.senderTrackEmoji('dm',[5,0,'','hi'],byName),'🚲','a DM uses its own track');
+ assert.equal(ctx.senderTrackEmoji('channel',[0,0,'Ann','hi',0,null,null,true],byName),'','not on your own messages');
+});
+
+test('holding a chat row opens its menu once, and the click that ends the hold is ignored',()=>{
+ const listeners={},timers=[];
+ const row={addEventListener:(type,fn)=>(listeners[type]??=[]).push(fn)};
+ const fire=(type,e={})=>{for(const fn of listeners[type]||[])fn({preventDefault(){},button:0,pointerType:'touch',clientX:0,clientY:0,...e});};
+ const ctx={setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout:id=>{timers[id-1]=null;},Math};vm.createContext(ctx);
+ vm.runInContext(slice('function holdSideRow(','function rememberSideCollapsed('),ctx);
+ let clicks=0,holds=0;ctx.holdSideRow(row,()=>clicks++,()=>holds++);
+ fire('pointerdown');timers.at(-1)();fire('contextmenu');row.onclick({});
+ assert.deepEqual([holds,clicks],[1,0],'a touch hold, with the contextmenu the browser adds, opens the menu once');
+ fire('pointerdown');fire('pointerup');assert.equal(timers.at(-1),null,'lifting early cancels the hold');row.onclick({});
+ assert.deepEqual([holds,clicks],[1,1],'a tap opens the chat');
+ fire('pointerdown');fire('pointermove',{clientX:20});assert.equal(timers.at(-1),null,'scrolling the list cancels it');
+ fire('pointerdown',{button:2,pointerType:'mouse'});fire('contextmenu');assert.equal(holds,2,'a right-click opens it');
+ assert.match(html,/<dialog id="chatRowMenu"[^]*?id="chatRowMenuHistory"[^]*?id="chatRowMenuRemove"[^]*?id="chatRowMenuCancel"/);
+ assert.match(app,/\$\('chatRowMenuHistory'\)\.onclick=\(\)=>runChatRowMenu\(deleteConversationHistory\);/);
+ assert.match(app,/\$\('chatRowMenuRemove'\)\.onclick=\(\)=>runChatRowMenu\(target=>removeConversation\(target\)\);/);
+});
