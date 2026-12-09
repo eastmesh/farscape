@@ -876,6 +876,7 @@ function sidebar() {
       b.dataset.kind=entry.kind;b.dataset.destination=String(entry.id);b.dataset.pickerGroup=kind;
       if(focusedResult && focusedResult.pickerGroup===kind && focusedResult.kind===entry.kind && focusedResult.destination===String(entry.id)) replacement=b;
       b.setAttribute('aria-pressed',String(entry.id===activeChannel));
+      if(chatIsMuted(entry.id))b.append(' ',mutedIcon());
       const unread=chatUnreadCount(entry.id);if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);b.append(' ',badge);}
       b.onclick=()=>{ openConversation(entry.id); if($('chatPickerDialog').open) $('chatPickerDialog').close(); };children.push(b);
     }
@@ -1038,6 +1039,24 @@ let chatPositions=loadChatPositions(localStorage),chatPositionsTimer=0;
 function persistChatPositions(){clearTimeout(chatPositionsTimer);chatPositionsTimer=setTimeout(()=>{try{localStorage.setItem(CHAT_POSITIONS_KEY,JSON.stringify(chatPositions));}catch{}},250);}
 function chatPositionKey(id){const pref=channelPreferenceIds.get(id)||contactPreferenceIds.get(id);return pref?`pref:${pref}`:`id:${id}`;}
 function chatRecord(id){const record=chatPositions[chatPositionKey(id)];return record&&typeof record==='object'?record:null;}
+// Muted chats show no unread counter anywhere. Keyed like the read marks, so a mute survives a service restart.
+const CHAT_MUTED_KEY='farscape.chat-muted.v1';
+function loadChatMuted(storage){try{const saved=JSON.parse(storage.getItem(CHAT_MUTED_KEY)||'[]');return new Set(Array.isArray(saved)?saved.filter(k=>typeof k==='string'):[]);}catch{return new Set();}}
+let chatMuted=loadChatMuted(localStorage);
+function chatIsMuted(id){return chatMuted.has(chatPositionKey(id));}
+function setChatMuted(id,muted){
+  const key=chatPositionKey(id);if(muted)chatMuted.add(key);else chatMuted.delete(key);
+  try{localStorage.setItem('farscape.chat-muted.v1',JSON.stringify([...chatMuted]));}catch{}
+  renderChatMute();sidebar();renderChatSide();
+}
+function renderChatMute(){
+  const button=$('chatMute');if(!button)return;
+  const id=channel(),muted=id!=null&&chatIsMuted(id);
+  button.hidden=id==null||!destinationEntries().some(entry=>entry.id===id);
+  button.setAttribute('aria-pressed',String(muted));
+  const label=muted?'Unmute this chat (show its unread count)':'Mute this chat (hide its unread count)';
+  button.setAttribute('aria-label',label);button.title=label;
+}
 function isOutgoingMessage(m){return !!(m[7] ?? (!live && m[2]==='You'));}
 // The index of the first message received after the read mark ({key,time}), or -1. A mark whose message is gone
 // falls back to its time.
@@ -1049,7 +1068,7 @@ function firstUnreadIndex(messages,read,keyOf,outgoing){
   return -1;
 }
 function unreadFrom(messages,index,outgoing){let count=0;if(index>=0)for(let i=index;i<messages.length;i++)if(!outgoing(messages[i]))count++;return count;}
-function chatUnreadCount(id){const messages=trackMessages(id);return unreadFrom(messages,firstUnreadIndex(messages,chatRecord(id)?.read,stableMessageKey,isOutgoingMessage),isOutgoingMessage);}
+function chatUnreadCount(id){if(chatIsMuted(id))return 0;const messages=trackMessages(id);return unreadFrom(messages,firstUnreadIndex(messages,chatRecord(id)?.read,stableMessageKey,isOutgoingMessage),isOutgoingMessage);}
 // Moves a chat's read mark forward to a message, never back.
 function markChatRead(id,message){
   if(!message)return;
@@ -1098,6 +1117,7 @@ function chat() {
   const id=channel(),log=$('messages'),same=chatShown===id;
   if(same)saveChatScroll(id);
   $('chatTitle').textContent = title(id) || 'No conversation';
+  renderChatMute();
   const messages=trackMessages(id),record=chatRecord(id);
   // The conversation's track colour and kind, for the track-coloured background and the timeline's bubble colours.
   const kind=contacts.has(id)?contacts.get(id).kind||'dm':'channel',color=trackColor(kind,id);
@@ -2462,6 +2482,7 @@ $('collapseToolbar').onclick=()=>{
   $('collapseToolbar').title=collapsed?'Expand toolbar':'Collapse toolbar';
   syncCollapseControlPlacement();
 };
+$('chatMute').onclick=()=>{const id=channel();if(id!=null)setChatMuted(id,!chatIsMuted(id));};
 $('chatPickerOpen').onclick = () => { sidebar(); $('chatPickerDialog').showModal(); $('search').focus(); };
 $('chatPickerClose').onclick = () => $('chatPickerDialog').close();
 $('timelineNewChat').onclick = () => { sidebar(); if(!addingContact) setAddContactStatus(''); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
@@ -4255,11 +4276,18 @@ function sideAvatar(name,color,emoji){
   if(color){avatar.style.setProperty('--side-avatar',color);avatar.style.setProperty('--side-avatar-ink',trackInk(color));}
   return avatar;
 }
-function sideRow(key,{name,sub,time,unread,color,pressed,onclick,tag='button',freshness,hint}){
+// A struck-through bell beside a muted chat, so it is clear why it has no unread count.
+function mutedIcon(){
+  const icon=element('span','','muted-icon');icon.setAttribute('role','img');icon.setAttribute('aria-label','Muted');icon.title='Muted';
+  icon.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 16v-5a6 6 0 0 0-9.7-4.7M6.3 8.6A6 6 0 0 0 6 11v5l-2 2h13M10 20a2 2 0 0 0 4 0M3 3l18 18"/></svg>';
+  return icon;
+}
+function sideRow(key,{name,sub,time,unread,muted,color,pressed,onclick,tag='button',freshness,hint}){
   const row=element(tag,'','side-row');row.dataset.sideKey=key;if(hint)row.title=hint;
   if(tag==='button'){row.type='button';row.onclick=onclick;row.setAttribute('aria-pressed',String(!!pressed));}
   const text=element('span','','side-text'),top=element('span','','side-top');
   top.append(element('strong',name,'side-name'));
+  if(muted)top.append(mutedIcon());
   if(time)top.append(element('time',time,'side-time'));
   text.append(top);
   if(sub)text.append(element('span',sub,'side-sub'));
@@ -4315,7 +4343,7 @@ function renderChatSidePanel(){
   // Every chat, with its newest message, for the recent list, the groups and the sort.
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
   const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
-    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
+    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
     sub,onclick:()=>openConversation(entry.id)});
   const sections=[];
   for(const [id,label] of CHAT_SIDE_SECTIONS){
@@ -4344,7 +4372,7 @@ function renderChatSidePanel(){
       const rows=items.map(({device:d,name})=>{
         const chattable=Number.isInteger(d.id) && contacts.has(d.id),kind=contacts.get(d.id)?.kind||'dm';
         return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
-          color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,
+          color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),
           hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
           onclick:chattable?()=>openConversation(d.id):()=>openDeviceInContacts(d)});
       });
@@ -4398,8 +4426,14 @@ function arrivalTrackColor(key,state){
   const contact=(state.contacts||[]).find(c=>`${c.kind}:${c.preferenceId}`===key);
   return contact?trackColor(contact.kind,contact.id):null;
 }
+function arrivalTrackMuted(key,state){
+  const track=(state.channels||[]).find(ch=>ch.preferenceId===key)||(state.contacts||[]).find(c=>`${c.kind}:${c.preferenceId}`===key);
+  return !!track&&chatIsMuted(track.id);
+}
 function glowForArrivals(keys,state){
   if(!chatSideGlow || mode!=='chat' || document.hidden)return;
+  // A muted chat does not call for attention.
+  keys=keys.filter(key=>!arrivalTrackMuted(key,state));if(!keys.length)return;
   const color=arrivalTrackColor(keys[keys.length-1],state);
   if(!color || !/^#[0-9a-f]{6}$/i.test(color))return;
   const area=chatGlowArea();if(!area)return;
@@ -4769,7 +4803,7 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
-  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow'];
+  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','farscape.chat-muted.v1'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];

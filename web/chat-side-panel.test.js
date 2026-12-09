@@ -121,13 +121,13 @@ test('messages arriving in the open chat are animated in, unless switched off', 
   assert.match(html, /@media\(prefers-reduced-motion:reduce\)\{#messages article\.arrived\{animation:none\}/);
 });
 
-function glowContext({mode = 'chat', on = true, sidebarLeft = 300, conversationRight = 1360, width = 1660, hidden = false} = {}) {
+function glowContext({muted = [], mode = 'chat', on = true, sidebarLeft = 300, conversationRight = 1360, width = 1660, hidden = false} = {}) {
   const code = app.slice(app.indexOf('// Chat: the empty space either side of the centred chat glows'), app.indexOf('for(const glow of [$(\'chatGlowLeft\'),$(\'chatGlowRight\')])glow.addEventListener('));
   const glow = () => ({hidden: true, offsetWidth: 0, props: {}, style: {setProperty(k, v) { this[k] = v; }}, classList: {set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }}});
   const nodes = {chatGlowLeft: glow(), chatGlowRight: glow(),
     chatSidebar: {getClientRects: () => [1], getBoundingClientRect: () => ({left: sidebarLeft})},
     chat: {hidden: mode !== 'chat', getBoundingClientRect: () => ({top: 60}), querySelector: () => ({getBoundingClientRect: () => ({right: conversationRight})})}};
-  const ctx = {$: id => nodes[id], mode, chatSideGlow: on, getComputedStyle: () => ({display: 'flex'}), document: {hidden, documentElement: {clientWidth: width}},
+  const ctx = {$: id => nodes[id], mode, chatSideGlow: on, chatIsMuted: id => muted.includes(id), getComputedStyle: () => ({display: 'flex'}), document: {hidden, documentElement: {clientWidth: width}},
     trackColor: (kind, id) => ({'channel:3': '#e53935', 'dm:0': '#1e88e5'})[`${kind}:${id}`]};
   vm.createContext(ctx); vm.runInContext(code, ctx);
   return {ctx, nodes};
@@ -160,4 +160,32 @@ test('no glow outside Chat, when switched off, in a hidden tab, or where there i
   assert.equal(nodes.chatGlowRight.hidden, true);
   assert.match(html, /\.chat-glow\[hidden\],#chat\[hidden\]~\.chat-glow\{display:none\}/, 'leaving Chat hides a glow at once');
   assert.match(app, /const arrived=processChannelNotifications\(state\);\n\s*if\(arrived\?\.length\)glowForArrivals\(arrived,state\);/);
+});
+
+test('a muted chat does not glow, but another arrival alongside it still does', () => {
+  let {ctx, nodes} = glowContext({muted: [3, 0]});
+  ctx.glowForArrivals(['pub', 'dm:alice'], glowState);
+  assert.equal(nodes.chatGlowLeft.classList.set.has('glowing'), false);
+  ({ctx, nodes} = glowContext({muted: [0]}));
+  ctx.glowForArrivals(['pub', 'dm:alice'], glowState);
+  assert.equal(nodes.chatGlowLeft.style['--glow'], 'rgba(229,57,53,.55)', 'the unmuted channel glows');
+});
+
+test('muting a chat hides its unread count everywhere and marks it muted', () => {
+  const code = app.slice(app.indexOf('// Muted chats show no unread counter anywhere.'), app.indexOf('function isOutgoingMessage(m){'));
+  const store = {};
+  const ctx = {localStorage: {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }},
+    channelPreferenceIds: new Map([[3, 'pub']]), contactPreferenceIds: new Map(), chatPositionKey: id => `pref:${id === 3 ? 'pub' : id}`,
+    $: () => null, sidebar() {}, renderChatSide() {}, channel: () => 3, destinationEntries: () => []};
+  vm.createContext(ctx); vm.runInContext(code + ';this.get=()=>chatMuted;', ctx);
+  ctx.setChatMuted(3, true);
+  assert.equal(ctx.chatIsMuted(3), true);
+  assert.deepEqual(JSON.parse(store['farscape.chat-muted.v1']), ['pref:pub'], 'kept by preference id, so it survives a restart');
+  ctx.setChatMuted(3, false);
+  assert.equal(ctx.chatIsMuted(3), false);
+  assert.match(app, /function chatUnreadCount\(id\)\{if\(chatIsMuted\(id\)\)return 0;/, 'every counter reads chatUnreadCount');
+  assert.match(app, /'chatSideGlow','farscape\.chat-muted\.v1'\];/, 'saved in profiles');
+  assert.match(app, /if\(muted\)top\.append\(mutedIcon\(\)\);/);
+  assert.match(app, /if\(chatIsMuted\(entry\.id\)\)b\.append\(' ',mutedIcon\(\)\);/);
+  assert.match(html, /<h1 id="chatTitle"><\/h1><button id="chatMute" class="icon-button" type="button" aria-pressed="false"/);
 });

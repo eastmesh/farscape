@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Chats can be muted with the bell beside the chat's name. A muted chat shows no unread count in the side panel, its group or the Conversations picker, is marked with a struck-through bell, and does not make the sides of the window glow. Mutes are remembered and saved in profiles.
 - Every big bubble (an enlarged message, and the large reply and compose boxes) has a drop shadow. On touch screens they follow your finger when dragged: let go after a short drag and the bubble springs back; drag or flick it further and it flies off the screen, stepping to the next or previous message, closing the enlarged message, or putting the reply or compose box away with your draft kept.
 - Chat on computers and tablets shows the conversation in a fixed-width column with the side panel beside it, both centred in the window.
 - New messages are easier to notice in Chat: one arriving in the open chat fades in with a short glow in the conversation's colour, and the empty space either side of the centred chat glows in the colour of the conversation the message came from. Turn either off in Settings → Messages.
