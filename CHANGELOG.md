@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Swiping an enlarged message sideways brings the next (or previous) message in behind it as you drag, growing and fading in as far as you have dragged; let go and it settles into place as the old one flies off, or slides back out if you didn't swipe far enough.
 - Chat no longer redraws the whole conversation, and resets where it is scrolled, every time anything on the radio changes. The open chat is left alone unless its own messages change, and new ones are added at the end: you follow them if you are at the bottom and stay put if you have scrolled up. The side panel and the phone Conversations view wait until you stop scrolling them before updating.
 - Chat has a **Mark all as read** button (✓✓) beside the search box in the side panel and the phone Conversations view. It clears every unread count at once, muted chats included, and is greyed out when nothing is unread.
 - On phones, the Conversations button opens a full-screen list that matches the side panel on computers: chats and devices sorted into Recent, Groups, Channels, Companions, Rooms, and Repeaters and sensors, with a search box and a filter button to choose which sections show and how they are sorted.

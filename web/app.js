@@ -3087,14 +3087,14 @@ function openMessageZoom(message){
   renderMessageZoom();
   $('messageZoomBubble').focus({preventScroll:true});
 }
-function navigateMessageZoom(direction){
+function navigateMessageZoom(direction,animate=true){
   if(zoomReplying)return;
   const next=readerAdjacentMessage(data,zoomMessage,direction);
   if(!next)return;
   zoomMessage=next;selected=next;
   for(const clip of $('board').querySelectorAll('.clip'))clip.setAttribute('aria-current',String(clip.messages.includes(next)));
   updateMessageNav();
-  renderMessageZoom(direction);
+  renderMessageZoom(animate?direction:0);
 }
 function closeMessageZoom(){
   const dialog=$('messageZoomDialog');
@@ -3102,7 +3102,7 @@ function closeMessageZoom(){
   if(dialog.contains($('messageActionsBubble')))closeMessageActionsBubble();
   if(zoomReplying)closeMessageZoomReply(false);
   if(dialog.open)dialog.close();
-  zoomMessage=null;zoomSwipe=null;
+  zoomMessage=null;zoomSwipe=null;hideMessageZoomPeek();
 }
 // Escape (or the configured close shortcut) peels one layer at a time: the actions bubble, then reply mode, then the view.
 function dismissMessageZoom(){
@@ -3276,7 +3276,7 @@ function bubbleFlyAway(element,dx,dy,done){
 }
 // follow(dx,dy) limits how the bubble moves (resisting where a swipe would do nothing); decide(gesture) returns what a
 // swipe does, or nothing to spring back.
-function bubbleSwipe(element,{follow,decide}){
+function bubbleSwipe(element,{follow,decide,moved=()=>{},released=()=>{}}){
   let drag=null;
   element.addEventListener('pointerdown',e=>{
     if(e.pointerType==='mouse' || element.classList.contains('flying'))return;
@@ -3294,12 +3294,14 @@ function bubbleSwipe(element,{follow,decide}){
     [drag.dx,drag.dy]=follow(rawX,rawY);
     element.style.transform=bubbleSwipeTransform(drag.dx,drag.dy);
     element.style.opacity=String(Math.max(.4,1-Math.hypot(drag.dx,drag.dy)/(Math.max(window.innerWidth,window.innerHeight)*.9)));
+    moved(drag.dx,drag.dy);
   });
   const end=(e,cancelled)=>{
     if(drag?.id!==e.pointerId)return;
     const d=drag;drag=null;if(!d.moved)return;
     const [x0,y0,t0]=d.samples[0],[x1,y1,t1]=d.samples[d.samples.length-1],dt=Math.max(1,t1-t0);
     const action=cancelled?null:decide({dx:e.clientX-d.x,dy:e.clientY-d.y,vx:(x1-x0)/dt,vy:(y1-y0)/dt});
+    released(!!action);
     if(action)bubbleFlyAway(element,d.dx,d.dy,action);else bubbleSpringBack(element);
   };
   element.addEventListener('pointerup',e=>end(e,false));
@@ -3317,12 +3319,46 @@ function bubbleSwipe(element,{follow,decide}){
 // scrolling it.
 function messageZoomScrolls(){const bubble=$('messageZoomBubble');return bubble.scrollHeight>bubble.clientHeight+1;}
 function syncMessageZoomTouch(){$('messageZoomBubble').style.touchAction=messageZoomScrolls()?'pan-y':'none';}
+// While the enlarged message is dragged sideways, the message it will change to comes in from the other side behind
+// it, as far in as the drag has gone; let go and it settles into place as the old one flies off, or slides back out.
+let zoomPeek=null;
+function messageZoomPeekTransform(direction,rest,width){return `translate(${direction*rest*width*.45}px,-50%) scale(${1-.12*rest})`;}
+function hideMessageZoomPeek(){
+  const peek=$('messageZoomPeek');zoomPeek=null;clearTimeout(peek.hideTimer);
+  peek.hidden=true;peek.classList.remove('peek-settling');peek.style.cssText='';
+}
+function moveMessageZoomPeek(dx,dy){
+  const peek=$('messageZoomPeek'),direction=dx<0?1:-1;
+  const next=dx && Math.abs(dx)>=Math.abs(dy) && !zoomReplying && zoomMessage && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? readerAdjacentMessage(data,zoomMessage,direction) : null;
+  if(!next){if(zoomPeek)hideMessageZoomPeek();return;}
+  if(zoomPeek?.message!==next){
+    // Dressed as the enlarged bubble will be for that message, at the same place and width.
+    const bubble=$('messageZoomBubble');
+    clearTimeout(peek.hideTimer);peek.classList.remove('peek-settling');peek.hidden=false;
+    $('messageZoomPeekMeta').textContent=`${next[2]} · ${clock(next[1])}${isFavoriteMessage(next)?` ${favoriteEmoji}`:''}`;
+    renderInviteText($('messageZoomPeekBody'),next[3]);
+    styleMessageZoomBubble(next,peek);
+    peek.style.setProperty('color',readableInk(...paintedBackground(peek)));
+    peek.style.left=`${bubble.offsetLeft}px`;peek.style.width=`${bubble.offsetWidth}px`;
+    zoomPeek={message:next,direction,width:bubble.offsetWidth};
+  }
+  const progress=Math.min(1,Math.abs(dx)/(zoomPeek.width*.6));
+  peek.style.transform=messageZoomPeekTransform(direction,1-progress,zoomPeek.width);peek.style.opacity=String(progress);
+}
+function releaseMessageZoomPeek(swiped){
+  const peek=$('messageZoomPeek');if(!zoomPeek)return;
+  peek.classList.add('peek-settling');void peek.offsetWidth;
+  if(swiped){peek.style.transform='translate(0,-50%) scale(1)';peek.style.opacity='1';return;}
+  peek.style.transform=messageZoomPeekTransform(zoomPeek.direction,1,zoomPeek.width);peek.style.opacity='0';
+  zoomPeek=null;peek.hideTimer=setTimeout(hideMessageZoomPeek,300);
+}
 // The enlarged message: sideways shows the next or previous message (resisting at either end), up or down closes it.
 bubbleSwipe($('messageZoomBubble'),{
+  moved:moveMessageZoomPeek,released:releaseMessageZoomPeek,
   follow:(dx,dy)=>[readerAdjacentMessage(data,zoomMessage,dx<0?1:-1)?dx:dx*.3,messageZoomScrolls()?0:dy],
   decide:gesture=>{
     const swipe=bubbleSwipeAxis(gesture);if(!swipe || !zoomMessage)return null;
-    if(swipe.horizontal){const direction=swipe.sign<0?1:-1;return readerAdjacentMessage(data,zoomMessage,direction)?()=>navigateMessageZoom(direction):null;}
+    if(swipe.horizontal){const direction=swipe.sign<0?1:-1;return readerAdjacentMessage(data,zoomMessage,direction)?()=>{navigateMessageZoom(direction,!zoomPeek);hideMessageZoomPeek();}:null;}
     return messageZoomScrolls()?null:()=>closeMessageZoom();
   }});
 // Writing or replying in the large bubble: a swipe any way puts it away, keeping the draft.
