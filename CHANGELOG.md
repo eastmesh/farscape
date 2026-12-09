@@ -9,6 +9,9 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Colour settings open a picker of the page's own in every browser, straight away: a colour square, a hue bar, a hex box, preset swatches and your recent colours. Safari had started showing a box of swatches first. System picker… still opens the browser's own picker.
+- You can choose the colour of your own message bubbles: Settings → Display → Your bubble colour. Automatic gives them one the way everyone else's is picked.
+- Different senders no longer share look-alike bubble colours. Names that differed by a letter or a number (Node1, Node2) got almost the same colour, and only the hue varied. Colours now also vary in tone, a new sender gets a colour that looks different from the senders already shown, and each keeps the colour it was given.
 - Browsers that can show the timeline are no longer sent to the lite chat page. The check that picks out old browsers counted any error as "too old", including a security policy (from a proxy, an extension or a managed device) that blocks running code from text, so some current browsers were sent away. Now only a browser that genuinely can't read the page's scripts goes to /lite, and the lite chat list has a Full page with timeline link back.
 
 ## 2026-12-08

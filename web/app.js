@@ -200,25 +200,87 @@ function readableInk(r,g,b) {
 function trackInk(color) { return readableInk(...[1,3,5].map(i=>parseInt(color.slice(i,i+2),16))); }
 // The direction to shade a track colour so its ink keeps (or gains) contrast: away from the ink.
 function trackShade(color) { return trackInk(color)==='#fff' ? '#000' : '#fff'; }
-function hueInk(hue) {
-  const a=0.65*Math.min(0.5,1-0.5),component=n=>{const k=(n+hue/30)%12;return (0.5-a*Math.max(-1,Math.min(k-3,9-k,1)))*255};
+function hslInk(hue,saturation=65,lightness=50) {
+  const l=lightness/100,a=saturation/100*Math.min(l,1-l),component=n=>{const k=(n+hue/30)%12;return (l-a*Math.max(-1,Math.min(k-3,9-k,1)))*255};
   return readableInk(component(0),component(8),component(4));
 }
-function senderHue(name) {
-  let hash=0;const identity=`name:${name}`;
-  for(let j=0;j<identity.length;j++)hash=((hash<<5)-hash+identity.charCodeAt(j))|0;
-  return Math.abs(hash)%360;
+function hueInk(hue) { return hslInk(hue); }
+// Sender bubble colours. A name's first choice comes from a well-mixed hash of it: a hue and one of a few
+// saturation and lightness tones, so names that differ by a letter (Node1, Node2) land far apart. A name seen for the
+// first time also avoids looking like the senders already shown: it takes the first of a few hashed candidates that
+// is far enough from them, or else the one farthest away. Once given, a name keeps its colour (saved in this
+// browser, and in profiles), so a colour never changes under a reader.
+const SENDER_COLOR_STORAGE='farscape.sender-colors.v1';
+const SENDER_TONES=[[65,50],[80,38],[60,64],[45,48]];
+const SENDER_COLOR_MAX=600,SENDER_SHOWN_MAX=48,SENDER_CANDIDATES=12,SENDER_DISTINCT=24;
+const senderColors=new Map(),senderShown=new Map();
+try {
+  const saved=JSON.parse(localStorage.getItem(SENDER_COLOR_STORAGE)||'{}');
+  if(saved&&typeof saved==='object'&&!Array.isArray(saved))for(const [name,c] of Object.entries(saved))
+    if(Array.isArray(c)&&c.length===3&&c.every(v=>Number.isFinite(v))&&c[0]>=0&&c[0]<360&&c[1]>=0&&c[1]<=100&&c[2]>=0&&c[2]<=100)senderColors.set(name,c);
+} catch {}
+function senderHash(text) {
+  // FNV-1a with a MurmurHash3 finish, so every character moves every bit.
+  let h=0x811c9dc5;
+  for(let j=0;j<text.length;j++){h^=text.charCodeAt(j);h=Math.imul(h,0x01000193);}
+  h^=h>>>16;h=Math.imul(h,0x85ebca6b);h^=h>>>13;h=Math.imul(h,0xc2b2ae35);h^=h>>>16;
+  return h>>>0;
 }
+function senderCandidate(name,n) {
+  const h=senderHash(n?`name:${name}#${n}`:`name:${name}`),[saturation,lightness]=SENDER_TONES[Math.floor(h/360)%SENDER_TONES.length];
+  return [h%360,saturation,lightness];
+}
+function hslRgb(hue,saturation,lightness) {
+  const l=lightness/100,a=saturation/100*Math.min(l,1-l),f=n=>{const k=(n+hue/30)%12;return (l-a*Math.max(-1,Math.min(k-3,9-k,1)))*255};
+  return [f(0),f(8),f(4)];
+}
+// CIE Lab, where distance follows how different two colours look.
+function colorLab([r,g,b]) {
+  const linear=v=>{v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4};[r,g,b]=[r,g,b].map(linear);
+  const f=t=>t>0.008856?Math.cbrt(t):7.787*t+16/116;
+  const x=f((r*0.4124+g*0.3576+b*0.1805)/0.95047),y=f(r*0.2126+g*0.7152+b*0.0722),z=f((r*0.0193+g*0.1192+b*0.9505)/1.08883);
+  return [116*y-16,500*(x-y),200*(y-z)];
+}
+function senderColor(name) {
+  let color=senderColors.get(name);
+  if(!color) {
+    const shown=[...senderShown.values()];let best=null,bestDistance=-1;
+    for(let n=0;n<SENDER_CANDIDATES;n++){
+      const candidate=senderCandidate(name,n),lab=colorLab(hslRgb(...candidate));
+      const distance=shown.length?Math.min(...shown.map(o=>Math.hypot(o[0]-lab[0],o[1]-lab[1],o[2]-lab[2]))):Infinity;
+      if(distance>bestDistance){best=candidate;bestDistance=distance;}
+      if(distance>=SENDER_DISTINCT)break;
+    }
+    color=best;senderColors.set(name,color);
+    while(senderColors.size>SENDER_COLOR_MAX)senderColors.delete(senderColors.keys().next().value);
+    try { localStorage.setItem(SENDER_COLOR_STORAGE,JSON.stringify(Object.fromEntries(senderColors))); } catch {}
+  }
+  if(!senderShown.has(name)) {
+    senderShown.set(name,colorLab(hslRgb(...color)));
+    while(senderShown.size>SENDER_SHOWN_MAX)senderShown.delete(senderShown.keys().next().value);
+  }
+  return color;
+}
+function senderHue(name) { return senderColor(name)[0]; }
+// Settings → Display: the colour of your own bubbles, or '' for one picked like everyone else's.
+const OWN_BUBBLE_COLOR_STORAGE='farscape.own-bubble-color.v1';
+let ownBubbleColor='';
+try { const saved=localStorage.getItem(OWN_BUBBLE_COLOR_STORAGE); if(/^#[0-9a-f]{6}$/i.test(saved||'')) ownBubbleColor=saved.toLowerCase(); } catch {}
 function setSenderBubbleColor(style,kind,message,contactIdentity) {
   // The web snapshot exposes a room author's name, but no stable sender key.
   // Unnamed room authors therefore share a deterministic room-specific fallback.
+  if(['channel','dm','room'].includes(kind) && message[7]===true && ownBubbleColor) {
+    style.setProperty('--bubble-color',ownBubbleColor);
+    style.setProperty('--bubble-ink',trackInk(ownBubbleColor));
+    return;
+  }
   const name=kind==='channel' ? message[2] : message[7]===true ? 'outgoing' :
     kind==='dm' ? `contact:${contactIdentity || message[0]}` :
     kind==='room' ? (String(message[2] || '').trim() ? `room-sender:${message[2]}` : `room-unknown:${contactIdentity || message[0]}`) : '';
   if(['channel','dm','room'].includes(kind) && typeof name==='string' && name.trim()) {
-    const hue=senderHue(name);
-    style.setProperty('--bubble-color',`hsl(${hue} 65% 50%)`);
-    style.setProperty('--bubble-ink',hueInk(hue));
+    const [hue,saturation,lightness]=senderColor(name);
+    style.setProperty('--bubble-color',`hsl(${hue} ${saturation}% ${lightness}%)`);
+    style.setProperty('--bubble-ink',hslInk(hue,saturation,lightness));
   } else {
     style.removeProperty('--bubble-color');style.removeProperty('--bubble-ink');
   }
@@ -4217,7 +4279,7 @@ const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_S
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
-  'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1'];
+  'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
@@ -4409,6 +4471,15 @@ $('trackClickAction').value=trackClickAction;
 $('trackClickAction').onchange=()=>{trackClickAction=$('trackClickAction').value==='compose'?'compose':'select';try{localStorage.setItem('trackClickAction',trackClickAction);}catch{}};
 $('swapMessageGestures').onchange=()=>{messageGestures=$('swapMessageGestures').checked?'swap':'standard';try{localStorage.setItem('messageGestures',messageGestures);}catch{}};
 $('playbackClockStyle').value=playbackClockStyle;
+// Your bubble colour. While automatic, the picker keeps the colour last chosen (or its first), to start from.
+function showOwnBubbleColor(){
+  const input=$('ownBubbleColor'),reset=$('ownBubbleColorReset');
+  if(ownBubbleColor)input.value=ownBubbleColor;
+  reset.disabled=!ownBubbleColor;reset.textContent=ownBubbleColor?'Automatic':'Automatic (in use)';
+}
+showOwnBubbleColor();
+$('ownBubbleColor').oninput=()=>{ownBubbleColor=$('ownBubbleColor').value.toLowerCase();try{localStorage.setItem(OWN_BUBBLE_COLOR_STORAGE,ownBubbleColor);}catch{}showOwnBubbleColor();if(mode==='chat')chat();else timeline();};
+$('ownBubbleColorReset').onclick=()=>{ownBubbleColor='';try{localStorage.removeItem(OWN_BUBBLE_COLOR_STORAGE);}catch{}showOwnBubbleColor();if(mode==='chat')chat();else timeline();};
 $('playbackClockColor').value=playbackClockColor||'#f5e7bb';applyPlaybackClockColor();
 $('playbackClockColor').oninput=()=>{playbackClockColor=$('playbackClockColor').value.toLowerCase();try{localStorage.setItem(CLOCK_COLOR_STORAGE,playbackClockColor);}catch{}applyPlaybackClockColor();};
 $('playbackClockColorReset').onclick=()=>{playbackClockColor='';$('playbackClockColor').value='#f5e7bb';try{localStorage.removeItem(CLOCK_COLOR_STORAGE);}catch{}applyPlaybackClockColor();};

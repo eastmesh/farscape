@@ -467,6 +467,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../web/app.js")),
     ("/button-shortcuts.js", "text/javascript; charset=utf-8", include_bytes!("../web/button-shortcuts.js")),
     ("/global-search.js", "text/javascript; charset=utf-8", include_bytes!("../web/global-search.js")),
+    ("/color-picker.js", "text/javascript; charset=utf-8", include_bytes!("../web/color-picker.js")),
     ("/assets/farscape-wordmark.png", "image/png", include_bytes!("../web/assets/farscape-wordmark.png")),
     ("/assets/farscape-icon-black.png", "image/png", include_bytes!("../web/assets/farscape-icon-black.png")),
     ("/assets/farscape-icon-white.png", "image/png", include_bytes!("../web/assets/farscape-icon-white.png")),
