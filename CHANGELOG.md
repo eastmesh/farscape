@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Holding a message in Chat (or right-clicking it) brings up Copy, Reply and Favourite, as on the timeline. Reply starts the message box with the sender's mention.
 - **W** hides or shows the timeline's toolbar, and **Q** the header (in Chat too). Both can be changed in Settings → Shortcuts.
 - A group hidden on the timeline no longer shows in Chat's Groups list.
 - The header can be hidden in Chat too. While it is hidden, the button to bring it back sits beside the chat's mute bell. Chat and the timeline each remember whether their header is hidden.

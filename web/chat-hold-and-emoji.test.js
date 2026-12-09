@@ -44,3 +44,24 @@ test('a group hidden on the timeline is left out of Chat’s groups, and W and Q
   Object.entries(shortcuts.defaults).filter(([k])=>!/^(reader|compose|reply|global|track|height):/.test(k)).length,'no two timeline shortcuts share a key');
  assert.match(app,/if\(mode==='chat' && window\.handleChatShortcut && window\.handleChatShortcut\(e\)\) return;/);
 });
+
+test('holding a chat message opens the copy, reply and favourite actions; Reply fills the message box',()=>{
+ const listeners={},timers=[];const shown=[];
+ const log={addEventListener:(type,fn)=>(listeners[type]??=[]).push(fn),querySelectorAll:()=>[]};
+ const article={message:[0,1,'Ann','hi'],closest:sel=>sel==='article'?article:null};
+ const target={closest:sel=>sel==='article'?article:null};
+ const fire=(type,e={})=>{for(const fn of listeners[type]||[])fn({target,button:0,pointerType:'touch',clientX:0,clientY:0,preventDefault(){shown.push('prevented')},...e});};
+ const drafts=['hello'],focused=[];
+ const ctx={$:id=>id==='messages'?log:{disabled:false,focus(){focused.push(id)},setSelectionRange(){}},setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout:id=>{timers[id-1]=null;},Math,window:{},
+  showMessageActionsBubble:(m,anchor)=>shown.push([m[2],anchor===article]),stableMessageKey:()=>'k',drafts,activeChannel:0,openConversation(){},syncComposer(){},
+  trackKind:()=>'channel',isOutgoingMessage:()=>false};
+ vm.createContext(ctx);
+ vm.runInContext(slice('function readerReplyDraft(','function rulerTickStep('),ctx);
+ vm.runInContext(slice('function chatMessageArticle(','// Pressing and holding a timeline message'),ctx);
+ fire('pointerdown');fire('pointerup');assert.equal(timers.at(-1),null,'a tap does nothing');
+ fire('pointerdown');fire('pointermove',{clientY:20});assert.equal(timers.at(-1),null,'scrolling cancels the hold');
+ fire('pointerdown');timers.at(-1)();assert.deepEqual(shown,[['Ann',true]],'a hold opens the actions on that message');
+ fire('contextmenu');assert.deepEqual(shown.slice(1),['prevented',['Ann',true]],'and so does a right-click');
+ ctx.replyInChat([0,1,'Ann','hi']);assert.equal(drafts[0],'@[Ann] hello','the mention goes before what was typed');assert.deepEqual(focused,['draft']);
+ assert.match(app,/if\(mode==='chat'\)\{replyInChat\(message\);return;\}/);
+});

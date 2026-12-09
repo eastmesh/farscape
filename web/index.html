@@ -61,7 +61,7 @@
 #messages article time,#messages article .dm-delivery{font-size:.75em}
 #chatComposer #draft{font-size:calc(16px * var(--chat-text-scale,1))}
 @media(pointer:coarse){#chatComposer #draft{font-size:max(16px,calc(16px * var(--chat-text-scale,1)))}}
-#chatMute{margin-left:auto;flex:none}#draft{display:block;resize:none;overflow-y:hidden;line-height:normal;white-space:pre-wrap;overflow-wrap:break-word}@media(pointer:coarse),(max-width:580px){#composer #draft{padding-top:calc((44px - 1.2em - 4px) / 2);padding-bottom:calc((44px - 1.2em - 4px) / 2)}}.chat-heading #collapseHeader{margin-left:auto;flex:none}#chatMute:not([hidden])+#collapseHeader{margin-left:0}
+#chatMute{margin-left:auto;flex:none}#draft::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#draft{display:block;resize:none;overflow-y:hidden;line-height:normal;white-space:pre-wrap;overflow-wrap:break-word}@media(pointer:coarse),(max-width:580px){#composer #draft{padding-top:calc((44px - 1.2em - 4px) / 2);padding-bottom:calc((44px - 1.2em - 4px) / 2)}}.chat-heading #collapseHeader{margin-left:auto;flex:none}#chatMute:not([hidden])+#collapseHeader{margin-left:0}
 #chatComposerHandle{position:relative;height:14px;margin:0 0 2px;cursor:ns-resize;touch-action:none;-webkit-user-select:none;user-select:none}
 #chatComposerHandle::before{content:'';position:absolute;left:50%;top:5px;width:44px;height:4px;margin-left:-22px;border-radius:2px;background:var(--theme-border,#5a646a);transition:background .15s ease,width .15s ease}
 #chatComposerHandle:hover::before,#chatComposerHandle:focus-visible::before,#chatComposerHandle.dragging::before{background:var(--active-track-color,#7cdbc2);width:64px;margin-left:-32px}
@@ -924,7 +924,7 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 .contacts-histories{margin:14px 0 6px;padding:4px 10px 8px;border:1px solid var(--theme-border,#52616b);border-radius:8px}
 .contact-preview{display:block;color:var(--theme-muted,#b8c4cd);font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* The confirmation asked before removing a conversation or deleting its messages. */
-#removeConfirmDialog{width:min(460px,94vw);padding:16px 20px}#chatRowMenu{width:min(360px,94vw);padding:16px 20px}#chatRowMenu h2{margin:0 0 12px;font-size:1.15rem;overflow-wrap:break-word}.chat-row-menu-actions{display:flex;flex-direction:column;gap:8px}.chat-row-menu-actions button{width:100%;min-height:44px}#chatSidebar .side-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#removeConfirmDialog{width:min(460px,94vw);padding:16px 20px}#chatRowMenu{width:min(360px,94vw);padding:16px 20px}#chatRowMenu h2{margin:0 0 12px;font-size:1.15rem;overflow-wrap:break-word}.chat-row-menu-actions{display:flex;flex-direction:column;gap:8px}.chat-row-menu-actions button{width:100%;min-height:44px}@media(pointer:coarse){#messages article{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}}#chatSidebar .side-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 #removeConfirmDialog h2{margin:0 0 8px;font-size:1.15rem}
 .remove-confirm-history{display:flex;align-items:flex-start;gap:8px;margin:10px 0}
 .remove-confirm-history input,.remove-confirm-history textarea.draft-input{width:20px;height:20px;min-height:0;margin:2px 0 0;flex:0 0 auto}

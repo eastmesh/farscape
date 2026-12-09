@@ -3118,10 +3118,37 @@ messageActionFavorite.onclick=()=>{
   const message=actionBubbleMessage;toggleFavoriteMessage(message);
   if(mode==='chat')chat();else timeline();
   if($('messageZoomDialog').open){renderMessageZoom();showMessageActionsBubble(message,actionBubbleAnchor||$('messageZoomBubble'));return;}
-  const freshAnchor=[...$('board').querySelectorAll('.clip')].find(clip=>clip.messages?.includes(message));
+  const freshAnchor=mode==='chat'?chatMessageArticle(message):[...$('board').querySelectorAll('.clip')].find(clip=>clip.messages?.includes(message));
   // Re-showing the bubble also relabels the button from the message's new favourite state.
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
 };
+// Chat: holding a message (or right-clicking it) opens the same actions as on the timeline: copy, reply, favourite.
+// Moving the finger, as when scrolling, cancels the hold; links in the message keep their own taps.
+function chatMessageArticle(message){const key=stableMessageKey(message);return [...$('messages').querySelectorAll('article')].find(item=>item.dataset.key===key)||null;}
+let chatHold=null;
+function cancelChatHold(){if(chatHold){clearTimeout(chatHold.timer);chatHold=null;}}
+$('messages').addEventListener('pointerdown',e=>{
+  cancelChatHold();
+  const item=e.target.closest?.('article');
+  if(!item?.message || (e.button!==0 && e.pointerType==='mouse') || e.target.closest('a,button'))return;
+  const hold={x:e.clientX,y:e.clientY,item,timer:setTimeout(()=>{chatHold=null;window.getSelection?.()?.removeAllRanges();showMessageActionsBubble(item.message,item);},550)};
+  chatHold=hold;
+});
+$('messages').addEventListener('pointermove',e=>{if(chatHold && Math.hypot(e.clientX-chatHold.x,e.clientY-chatHold.y)>8)cancelChatHold();});
+for(const type of ['pointerup','pointercancel','scroll'])$('messages').addEventListener(type,cancelChatHold);
+$('messages').addEventListener('contextmenu',e=>{
+  const item=e.target.closest?.('article');
+  if(!item?.message || e.target.closest('a,button'))return;
+  e.preventDefault();cancelChatHold();showMessageActionsBubble(item.message,item);
+});
+// Reply in Chat starts the message box with the sender's mention (in channels and rooms) and puts the cursor after it.
+function replyInChat(message){
+  const id=message[0];if(id!==activeChannel)openConversation(id);
+  const draft=readerReplyDraft(drafts[id]||'','',message[2],trackKind(id),isOutgoingMessage(message)).text;
+  drafts[id]=draft;syncComposer();
+  const box=$('draft');if(box.disabled)return;
+  box.focus({preventScroll:true});box.setSelectionRange?.(draft.length,draft.length);
+}
 // Pressing and holding a timeline message shows it as one big bubble in large type over the page; swiping (or the arrows)
 // steps through the same channel, and clicking anywhere off the bubble (or Escape) closes it.
 let zoomMessage=null,zoomSwipe=null,zoomHoldTimer=0,zoomReplying=false,zoomReplySending=false;
@@ -3483,6 +3510,7 @@ messageActionReply.onclick=()=>{
   const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   closeMessageActionsBubble();
   if($('messageZoomDialog').open){zoomMessage=message;openMessageZoomReply();return;}
+  if(mode==='chat'){replyInChat(message);return;}
   openTimelineComposer(message[0],{clientX:rect.left-8,clientY:rect.top-8},{text:initial.text,autoPrefix:initial.autoPrefix,draftKey:messageKey(message),message});
 };
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }

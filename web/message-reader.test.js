@@ -106,7 +106,7 @@ test('enlarged message arrows are a saved option and press-and-hold opens the ac
  const show=app.slice(app.indexOf('function showMessageActionsBubble('),app.indexOf('messageActionFavorite.onclick='));
  assert.match(show,/inZoom=zoom\.open,host=inZoom\?zoom:messageActionsHome/);
  const reply=app.slice(app.indexOf('messageActionReply.onclick='));
- assert.match(reply,/if\(\$\('messageZoomDialog'\)\.open\)\{zoomMessage=message;openMessageZoomReply\(\);return;\}\n  openTimelineComposer/,'Reply inside the enlarged view switches it to reply mode');
+ assert.match(reply,/if\(\$\('messageZoomDialog'\)\.open\)\{zoomMessage=message;openMessageZoomReply\(\);return;\}\n  if\(mode==='chat'\)\{replyInChat\(message\);return;\}\n  openTimelineComposer/,'Reply inside the enlarged view switches it to reply mode');
 });
 test('the enlarged message has no header, backdrop or hint, and a click off the bubble closes it',()=>{
  const dialog=html.slice(html.indexOf('<dialog id="messageZoomDialog"'),html.indexOf('</dialog>',html.indexOf('<dialog id="messageZoomDialog"')));
