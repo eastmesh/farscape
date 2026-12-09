@@ -247,3 +247,16 @@ test('Chat has a text size setting that scales its messages and message box', ()
   const ctx = {}; vm.createContext(ctx); vm.runInContext(code + ';this.s=sanitizeChatTextSize;', ctx);
   assert.equal(ctx.s('150'), 150); assert.equal(ctx.s('37'), 100); assert.equal(ctx.s(null), 100);
 });
+
+test('chats show the emoji chosen for their track on the timeline, as groups do', () => {
+  const code = app.slice(app.indexOf('function channelTrackEmoji(kind,id) {'), app.indexOf('function fillChannelTrackLabel('));
+  const ctx = {channelLabelMode: 'name', channelPreferenceIds: new Map([[3, 'pub']]), contactPreferenceIds: new Map([[7, 'alice']]), channelEmojis: {pub: '🦊', 'dm:alice': '🌻'}};
+  vm.createContext(ctx); vm.runInContext(code, ctx);
+  assert.equal(ctx.trackChosenEmoji('channel', 3), '🦊');
+  assert.equal(ctx.trackChosenEmoji('dm', 7), '🌻');
+  assert.equal(ctx.trackChosenEmoji('dm', 8), '');
+  assert.equal(ctx.channelTrackEmoji('channel', 3), '', 'the timeline still follows its own label setting');
+  assert.match(app, /emoji:trackChosenEmoji\(kindOf\(entry\),entry\.id\),/, 'in the chat list');
+  assert.match(app, /emoji:chattable\?trackChosenEmoji\(kind,d\.id\):'',/, 'and the DMs and Rooms sections');
+  assert.match(app, /\$\('chatTitle'\)\.textContent = title\(id\) \? `\$\{titleEmoji\?`\$\{titleEmoji\} `:''\}\$\{title\(id\)\}`/, 'and before the chat name');
+});

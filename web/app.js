@@ -1090,7 +1090,8 @@ function chat() {
   sidebar();
   const id=channel(),log=$('messages'),same=chatShown===id;
   if(same)saveChatScroll(id);
-  $('chatTitle').textContent = title(id) || 'No conversation';
+  const titleEmoji=title(id)?trackChosenEmoji(contacts.has(id)?contacts.get(id).kind||'dm':'channel',id):'';
+  $('chatTitle').textContent = title(id) ? `${titleEmoji?`${titleEmoji} `:''}${title(id)}` : 'No conversation';
   renderChatMute();
   const messages=trackMessages(id),record=chatRecord(id);
   // The conversation's track colour and kind, for the track-coloured background and the timeline's bubble colours.
@@ -1730,6 +1731,10 @@ function channelTrackLabel(kind,id,name) {
 }
 function channelTrackEmoji(kind,id) {
   if(channelLabelMode==='name')return '';
+  return trackChosenEmoji(kind,id);
+}
+// The emoji chosen for a track with its palette button, whatever the timeline's label setting. Chat shows it too.
+function trackChosenEmoji(kind,id) {
   const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
   const key=stable?(kind==='channel'?stable:`${kind}:${stable}`):null,emoji=key && channelEmojis[key];
   return typeof emoji==='string' && emoji.trim()?emoji:'';
@@ -4329,7 +4334,7 @@ function mutedIcon(){
   icon.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 16v-5a6 6 0 0 0-9.7-4.7M6.3 8.6A6 6 0 0 0 6 11v5l-2 2h13M10 20a2 2 0 0 0 4 0M3 3l18 18"/></svg>';
   return icon;
 }
-function sideRow(key,{name,sub,time,unread,muted,color,pressed,onclick,tag='button',freshness,hint}){
+function sideRow(key,{name,sub,time,unread,muted,emoji,color,pressed,onclick,tag='button',freshness,hint}){
   const row=element(tag,'','side-row');row.dataset.sideKey=key;if(hint)row.title=hint;
   if(tag==='button'){row.type='button';row.onclick=onclick;row.setAttribute('aria-pressed',String(!!pressed));}
   const text=element('span','','side-text'),top=element('span','','side-top');
@@ -4338,7 +4343,7 @@ function sideRow(key,{name,sub,time,unread,muted,color,pressed,onclick,tag='butt
   if(time)top.append(element('time',time,'side-time'));
   text.append(top);
   if(sub)text.append(element('span',sub,'side-sub'));
-  row.append(sideAvatar(name,color),text);
+  row.append(sideAvatar(name,color,emoji),text);
   if(freshness){const dot=element('span','',`side-dot ${freshness}`);dot.setAttribute('aria-hidden','true');row.append(dot);}
   if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);row.append(badge);}
   return row;
@@ -4407,7 +4412,7 @@ function renderChatSidePanel(){
   // Every chat, with its newest message, for the recent list, the groups and the sort.
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
   const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
-    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
+    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),emoji:trackChosenEmoji(kindOf(entry),entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
     sub,onclick:()=>{openConversation(entry.id);closeChatPicker();}});
   const sections=[];
   for(const [id,label] of CHAT_SIDE_SECTIONS){
@@ -4436,7 +4441,7 @@ function renderChatSidePanel(){
       const rows=items.map(({device:d,name})=>{
         const chattable=Number.isInteger(d.id) && contacts.has(d.id),kind=contacts.get(d.id)?.kind||'dm';
         return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
-          color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),
+          color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),emoji:chattable?trackChosenEmoji(kind,d.id):'',
           hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
           onclick:chattable?()=>{openConversation(d.id);closeChatPicker();}:()=>{closeChatPicker();openDeviceInContacts(d);}});
       });
