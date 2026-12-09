@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-09
+
+- Browsers that can show the timeline are no longer sent to the lite chat page. The check that picks out old browsers counted any error as "too old", including a security policy (from a proxy, an extension or a managed device) that blocks running code from text, so some current browsers were sent away. Now only a browser that genuinely can't read the page's scripts goes to /lite, and the lite chat list has a Full page with timeline link back.
+
 ## 2026-12-08
 
 - The lite chat page now really refreshes on its own. An open conversation never reloaded when new messages arrived, and its "New messages" and Refresh links did nothing, because they pointed at the address the page was already on. It now shows new messages and delivery changes within a few seconds, waits while you are typing or scrolled up reading earlier messages, and the conversation list refreshes once a minute even without script.

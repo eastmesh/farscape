@@ -204,7 +204,9 @@ fn render_list(snap: &Snapshot, error: Option<&str>, now: u64) -> String {
         }
         h.push_str("</ul>");
     }
-    h.push_str("<footer><a href=\"/lite\">Refresh</a></footer></body></html>");
+    // A way back for a browser that can run the main page but was left here (a bookmark or home-screen icon): the
+    // main page only sends browsers that cannot parse its scripts back here.
+    h.push_str("<footer><a href=\"/lite\">Refresh</a> · <a href=\"/\">Full page with timeline</a></footer></body></html>");
     h
 }
 
@@ -396,6 +398,7 @@ mod tests {
         let h = render(&snapshot(vec![]), "", None, None, 1000);
         assert!(h.contains("location.replace(\"/lite?r=\"+new Date().getTime()+\"\")"));
         assert!(h.contains("<noscript><meta http-equiv=\"refresh\" content=\"60; url=/lite\"></noscript>"));
+        assert!(h.contains("<a href=\"/\">Full page with timeline</a>"), "a capable browser can leave");
     }
 
     #[test]
