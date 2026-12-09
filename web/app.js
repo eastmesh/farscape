@@ -4324,9 +4324,26 @@ function syncChatSideFilters(){
   $('chatSidebarFilterToggle').classList.toggle('filtered',chatSideHidden.size>0);
   $('chatSidebarFilterToggle').setAttribute('aria-label',chatSideHidden.size?`Show and sort (${chatSideHidden.size} section${chatSideHidden.size===1?'':'s'} hidden)`:'Show and sort');
 }
+// Marks every chat read up to its newest message. Muted chats are included, so unmuting one later starts clean.
+function markAllChatsRead(){
+  const pending=renderChatSide;renderChatSide=()=>{};
+  try{for(const entry of destinationEntries()){const messages=trackMessages(entry.id);if(messages.length)markChatRead(entry.id,messages[messages.length-1]);}}
+  finally{renderChatSide=pending;}
+  // The open chat's "unread messages" line goes too.
+  chatDividerKey=null;
+  if(mode==='chat')chat();else renderChatSide();
+}
+function syncMarkAllRead(){
+  const button=$('chatMarkAllRead');if(!button)return;
+  const unread=destinationEntries().reduce((n,entry)=>n+chatUnreadCount(entry.id),0);
+  button.disabled=!unread;
+  const label=unread?`Mark all as read (${unread} unread)`:'Mark all as read (nothing unread)';
+  button.setAttribute('aria-label',label);button.title=label;
+}
 function renderChatSidePanel(){
   const list=$('chatSidebarList');
   if(!list || !chatSidePanelShown())return;
+  syncMarkAllRead();
   loadSideDevices();
   const query=$('chatSidebarSearch').value.trim().toLowerCase(),match=(...texts)=>!query || texts.some(t=>String(t||'').toLowerCase().includes(query));
   const entries=destinationEntries(),kindOf=entry=>entry.kind==='channel'?'channel':entry.kind;
@@ -4380,6 +4397,7 @@ function renderChatSidePanel(){
   if(focused)[...list.querySelectorAll('[data-side-key]')].find(row=>row.dataset.sideKey===focused)?.focus();
 }
 $('chatSidebarSearch').addEventListener('input',renderChatSidePanel);
+$('chatMarkAllRead').onclick=markAllChatsRead;
 $('chatSidebarFilterToggle').onclick=()=>{
   const open=$('chatSidebarFilters').hidden;
   $('chatSidebarFilters').hidden=!open;$('chatSidebarFilterToggle').setAttribute('aria-expanded',String(open));

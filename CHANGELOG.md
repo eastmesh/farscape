@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Chat has a **Mark all as read** button (✓✓) beside the search box in the side panel and the phone Conversations view. It clears every unread count at once, muted chats included, and is greyed out when nothing is unread.
 - On phones, the Conversations button opens a full-screen list that matches the side panel on computers: chats and devices sorted into Recent, Groups, Channels, Companions, Rooms, and Repeaters and sensors, with a search box and a filter button to choose which sections show and how they are sorted.
 - Chats can be muted with the bell beside the chat's name. A muted chat shows no unread count in the side panel (or the Conversations view on phones) or its group, is marked with a struck-through bell, and does not make the sides of the window glow. Mutes are remembered and saved in profiles.
 - Every big bubble (an enlarged message, and the large reply and compose boxes) has a drop shadow. On touch screens they follow your finger when dragged: let go after a short drag and the bubble springs back; drag or flick it further and it flies off the screen, stepping to the next or previous message, closing the enlarged message, or putting the reply or compose box away with your draft kept.

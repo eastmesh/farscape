@@ -6,7 +6,7 @@ const html = fs.readFileSync(__dirname + '/index.html', 'utf8');
 const app = fs.readFileSync(__dirname + '/app.js', 'utf8');
 
 test('chat has a side panel for chats and devices that shows on computers and tablets, not phones', () => {
-  assert.match(html, /<aside id="chatSidebar" aria-label="Chats and devices"><div class="side-tools"><input id="chatSidebarSearch" type="search"[^>]*><button id="chatSidebarFilterToggle" type="button" aria-expanded="false" aria-controls="chatSidebarFilters"[^>]*>/);
+  assert.match(html, /<aside id="chatSidebar" aria-label="Chats and devices"><div class="side-tools"><input id="chatSidebarSearch" type="search"[^>]*><button id="chatMarkAllRead" type="button"[^>]*>.*?<\/button><button id="chatSidebarFilterToggle" type="button" aria-expanded="false" aria-controls="chatSidebarFilters"[^>]*>/);
   assert.match(html, /<div id="chatSidebarList"><\/div><\/aside><div class="conversation">/);
   assert.match(html, /#chat>#chatSidebar\{display:none\}/, 'hidden by default, outranking the older #chat aside phone rules');
   const wide = html.split('@media(min-width:700px) and (min-height:501px){')[1]?.split('\n}')[0] || '';
@@ -187,4 +187,23 @@ test('muting a chat hides its unread count everywhere and marks it muted', () =>
   assert.match(app, /'chatSideGlow','farscape\.chat-muted\.v1'\];/, 'saved in profiles');
   assert.match(app, /if\(muted\)top\.append\(mutedIcon\(\)\);/);
   assert.match(html, /<h1 id="chatTitle"><\/h1><button id="chatMute" class="icon-button" type="button" aria-pressed="false"/);
+});
+
+test('mark all as read clears every unread count, muted chats included, and the open chat\'s unread line', () => {
+  const code = app.slice(app.indexOf('// Marks every chat read up to its newest message.'), app.indexOf('function renderChatSidePanel(){'));
+  const marked = [], button = {disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }};
+  let unread = {1: 3, 2: 0, 3: 2};
+  const ctx = {destinationEntries: () => [{id: 1}, {id: 2}, {id: 3}], trackMessages: id => id === 2 ? [] : [['a', 1], ['b', 2]],
+    markChatRead(id, m) { marked.push([id, m[0]]); unread[id] = 0; ctx.renderChatSide(); }, chatUnreadCount: id => unread[id] || 0,
+    renderChatSide() { throw Error('one redraw at the end, not one per chat'); }, mode: 'chat', chatDividerKey: 'k', chats: 0, $: () => button};
+  ctx.chat = () => { ctx.chats++; };
+  vm.createContext(ctx); vm.runInContext(code + ';this.divider=()=>chatDividerKey;', ctx);
+  ctx.syncMarkAllRead();
+  assert.equal(button.disabled, false); assert.equal(button.attrs['aria-label'], 'Mark all as read (5 unread)');
+  ctx.markAllChatsRead();
+  assert.deepEqual(marked, [[1, 'b'], [3, 'b']], 'each chat up to its newest message');
+  assert.equal(ctx.chats, 1, 'the open chat redraws without its unread line');
+  ctx.syncMarkAllRead();
+  assert.equal(button.disabled, true, 'nothing left to mark');
+  assert.match(app, /\$\('chatMarkAllRead'\)\.onclick=markAllChatsRead;/);
 });
