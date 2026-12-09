@@ -320,6 +320,8 @@ let timedPlaybackLayout=null, timelinePanLayout=null;
 const drafts = ['', '', ''];
 const element = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el; };
 let live = false, radioReady = false;
+// Draws the chat side panel; set once that code, further down, has run.
+let renderChatSide=()=>{};
 // MeshCore firmware limits in UTF-8 bytes; the host reports them, the channel one depends on the companion's name.
 let byteLimits = {dm:160, room:151, channel:0};
 const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
@@ -1007,6 +1009,7 @@ function markChatRead(id,message){
   const index=messages.indexOf(message),current=record.read?messages.findIndex(m=>stableMessageKey(m)===record.read.key):-1;
   if(record.read&&(current>=0?index<=current:message[1]<=record.read.time))return;
   record.read={key:stableMessageKey(message),time:message[1]};persistChatPositions();
+  renderChatSide();
 }
 // A conversation seen for the first time starts with everything read, so only messages that arrive later are unread.
 function initialiseChatReadMarks(){
@@ -1077,6 +1080,7 @@ function chat() {
   restoreChatScroll(log,chatRecord(id)?.scroll,same?null:divider);
   saveChatScroll(id);
   markVisibleChatRead(id);
+  renderChatSide();
 }
 let chatScrollQueued=false;
 $('messages').addEventListener('scroll',()=>{
@@ -4058,6 +4062,117 @@ async function contactAction(op,fields,pending){
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='contacts')loadContacts();},5000);
 for(const id of ['contactsSearch','contactsType','contactsSort'])$(id).addEventListener(id==='contactsSearch'?'input':'change',renderContacts);
 $('contactsReload').onclick=()=>contactAction('refresh-contacts',{},'Reading the contacts from the radio…');
+// Chat side panel: on computer-sized screens, recent chats, every channel and every device the radio knows sit beside
+// the conversation, so a chat is one click away. Narrow screens keep the Conversations picker instead.
+const CHAT_SIDE_PANEL_MEDIA='(min-width:900px) and (min-height:501px)';
+const CHAT_SIDE_COLLAPSED_KEY='farscape.chat-side-collapsed.v1';
+const chatSidePanelQuery=typeof window!=='undefined' && window.matchMedia ? window.matchMedia(CHAT_SIDE_PANEL_MEDIA) : null;
+let sideDevices=null,sideDevicesAt=0,sideDevicesLoading=false,chatSideSignature='';
+let chatSideCollapsed=new Set();
+try{const saved=JSON.parse(localStorage.getItem(CHAT_SIDE_COLLAPSED_KEY)||'[]');if(Array.isArray(saved))chatSideCollapsed=new Set(saved.filter(x=>typeof x==='string'));}catch{}
+function chatSidePanelShown(){return mode==='chat' && !!chatSidePanelQuery?.matches;}
+async function loadSideDevices(force=false){
+  if(!live || sideDevicesLoading || (!force && Date.now()-sideDevicesAt<10000))return;
+  sideDevicesLoading=true;sideDevicesAt=Date.now();
+  try{const response=await fetch('/api/contacts',{cache:'no-store'});if(response.ok){const body=await response.json();if(Array.isArray(body?.contacts))sideDevices=body.contacts;}}
+  catch{}
+  finally{sideDevicesLoading=false;}
+  renderChatSidePanel();
+}
+// Before the radio's contact list arrives (and in the demo) the conversations the page already has stand in for it.
+function sideDeviceList(){
+  if(sideDevices)return sideDevices;
+  return [...contacts.values()].map(c=>({key:'',name:c.name,type:c.kind==='room'?'room':'companion',id:c.id,hops:null,lastAdvert:0}));
+}
+function sideDeviceFreshness(seconds){
+  if(!seconds)return 'never';
+  const age=Date.now()/1000-seconds;
+  return age<3600?'recent':age<86400?'today':'old';
+}
+function sideDeviceDetails(d){
+  const parts=[CONTACT_TYPES[d.type]||'Unknown'];
+  if(d.hops===0)parts.push('direct');else if(Number.isInteger(d.hops))parts.push(`${d.hops} hop${d.hops===1?'':'s'}`);
+  if(d.lastAdvert)parts.push(heardAgo(d.lastAdvert));
+  return parts.join(' · ');
+}
+// The newest message in a line: who sent it (direct messages have no sender name) and its text.
+function sidePreview(m){
+  const who=isOutgoingMessage(m)?'You':m[2],text=String(m[3]||'').replace(/\s+/g,' ').trim();
+  return who?`${who}: ${text}`:text;
+}
+function sideAvatar(name,color){
+  const letter=[...String(name||'?').replace(/^[#\s]+/,'')][0]||'#';
+  const avatar=element('span',letter.toUpperCase(),'side-avatar');avatar.setAttribute('aria-hidden','true');
+  if(color){avatar.style.setProperty('--side-avatar',color);avatar.style.setProperty('--side-avatar-ink',trackInk(color));}
+  return avatar;
+}
+function sideRow(key,{name,sub,time,unread,color,pressed,onclick,tag='button',freshness,hint}){
+  const row=element(tag,'','side-row');row.dataset.sideKey=key;if(hint)row.title=hint;
+  if(tag==='button'){row.type='button';row.onclick=onclick;row.setAttribute('aria-pressed',String(!!pressed));}
+  const text=element('span','','side-text'),top=element('span','','side-top');
+  top.append(element('strong',name,'side-name'));
+  if(time)top.append(element('time',time,'side-time'));
+  text.append(top);
+  if(sub)text.append(element('span',sub,'side-sub'));
+  row.append(sideAvatar(name,color),text);
+  if(freshness){const dot=element('span','',`side-dot ${freshness}`);dot.setAttribute('aria-hidden','true');row.append(dot);}
+  if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);row.append(badge);}
+  return row;
+}
+function sideSection(id,label,rows,emptyText){
+  const section=element('details','','side-section');section.dataset.sideSection=id;section.open=!chatSideCollapsed.has(id);
+  const summary=element('summary','');summary.append(element('span',label),element('span',String(rows.length),'side-count'));
+  section.append(summary);
+  if(rows.length)section.append(...rows);else section.append(element('p',emptyText,'muted side-empty'));
+  section.addEventListener('toggle',()=>{
+    if(section.open)chatSideCollapsed.delete(id);else chatSideCollapsed.add(id);
+    try{localStorage.setItem(CHAT_SIDE_COLLAPSED_KEY,JSON.stringify([...chatSideCollapsed]));}catch{}
+  });
+  return section;
+}
+function openDeviceInContacts(d){
+  $('radioButton').click();
+  if(!radioReady)return;
+  selectSettingsPage('contacts');
+  $('contactsType').value='';$('contactsSearch').value=d.name||d.key.slice(0,8);renderContacts();
+}
+function renderChatSidePanel(){
+  const list=$('chatSidebarList');
+  if(!list || !chatSidePanelShown())return;
+  loadSideDevices();
+  const query=$('chatSidebarSearch').value.trim().toLowerCase(),match=(...texts)=>!query || texts.some(t=>String(t||'').toLowerCase().includes(query));
+  const entries=destinationEntries();
+  const recent=entries.map(entry=>{const messages=trackMessages(entry.id);return {entry,last:messages[messages.length-1],time:newestTime(entry.id)};})
+    .filter(item=>Number.isFinite(item.time) && match(destinationLabel(item.entry))).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,10);
+  const recentRows=recent.map(({entry,last})=>sideRow(`chat:${entry.id}`,{
+    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),color:trackColor(entry.kind==='channel'?'channel':entry.kind,entry.id),pressed:entry.id===activeChannel,
+    sub:last?sidePreview(last):'',onclick:()=>openConversation(entry.id)}));
+  const channelRows=entries.filter(e=>e.kind==='channel' && match(e.name)).map(entry=>sideRow(`channel:${entry.id}`,{
+    name:entry.name,unread:chatUnreadCount(entry.id),color:trackColor('channel',entry.id),pressed:entry.id===activeChannel,onclick:()=>openConversation(entry.id)}));
+  const deviceRows=sideDeviceList().filter(d=>match(d.name,CONTACT_TYPES[d.type]))
+    .sort((a,b)=>(b.lastAdvert||0)-(a.lastAdvert||0) || String(a.name).localeCompare(String(b.name),undefined,{sensitivity:'base'}))
+    .map(d=>{
+      const chattable=Number.isInteger(d.id) && contacts.has(d.id),kind=contacts.get(d.id)?.kind||'dm';
+      return sideRow(`device:${d.key||d.id}`,{name:d.name||d.key.slice(0,8),sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
+        color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,
+        hint:chattable?`Open the chat with ${d.name}`:`Show ${d.name} in Settings → Contacts`,
+        onclick:chattable?()=>openConversation(d.id):()=>openDeviceInContacts(d)});
+    });
+  const sections=[sideSection('recent','Recent chats',recentRows,query?'No chats match.':'No messages yet.'),
+    sideSection('channels','Channels',channelRows,query?'No channels match.':'No channels yet.'),
+    sideSection('devices','Devices',deviceRows,query?'No devices match.':live?'No devices on the radio yet.':'Connect a radio to see its devices.')];
+  // Polls redraw the panel only when something in it changed, so hovering, scrolling and keyboard focus stay put.
+  const signature=sections.map(s=>s.textContent+[...s.querySelectorAll('[aria-pressed=true]')].map(b=>b.dataset.sideKey).join()).join('|');
+  if(signature===chatSideSignature && list.childElementCount)return;
+  chatSideSignature=signature;
+  const focused=document.activeElement?.dataset?.sideKey;
+  list.replaceChildren(...sections);
+  if(focused)[...list.querySelectorAll('[data-side-key]')].find(row=>row.dataset.sideKey===focused)?.focus();
+}
+$('chatSidebarSearch').addEventListener('input',renderChatSidePanel);
+chatSidePanelQuery?.addEventListener?.('change',()=>{chatSideSignature='';renderChatSidePanel();});
+setInterval(()=>{if(chatSidePanelShown()&&!document.hidden)loadSideDevices();},10000);
+renderChatSide=renderChatSidePanel;renderChatSidePanel();
 // "Select all" ticks every row it covers, or clears them when they are all ticked already.
 function selectAllRows(set,keys,on){for(const k of keys){if(on)set.add(k);else set.delete(k);}renderContacts();}
 $('contactsSelectAll').onchange=()=>selectAllRows(contactSelection,contactsShown.map(c=>c.key),$('contactsSelectAll').checked);

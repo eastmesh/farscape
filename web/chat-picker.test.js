@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const html = fs.readFileSync(__dirname + '/index.html', 'utf8');
 
-test('chat destinations are in an accessible modal rather than a sidebar', () => {
+test('on narrow screens chat destinations are in an accessible modal (wide screens add a side panel)', () => {
   assert.match(html, /<button[^>]*id="chatPickerOpen"[^>]*type="button"/);
   assert.match(html, /<dialog id="chatPickerDialog" aria-labelledby="chatPickerTitle">/);
   const dialog = html.split('<dialog id="chatPickerDialog"')[1]?.split('</dialog>')[0] || '';
