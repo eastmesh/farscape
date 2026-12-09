@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Channels, conversations and groups have stronger default colours, drawn at random from twelve (red, blue, yellow, green, orange, purple, cyan, magenta, lime, indigo, teal and pink) instead of cycling through three. Each keeps its colour on every visit and in every browser, and no colour repeats until all twelve are in use. Colours you chose yourself are kept, and choosing one never changes another track's colour.
 - Chat shows your groups. The side panel has a Groups section, each group with its emoji and colour and the chats in it, and the Conversations picker on phones lists them after Recent.
 - The chat side panel lists Companions and Rooms separately, with Repeaters and sensors in a section of their own. A filter button beside the search box chooses which sections show and sorts them by newest message, name or last heard; your choice is remembered and saved in profiles.
 - Chat can use the timeline's colours: Settings → Messages → Use timeline bubble colours in Chat, and Colour the chat background with the track colour. Both follow Vivid timeline colours, which fills the bubbles and background with the full colour as on the timeline.

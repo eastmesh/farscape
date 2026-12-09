@@ -1,7 +1,8 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const channels = ['#public', '#eastmesh', '#ops'];
-const colors = ['#79bdf2', '#7cdbc2', '#f2b776'];
+// Default track colours: strong, clearly different hues, in an order where neighbours differ (see defaultTrackColor).
+const colors = ['#e53935', '#1e88e5', '#fdd835', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#d81b60', '#7cb342', '#3949ab', '#009688', '#f06292'];
 const TRACK_COLOR_STORAGE = 'meshcore.timeline.track-colors.v1';
 const HIDDEN_TRACKS_STORAGE = 'meshcore.timeline.hidden-tracks.v1';
 const TRACK_ORDER_STORAGE = 'meshcore.timeline.track-order.v1';
@@ -290,11 +291,47 @@ function setSenderBubbleColor(style,kind,message,contactIdentity) {
   }
 }
 function trackKey(kind,id) { return `${kind}:${id}`; }
-function trackColor(kind,id) {
+// A chosen colour, or none.
+function trackColorOverride(kind,id) {
   const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
   const color=(stable && trackColorOverrides[`${kind}-stable:${stable}`]) || (kind==='channel'?trackColorOverrides[trackKey(kind,id)]:null);
-  if(typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color)) return color;
-  return colors[Math.abs(Number(id)||0)%colors.length];
+  return typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
+}
+function trackColor(kind,id) {
+  return trackColorOverride(kind,id) || defaultTrackColor(kind,id);
+}
+// FNV-1a: spreads similar names (#test, #test2) far apart, the same in every browser.
+function hashString(text) {
+  let hash=2166136261;
+  for(const ch of String(text)) { hash^=ch.codePointAt(0); hash=Math.imul(hash,16777619); }
+  return hash>>>0;
+}
+// Default colours look random but stay put: a hash of each track's stable identity picks its colour, so it is the same
+// on every visit and in every browser. Tracks are taken in the order they were added (channels, then contacts), and
+// a colour another track already has by default is skipped until every colour is taken, so tracks rarely match, and a
+// new track never changes the colours of those before it. Colours you choose don't take part, so choosing one never
+// moves another track's default. Reset when the tracks change.
+let defaultTrackColorMap=null;
+function resetDefaultTrackColors() { defaultTrackColorMap=null; }
+function trackIdentity(kind,id) {
+  const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
+  return stable?`${kind}-stable:${stable}`:trackKey(kind,id);
+}
+function defaultTrackColor(kind,id) {
+  if(!defaultTrackColorMap) {
+    defaultTrackColorMap=new Map();
+    const tracks=[...channels.flatMap((name,i)=>name?[['channel',i]]:[]),...[...contacts.values()].sort((a,b)=>a.id-b.id).map(c=>[c.kind||'dm',c.id])];
+    const used=new Set();
+    for(const [k,i] of tracks) {
+      const identity=trackIdentity(k,i);
+      if(defaultTrackColorMap.has(identity)) continue;
+      if(colors.every(c=>used.has(c))) used.clear();
+      let index=hashString(identity)%colors.length;
+      while(used.has(colors[index])) index=(index+1)%colors.length;
+      used.add(colors[index]);defaultTrackColorMap.set(identity,colors[index]);
+    }
+  }
+  return defaultTrackColorMap.get(trackIdentity(kind,id)) || colors[hashString(trackIdentity(kind,id))%colors.length];
 }
 function applyTrackColor(kind,id,color,persist=false) {
   if(!/^#[0-9a-f]{6}$/i.test(color)) return;
@@ -3791,7 +3828,7 @@ async function refresh() {
       channels.length=0;
       channelPreferenceIds.clear();channelSlots.clear();
       state.channels.forEach(ch=>{if(Number.isInteger(ch.slot))channelSlots.set(ch.id,ch.slot);channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
-      contacts.clear();contactPreferenceIds.clear(); (state.contacts||[]).forEach(c=>{contacts.set(c.id,c);if(c.preferenceId)contactPreferenceIds.set(c.id,c.preferenceId);});
+      resetDefaultTrackColors();contacts.clear();contactPreferenceIds.clear(); (state.contacts||[]).forEach(c=>{contacts.set(c.id,c);if(c.preferenceId)contactPreferenceIds.set(c.id,c.preferenceId);});
       data=[...state.channels,...contacts.values()].flatMap(ch=>ch.messages).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
       if (prior) selected=data.find(m=>m[0]===prior[0] && m[4]===prior[4]) || null;
       // The enlarged message follows its refreshed copy; a reply being typed is left alone.
@@ -4349,15 +4386,19 @@ function createChannelSettingsGroup() {
 $('channelSettingsNewGroupCreate').onclick=createChannelSettingsGroup;
 for(const id of ['channelSettingsNewGroupName','channelSettingsNewGroupEmoji'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();createChannelSettingsGroup();}});
 $('channelSettingsDialog').addEventListener('close',()=>{channelSettingsGroupKey=null;});
-// New groups get the next colour from a small rotating palette, so consecutive groups differ.
-const TRACK_GROUP_PALETTE=['#4f8cff','#2fbf71','#f0ad4e','#e75b90','#9b6bff','#2bb5c4','#e5533d','#8bbf2f'];
-function defaultTrackGroupColor(){return TRACK_GROUP_PALETTE[trackGroups.length%TRACK_GROUP_PALETTE.length];}
-// The colour a group without its own colour shows: its first assigned track's, or the next palette colour.
+// A new group is offered a random colour from the track palette, one no other group has while any are left.
+function defaultTrackGroupColor(random=Math.random){
+  const taken=new Set(trackGroups.map(g=>g.color)),free=colors.filter(c=>!taken.has(c));
+  const choices=free.length?free:colors;
+  return choices[Math.floor(random()*choices.length)%choices.length];
+}
+// The colour a group without its own colour shows: its first assigned track's, or one picked by its id, which stays put.
 function trackGroupMemberColor(id){
   const key=Object.keys(trackGroupAssignments).find(k=>trackGroupAssignments[k]===id);
-  if(!key)return defaultTrackGroupColor();
+  const fallback=colors[hashString(`group:${id}`)%colors.length];
+  if(!key)return fallback;
   const [kind,raw]=key.split(':');
-  return trackGroupColor(trackColor(kind,Number(raw)))||defaultTrackGroupColor();
+  return trackGroupColor(trackColor(kind,Number(raw)))||fallback;
 }
 function renderTrackGroupSettings() {
   const list=$('trackGroupList');if(!list)return;
