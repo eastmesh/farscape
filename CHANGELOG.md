@@ -9,6 +9,10 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Links in timeline bubbles work with a tap, without enlarging the message first: web links open in a new tab, MeshCore invitations open the invitation, and `#channel` names open the channel. Tapping elsewhere on the bubble works as before.
+- A `#name` in a message is now a link: it opens that channel's chat if the radio has it, otherwise Settings → Advanced → Channels with the name filled in a free slot, ready to **Add channel**.
+- Long lines with no spaces (such as long links or keys) now wrap inside their bubble on iPhones and iPads with iOS 15.0 to 15.3, where they ran off the side.
+- The note under Chat's message box saying messages over a number of bytes are sent in parts is gone.
 - Chat shows the emoji you chose for each conversation's track on the timeline: as its picture in the chat list (and the phone Conversations view) and before its name at the top of the chat, as groups already did.
 - The chat list's Companions section (and its filter) is now called **DMs**.
 - Settings → Messages → **Chat text size** makes Chat's messages and message box smaller or larger (85% to 200%). It is remembered and saved in profiles.
