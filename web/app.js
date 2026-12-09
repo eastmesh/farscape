@@ -455,7 +455,7 @@ try {
 } catch {}
 // Switches for newer features (Settings → Appearance, Messages, Timeline and Clocks). Sender colours and the colour picker keep their own beside their
 // code. These are declared before the settings page wires them up.
-let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false;
+let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false,chatArrivalAnimation=true,chatSideGlow=true;
 try {
   tooltipFade=localStorage.getItem('tooltipFade')!=='off';
   largeBubblesOnly=localStorage.getItem('largeBubblesOnly')==='on';
@@ -465,6 +465,8 @@ try {
   headerClockPhones=localStorage.getItem('headerClockPhones')==='on';
   chatBubbleColors=localStorage.getItem('chatBubbleColors')==='on';
   chatTrackBackground=localStorage.getItem('chatTrackBackground')==='on';
+  chatArrivalAnimation=localStorage.getItem('chatArrivalAnimation')!=='off';
+  chatSideGlow=localStorage.getItem('chatSideGlow')!=='off';
 } catch {}
 try {
   const saved=storedAppearance(localStorage.getItem('themeStyle'),localStorage.getItem('colorScheme'),localStorage.getItem('themeChoice'));
@@ -1089,6 +1091,8 @@ function restoreChatScroll(log,position,divider){
   if(anchor)log.scrollTop+=anchor.getBoundingClientRect().top-log.getBoundingClientRect().top-position.offset;
   else log.scrollTop=log.scrollHeight;
 }
+// The messages the open chat showed last time it was drawn, so ones that have just arrived can be animated in.
+let chatShownKeys=new Set();
 function chat() {
   sidebar();
   const id=channel(),log=$('messages'),same=chatShown===id;
@@ -1111,6 +1115,7 @@ function chat() {
     const item = element('article', '', outgoing ? 'outgoing' : '');
     item.dataset.key=key;item.message=m;
     if(chatBubbleColors)setSenderBubbleColor(item.style,kind,m,contactPreferenceIds.get(m[0]));
+    if(chatArrivalAnimation && same && !outgoing && !chatShownKeys.has(key))item.classList.add('arrived');
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
     const body=element('p','');renderInviteText(body,m[3]);
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
@@ -1126,6 +1131,7 @@ function chat() {
   });
   log.replaceChildren(...items);
   chatShown=id;
+  chatShownKeys=new Set(messages.map(stableMessageKey));
   syncComposer();
   restoreChatScroll(log,chatRecord(id)?.scroll,same?null:divider);
   saveChatScroll(id);
@@ -2815,7 +2821,8 @@ function processChannelNotifications(state){
   // Excluding channels during the gap makes their return rebaseline safely.
   const channels=state.channelSyncReady ? state.channels.filter(ch=>ch.confirmed!==false && ch.preferenceId).map(ch=>({id:ch.preferenceId,messages:ch.messages})) : [];
   const conversations=(state.contacts||[]).filter(c=>(c.kind==='dm'||c.kind==='room') && c.preferenceId).map(c=>({id:`${c.kind}:${c.preferenceId}`,messages:c.messages}));
-  for(const key of channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,[...channels,...conversations])){
+  const arrived=channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,[...channels,...conversations]);
+  for(const key of arrived){
     Promise.resolve().then(()=>readConversationRecord(key)).catch(()=>conversationRecords.get(key)||{
       mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!channelSoundKeys[key]),blob:null
     }).then(record=>{
@@ -2825,6 +2832,7 @@ function processChannelNotifications(state){
       throw Error('The saved sound is unavailable.');
     }).catch(()=>{});
   }
+  return arrived;
 }
 let rulerLiveToggle=null;
 function rulerLiveToggleButton(){
@@ -3842,7 +3850,8 @@ async function refresh() {
       view(mode);
       signature=next;
     } else syncComposer();
-    processChannelNotifications(state);
+    const arrived=processChannelNotifications(state);
+    if(arrived?.length)glowForArrivals(arrived,state);
   } catch(err) { channelAudioDetector.reset();radioReady=false; syncComposer(); setConnectionIndicator(err.message,false); $('connectionDetail').textContent=err.message; renderConnectionNow(null); }
   finally { refreshing=false; }
 }
@@ -4299,6 +4308,40 @@ syncChatSideFilters();
 chatSidePanelQuery?.addEventListener?.('change',()=>{chatSideSignature='';renderChatSidePanel();});
 setInterval(()=>{if(chatSidePanelShown()&&!document.hidden)loadSideDevices();},10000);
 renderChatSide=renderChatSidePanel;renderChatSidePanel();
+// Chat: the empty space either side of the centred chat glows in the colour of the conversation a message arrived in.
+// The glows are fixed to the window and placed over that free space each time, so they never cover the chat itself.
+const CHAT_GLOW_MIN_WIDTH=24;
+function chatGlowArea(){
+  const chat=$('chat'),conversation=chat.querySelector('.conversation'),side=$('chatSidebar');
+  if(chat.hidden || !conversation)return null;
+  const first=side && side.getClientRects().length && getComputedStyle(side).display!=='none' ? side : conversation;
+  const area=chat.getBoundingClientRect(),width=document.documentElement.clientWidth,gap=8;
+  return {top:Math.max(0,area.top),left:Math.max(0,first.getBoundingClientRect().left-gap),right:Math.max(0,width-conversation.getBoundingClientRect().right-gap)};
+}
+function hideChatGlow(){for(const glow of [$('chatGlowLeft'),$('chatGlowRight')]){glow.classList.remove('glowing');glow.hidden=true;}}
+// The colour of the conversation a notification key names: a channel's preference id, or `dm:` / `room:` and a contact's.
+function arrivalTrackColor(key,state){
+  const channel=(state.channels||[]).find(ch=>ch.preferenceId===key);
+  if(channel)return trackColor('channel',channel.id);
+  const contact=(state.contacts||[]).find(c=>`${c.kind}:${c.preferenceId}`===key);
+  return contact?trackColor(contact.kind,contact.id):null;
+}
+function glowForArrivals(keys,state){
+  if(!chatSideGlow || mode!=='chat' || document.hidden)return;
+  const color=arrivalTrackColor(keys[keys.length-1],state);
+  if(!color || !/^#[0-9a-f]{6}$/i.test(color))return;
+  const area=chatGlowArea();if(!area)return;
+  const [r,g,b]=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
+  for(const [glow,width,side] of [[$('chatGlowLeft'),area.left,'left'],[$('chatGlowRight'),area.right,'right']]){
+    glow.classList.remove('glowing');
+    if(width<CHAT_GLOW_MIN_WIDTH){glow.hidden=true;continue;}
+    glow.hidden=false;glow.style.top=`${area.top}px`;glow.style.width=`${width}px`;glow.style.left=side==='left'?'0':'';glow.style.right=side==='right'?'0':'';
+    // An explicit transparent of the same colour, so older browsers do not fade through grey.
+    glow.style.setProperty('--glow',`rgba(${r},${g},${b},.55)`);glow.style.setProperty('--glow-clear',`rgba(${r},${g},${b},0)`);
+    void glow.offsetWidth;glow.classList.add('glowing');
+  }
+}
+for(const glow of [$('chatGlowLeft'),$('chatGlowRight')])glow.addEventListener('animationend',()=>{glow.classList.remove('glowing');glow.hidden=true;});
 // "Select all" ticks every row it covers, or clears them when they are all ticked already.
 function selectAllRows(set,keys,on){for(const k of keys){if(on)set.add(k);else set.delete(k);}renderContacts();}
 $('contactsSelectAll').onchange=()=>selectAllRows(contactSelection,contactsShown.map(c=>c.key),$('contactsSelectAll').checked);
@@ -4654,7 +4697,7 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
-  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground'];
+  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
@@ -4872,12 +4915,14 @@ const featureSwitches={
   headerClockPhones:{get:()=>headerClockPhones,set:v=>{headerClockPhones=v;document.documentElement.dataset.headerClockPhones=v?'on':'off';}},
   chatBubbleColors:{get:()=>chatBubbleColors,set:v=>{chatBubbleColors=v;document.documentElement.dataset.chatBubbleColors=v?'on':'off';if(mode==='chat')chat();}},
   chatTrackBackground:{get:()=>chatTrackBackground,set:v=>{chatTrackBackground=v;document.documentElement.dataset.chatTrackBackground=v?'on':'off';if(mode==='chat')chat();}},
+  chatArrivalAnimation:{get:()=>chatArrivalAnimation,set:v=>{chatArrivalAnimation=v;}},
+  chatSideGlow:{get:()=>chatSideGlow,set:v=>{chatSideGlow=v;if(!v)hideChatGlow();}},
 };
 document.documentElement.dataset.headerClockPhones=headerClockPhones?'on':'off';
 // Chat can take the timeline's sender colours for its bubbles and its track colour for its background; CSS reads these.
 document.documentElement.dataset.chatBubbleColors=chatBubbleColors?'on':'off';
 document.documentElement.dataset.chatTrackBackground=chatTrackBackground?'on':'off';
-for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground']]) {
+for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground'],['chatArrivalAnimation','chatArrivalAnimation'],['chatSideGlow','chatSideGlow']]) {
   const control=$(id),feature=featureSwitches[id];
   control.checked=feature.get();
   control.onchange=()=>{try{localStorage.setItem(key,control.checked?'on':'off');}catch{}feature.set(control.checked);};

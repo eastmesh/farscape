@@ -68,7 +68,7 @@ test('the filter box offers every section, and the sort orders', () => {
   assert.deepEqual(offered, sections);
   assert.deepEqual(sections, ['recent', 'groups', 'channels', 'companions', 'rooms', 'others'], 'companions and rooms are listed separately');
   assert.deepEqual([...filters.matchAll(/<option value="(\w+)">/g)].map(m => m[1]), ['activity', 'name', 'heard']);
-  assert.match(app, /CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground'\];/, 'the choices travel in profiles');
+  assert.match(app, /CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground'[,\]]/, 'the choices travel in profiles');
 });
 
 test('devices go to companions, rooms, or repeaters and sensors', () => {
@@ -107,4 +107,57 @@ test('chat can take the timeline colours, following the vivid option', () => {
   assert.match(html, /html\[data-chat-bubble-colors="on"\]\[data-theme\] #messages article\{background:color-mix\(in srgb,var\(--bubble-color\) 12%,var\(--theme-bubble\)\);color:var\(--theme-ink\)\}/);
   assert.match(html, /html\[data-chat-bubble-colors="on"\]\[data-vivid-timeline="on"\]:not\(\[data-color-scheme\^="contrast-"\]\)\[data-theme\] #messages article\{background:var\(--bubble-color\);color:var\(--bubble-ink,#111\)/);
   assert.doesNotMatch(html, /var\(--bubble-color,var\(--track\)\)[^}]*#messages|#messages[^{]*\{[^}]*var\(--bubble-color,var\(--track\)\)/, 'chat bubbles always carry their own colour');
+});
+
+test('chat is a fixed-width column beside the panel, the pair centred in the window', () => {
+  const wide = html.split('@media(min-width:700px) and (min-height:501px){')[1]?.split('\n}')[0] || '';
+  assert.match(wide, /#chat\.chat-layout\{grid-template-columns:minmax\(220px,300px\) minmax\(0,760px\);justify-content:center\}/);
+});
+
+test('messages arriving in the open chat are animated in, unless switched off', () => {
+  assert.match(app, /if\(chatArrivalAnimation && same && !outgoing && !chatShownKeys\.has\(key\)\)item\.classList\.add\('arrived'\);/, 'only new incoming messages in the chat already open');
+  assert.match(app, /chatShownKeys=new Set\(messages\.map\(stableMessageKey\)\);/);
+  assert.match(html, /#messages article\.arrived\{animation:chat-arrive /);
+  assert.match(html, /@media\(prefers-reduced-motion:reduce\)\{#messages article\.arrived\{animation:none\}/);
+});
+
+function glowContext({mode = 'chat', on = true, sidebarLeft = 300, conversationRight = 1360, width = 1660, hidden = false} = {}) {
+  const code = app.slice(app.indexOf('// Chat: the empty space either side of the centred chat glows'), app.indexOf('for(const glow of [$(\'chatGlowLeft\'),$(\'chatGlowRight\')])glow.addEventListener('));
+  const glow = () => ({hidden: true, offsetWidth: 0, props: {}, style: {setProperty(k, v) { this[k] = v; }}, classList: {set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }}});
+  const nodes = {chatGlowLeft: glow(), chatGlowRight: glow(),
+    chatSidebar: {getClientRects: () => [1], getBoundingClientRect: () => ({left: sidebarLeft})},
+    chat: {hidden: mode !== 'chat', getBoundingClientRect: () => ({top: 60}), querySelector: () => ({getBoundingClientRect: () => ({right: conversationRight})})}};
+  const ctx = {$: id => nodes[id], mode, chatSideGlow: on, getComputedStyle: () => ({display: 'flex'}), document: {hidden, documentElement: {clientWidth: width}},
+    trackColor: (kind, id) => ({'channel:3': '#e53935', 'dm:0': '#1e88e5'})[`${kind}:${id}`]};
+  vm.createContext(ctx); vm.runInContext(code, ctx);
+  return {ctx, nodes};
+}
+const glowState = {channels: [{id: 3, preferenceId: 'pub'}], contacts: [{id: 0, kind: 'dm', preferenceId: 'alice'}]};
+
+test('a message arriving glows the free space either side in its conversation colour', () => {
+  const {ctx, nodes} = glowContext();
+  ctx.glowForArrivals(['pub', 'dm:alice'], glowState);
+  const {chatGlowLeft: left, chatGlowRight: right} = nodes;
+  assert.equal(left.hidden, false); assert.equal(right.hidden, false);
+  assert.equal(left.style.width, '292px', 'up to the panel, less a small gap');
+  assert.equal(right.style.width, '292px', 'from the chat column to the window edge');
+  assert.equal(left.style.top, '60px', 'below the header');
+  assert.equal(left.style['--glow'], 'rgba(30,136,229,.55)', 'the colour of the newest arrival');
+  assert.equal(left.style['--glow-clear'], 'rgba(30,136,229,0)');
+  assert.ok(left.classList.set.has('glowing') && right.classList.set.has('glowing'));
+  assert.equal(ctx.arrivalTrackColor('pub', glowState), '#e53935');
+});
+
+test('no glow outside Chat, when switched off, in a hidden tab, or where there is no free space', () => {
+  for (const options of [{mode: 'timeline'}, {on: false}, {hidden: true}]) {
+    const {ctx, nodes} = glowContext(options);
+    ctx.glowForArrivals(['pub'], glowState);
+    assert.equal(nodes.chatGlowLeft.hidden, true, JSON.stringify(options));
+  }
+  const {ctx, nodes} = glowContext({sidebarLeft: 20, conversationRight: 1000, width: 1020});
+  ctx.glowForArrivals(['pub'], glowState);
+  assert.equal(nodes.chatGlowLeft.hidden, true, 'a margin narrower than 24px stays dark');
+  assert.equal(nodes.chatGlowRight.hidden, true);
+  assert.match(html, /\.chat-glow\[hidden\],#chat\[hidden\]~\.chat-glow\{display:none\}/, 'leaving Chat hides a glow at once');
+  assert.match(app, /const arrived=processChannelNotifications\(state\);\n\s*if\(arrived\?\.length\)glowForArrivals\(arrived,state\);/);
 });

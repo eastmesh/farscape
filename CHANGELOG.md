@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Chat on computers and tablets shows the conversation in a fixed-width column with the side panel beside it, both centred in the window.
+- New messages are easier to notice in Chat: one arriving in the open chat fades in with a short glow in the conversation's colour, and the empty space either side of the centred chat glows in the colour of the conversation the message came from. Turn either off in Settings → Messages.
 - Channels, conversations and groups have stronger default colours, drawn at random from twelve (red, blue, yellow, green, orange, purple, cyan, magenta, lime, indigo, teal and pink) instead of cycling through three. Each keeps its colour on every visit and in every browser, and no colour repeats until all twelve are in use. Colours you chose yourself are kept, and choosing one never changes another track's colour.
 - Chat shows your groups. The side panel has a Groups section, each group with its emoji and colour and the chats in it, and the Conversations picker on phones lists them after Recent.
 - The chat side panel lists Companions and Rooms separately, with Repeaters and sensors in a section of their own. A filter button beside the search box chooses which sections show and sorts them by newest message, name or last heard; your choice is remembered and saved in profiles.
