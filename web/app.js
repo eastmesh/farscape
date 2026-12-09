@@ -3824,20 +3824,8 @@ board.addEventListener('pointermove', e => {
     if(!reorderDrag.moved && Math.abs(e.clientY-reorderDrag.startY)<5) return;
     reorderDrag.moved=true;
     const target=document.elementFromPoint(e.clientX,e.clientY)?.closest('.row[data-track-key],.row[data-track-group-row]');
+    if(reorderDrag.row.dataset.trackKey) {dragTrackOver(reorderDrag,target,e.clientY);return;}
     if(!target || reorderDrag.elements.includes(target)) return;
-    const memberGroup=reorderDrag.row.dataset.trackGroup;
-    if(memberGroup) {
-      // Grouped tracks reorder only among their own group's tracks.
-      if(target.dataset.trackGroup!==memberGroup) return;
-      const rect=target.getBoundingClientRect();
-      if(e.clientY<rect.top+rect.height/2) {
-        if(reorderDrag.row.nextElementSibling!==target) board.insertBefore(reorderDrag.row,target);
-      } else {
-        const after=target.nextElementSibling;
-        if(after!==reorderDrag.row) board.insertBefore(reorderDrag.row,after);
-      }
-      return;
-    }
     // Ungrouped tracks and whole groups move past an ungrouped track or a whole group block.
     const block=reorderBlockElements(board,target),first=block[0],last=block[block.length-1];
     if(block.some(el=>reorderDrag.elements.includes(el))) return;
@@ -3895,6 +3883,31 @@ function isCueGrab(lane,event) {
 }
 function cueTimeAtPointer(state,event){return start+Math.max(0,Math.min(1,(event.clientX-state.laneLeft)/state.width))*span;}
 // The rows of the unit a row belongs to: an ungrouped track alone, or a group bar and its tracks.
+// Dragging one track by its handle places it where it is dropped and puts it in the group it lands in: among a group's
+// tracks or on the lower half of its bar joins the group; on the upper half of a bar, beside an ungrouped track, or below
+// the last track it is ungrouped. state.group is the group it will have (null for none); the bar it joins is outlined.
+function dragTrackOver(state,target,y) {
+  const board=$('board'),row=state.row;
+  if(!target) {
+    const rows=[...board.children].filter(r=>r.matches?.('.row[data-track-key],.row[data-track-group-row]')),last=rows[rows.length-1];
+    if(!last || y<=last.getBoundingClientRect().bottom) return;
+    if(last!==row) last.after(row);
+    state.group=null;markGroupDropTarget(null);return;
+  }
+  if(target===row) return;
+  const rect=target.getBoundingClientRect(),upper=y<rect.top+rect.height/2,bar=target.dataset.trackGroupRow;
+  if(bar && upper){if(target.previousElementSibling!==row)board.insertBefore(row,target);state.group=null;}
+  else if(bar){if(target.nextElementSibling!==row)board.insertBefore(row,target.nextElementSibling);state.group=bar;}
+  else {
+    if(upper){if(target.previousElementSibling!==row)board.insertBefore(row,target);}
+    else if(target.nextElementSibling!==row)board.insertBefore(row,target.nextElementSibling);
+    state.group=target.dataset.trackGroup||null;
+  }
+  markGroupDropTarget(state.group);
+}
+function markGroupDropTarget(group) {
+  for(const bar of $('board').querySelectorAll('.row[data-track-group-row]'))bar.classList.toggle('group-drop-target',!!group && bar.dataset.trackGroupRow===group);
+}
 function reorderBlockElements(board,row) {
   const group=row.dataset.trackGroupRow||row.dataset.trackGroup;
   if(!group) return [row];
@@ -3927,8 +3940,10 @@ function endDrag(e) {
   }
   if(reorderDrag?.id===e.pointerId) {
     const state=reorderDrag;reorderDrag=undefined;board.classList.remove('reordering');
-    const current=timelineDomTrackOrder(board);
-    if(e.type==='pointerup' && JSON.stringify(current)!==JSON.stringify(state.initial)) {
+    markGroupDropTarget(null);
+    const current=timelineDomTrackOrder(board),key=state.row.dataset.trackKey,regrouped=!!key && e.type==='pointerup' && state.moved && state.group!==undefined && state.group!==trackGroupOf(key);
+    if(regrouped){setTrackGroup(key,state.group);refreshPlaybackQueue();}
+    if(e.type==='pointerup' && (regrouped || JSON.stringify(current)!==JSON.stringify(state.initial))) {
       trackOrder=mergeVisibleTrackOrder(trackOrder,state.initial,current);persistTrackOrder();timeline();
       board.querySelector(`[data-reorder-key="${state.handle.dataset.reorderKey}"]`)?.focus({preventScroll:true});
     } else if(e.type!=='pointerup' && JSON.stringify(current)!==JSON.stringify(state.initial)) timeline();
