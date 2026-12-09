@@ -17,7 +17,7 @@ test('chat has a side panel for chats and devices that shows on computers and ta
 });
 
 test('chat redraws the side panel, which is set up after the contacts code it uses', () => {
-  assert.match(app, /let renderChatSide=\(\)=>\{\};/);
+  assert.match(app, /renderChatSide=\(\)=>\{\};/);
   assert.match(app, /markVisibleChatRead\(id\);\n  renderChatSide\(\);\n\}/);
   assert.ok(app.indexOf('renderChatSide=renderChatSidePanel;') > app.indexOf('const CONTACT_TYPES='));
 });
@@ -184,7 +184,7 @@ test('muting a chat hides its unread count everywhere and marks it muted', () =>
   ctx.setChatMuted(3, false);
   assert.equal(ctx.chatIsMuted(3), false);
   assert.match(app, /function chatUnreadCount\(id\)\{if\(chatIsMuted\(id\)\)return 0;/, 'every counter reads chatUnreadCount');
-  assert.match(app, /'chatSideGlow','farscape\.chat-muted\.v1'\];/, 'saved in profiles');
+  assert.match(app, /'chatSideGlow','farscape\.chat-muted\.v1',/, 'saved in profiles');
   assert.match(app, /if\(muted\)top\.append\(mutedIcon\(\)\);/);
   assert.match(html, /<h1 id="chatTitle"><\/h1><button id="chatMute" class="icon-button" type="button" aria-pressed="false"/);
 });
@@ -212,4 +212,28 @@ test('polls do not redraw the panel while it is being scrolled, but your own cha
   assert.match(app, /if\(Date\.now\(\)-chatSideScrolledAt<1200\)\{clearTimeout\(chatSideRedrawTimer\);chatSideRedrawTimer=setTimeout\(renderChatSidePanel,1200\);return;\}/);
   assert.match(app, /for\(const type of \['scroll','touchmove','wheel'\]\)\$\('chatSidebarList'\)\.addEventListener\(type,\(\)=>\{chatSideScrolledAt=Date\.now\(\);\},\{passive:true\}\);/);
   assert.match(app, /\$\('chatSidebarSearch'\)\.addEventListener\('input',renderChatSideNow\);/);
+});
+
+test('the chat message box can be dragged up the column, leaving empty space below, and stays where it was left', () => {
+  assert.match(html, /<div id="chatComposer"><div id="chatComposerHandle" role="slider" tabindex="0" aria-orientation="vertical"/);
+  assert.match(html, /#chatComposerHandle\{[^}]*cursor:ns-resize;touch-action:none/);
+  assert.match(app, /'farscape\.chat-muted\.v1',CHAT_COMPOSER_LIFT_STORAGE\];/, 'saved in profiles');
+  const code = app.slice(app.indexOf("const CHAT_COMPOSER_LIFT_STORAGE="), app.indexOf('{\n  const handle=$(\'chatComposerHandle\')'));
+  const store = {}, attrs = {};
+  const host = {style: {marginBottom: ''}, getClientRects: () => [1]};
+  const log = {clientHeight: 500, scrollHeight: 2000, scrollTop: 1500};
+  const nodes = {chatComposer: host, messages: log, chatComposerHandle: {setAttribute(k, v) { attrs[k] = v; }},
+    chat: {hidden: false, querySelector: () => ({clientHeight: 800})}};
+  const ctx = {$: id => nodes[id], localStorage: {getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }}};
+  vm.createContext(ctx); vm.runInContext(code + ';this.lift=()=>chatComposerLift;', ctx);
+  ctx.setChatComposerLift(200);
+  assert.equal(host.style.marginBottom, '200px', 'the space below the box');
+  assert.equal(store['farscape.chat-composer-lift.v1'], '0.25', 'kept as a share of the column, for other screens');
+  assert.equal(log.scrollTop, log.scrollHeight, 'a reader at the bottom stays at the bottom');
+  log.clientHeight = 300;
+  ctx.setChatComposerLift(10000);
+  assert.equal(host.style.marginBottom, '380px', 'never squeezing the messages below 120 pixels');
+  ctx.setChatComposerLift(-50);
+  assert.equal(host.style.marginBottom, '', 'down to the bottom and no further');
+  assert.equal(attrs['aria-valuetext'], 'At the bottom');
 });

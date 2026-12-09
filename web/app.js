@@ -358,7 +358,7 @@ const drafts = ['', '', ''];
 const element = (tag, text, cls) => { const el = document.createElement(tag); el.textContent = text; if (cls) el.className = cls; return el; };
 let live = false, radioReady = false;
 // Draws the chat side panel; set once that code, further down, has run.
-let renderChatSide=()=>{};
+let syncChatComposerLift=()=>{},renderChatSide=()=>{};
 // MeshCore firmware limits in UTF-8 bytes; the host reports them, the channel one depends on the companion's name.
 let byteLimits = {dm:160, room:151, channel:0};
 const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
@@ -2412,7 +2412,7 @@ function view(next) {
   }
   moveComposerTo($(mode === 'chat' ? 'chatComposer' : 'timelineComposer'));
   $('timelineComposer').hidden=mode==='timeline' && !showBottomComposer;
-  if(mode === 'chat') chat(); else { syncComposer(); timeline(); }
+  if(mode === 'chat') {chat();syncChatComposerLift();} else { syncComposer(); timeline(); }
 }
 $('chatTab').onclick = () => view('chat');
 $('timelineTab').onclick = () => view('timeline');
@@ -4520,6 +4520,66 @@ function glowForArrivals(keys,state){
   }
 }
 for(const glow of [$('chatGlowLeft'),$('chatGlowRight')])glow.addEventListener('animationend',()=>{glow.classList.remove('glowing');glow.hidden=true;});
+// Chat: the message box can be dragged up the column by the grip above it. Where it was left is kept as a share of
+// the column's height, so it lands in the same place after a resize or on another screen; the space below it is left
+// empty, and the messages always keep at least CHAT_COMPOSER_MIN_LOG pixels.
+const CHAT_COMPOSER_LIFT_STORAGE='farscape.chat-composer-lift.v1',CHAT_COMPOSER_MIN_LOG=120;
+function clampChatComposerLift(lift,max){return Math.max(0,Math.min(Number.isFinite(lift)?lift:0,Math.max(0,max)));}
+let chatComposerLift=0;
+try{const saved=Number(localStorage.getItem(CHAT_COMPOSER_LIFT_STORAGE));if(Number.isFinite(saved))chatComposerLift=clampChatComposerLift(saved,.9);}catch{}
+// How far the box can go up: until the messages are down to their minimum height.
+function chatComposerMaxLift(){
+  const conversation=$('chat').querySelector('.conversation'),log=$('messages'),host=$('chatComposer');
+  const room=log.clientHeight+(Number.parseFloat(host.style.marginBottom)||0)-CHAT_COMPOSER_MIN_LOG;
+  return {height:conversation.clientHeight||1,max:Math.max(0,room)};
+}
+function applyChatComposerLift(){
+  const host=$('chatComposer'),log=$('messages');
+  if($('chat').hidden || !host.getClientRects().length)return;
+  const {height,max}=chatComposerMaxLift(),px=Math.round(clampChatComposerLift(chatComposerLift*height,max));
+  const atBottom=log.scrollHeight-log.clientHeight-log.scrollTop<4;
+  host.style.marginBottom=px?`${px}px`:'';
+  if(atBottom)log.scrollTop=log.scrollHeight;
+  const handle=$('chatComposerHandle');
+  handle.setAttribute('aria-valuenow',String(Math.round(px/height*100)));
+  handle.setAttribute('aria-valuetext',px?`${Math.round(px/height*100)}% up the column`:'At the bottom');
+}
+function setChatComposerLift(px,save=true){
+  const {height,max}=chatComposerMaxLift();
+  chatComposerLift=clampChatComposerLift(px,max)/height;
+  applyChatComposerLift();
+  if(save)try{localStorage.setItem('farscape.chat-composer-lift.v1',String(Math.round(chatComposerLift*1000)/1000));}catch{}
+}
+{
+  const handle=$('chatComposerHandle');let drag=null,lastTap=0;
+  handle.addEventListener('pointerdown',e=>{
+    if(e.button>0)return;
+    drag={id:e.pointerId,y:e.clientY,start:Number.parseFloat($('chatComposer').style.marginBottom)||0,moved:false};
+    try{handle.setPointerCapture(e.pointerId);}catch{}
+    handle.classList.add('dragging');e.preventDefault();
+  });
+  handle.addEventListener('pointermove',e=>{
+    if(drag?.id!==e.pointerId)return;
+    if(Math.abs(e.clientY-drag.y)>3)drag.moved=true;
+    if(drag.moved)setChatComposerLift(drag.start-(e.clientY-drag.y),false);
+  });
+  const end=e=>{
+    if(drag?.id!==e.pointerId)return;
+    const moved=drag.moved;drag=null;handle.classList.remove('dragging');
+    if(moved){setChatComposerLift(Number.parseFloat($('chatComposer').style.marginBottom)||0);lastTap=0;return;}
+    // A double click or double tap (timed here, as touch browsers do not count taps) puts it back at the bottom.
+    if(e.type==='pointerup' && e.timeStamp-lastTap<400){lastTap=0;setChatComposerLift(0);}else lastTap=e.timeStamp;
+  };
+  handle.addEventListener('pointerup',end);handle.addEventListener('pointercancel',end);
+  handle.addEventListener('keydown',e=>{
+    const now=Number.parseFloat($('chatComposer').style.marginBottom)||0,step=e.shiftKey?64:16;
+    const next={ArrowUp:now+step,ArrowDown:now-step,PageUp:now+step*4,PageDown:now-step*4,Home:Infinity,End:0}[e.key];
+    if(next===undefined)return;
+    e.preventDefault();setChatComposerLift(next);
+  });
+  addEventListener('resize',applyChatComposerLift);
+}
+syncChatComposerLift=applyChatComposerLift;applyChatComposerLift();
 // "Select all" ticks every row it covers, or clears them when they are all ticked already.
 function selectAllRows(set,keys,on){for(const k of keys){if(on)set.add(k);else set.delete(k);}renderContacts();}
 $('contactsSelectAll').onchange=()=>selectAllRows(contactSelection,contactsShown.map(c=>c.key),$('contactsSelectAll').checked);
@@ -4875,7 +4935,7 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
-  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','farscape.chat-muted.v1'];
+  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];

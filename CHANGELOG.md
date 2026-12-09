@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Chat's message box can be moved up the column: drag the grip above it (or focus it and use the arrow keys), and the space below it is left empty. Where you leave it is remembered (as a share of the column, so it suits other screens) and saved in profiles; double-click or double-tap the grip to put it back at the bottom.
+- Fixed an empty strip at the bottom of Chat on phones.
 - Swiping an enlarged message sideways brings the next (or previous) message in behind it as you drag, growing and fading in as far as you have dragged; let go and it settles into place as the old one flies off, or slides back out if you didn't swipe far enough.
 - Chat no longer redraws the whole conversation, and resets where it is scrolled, every time anything on the radio changes. The open chat is left alone unless its own messages change, and new ones are added at the end: you follow them if you are at the bottom and stay put if you have scrolled up. The side panel and the phone Conversations view wait until you stop scrolling them before updating.
 - Chat has a **Mark all as read** button (✓✓) beside the search box in the side panel and the phone Conversations view. It clears every unread count at once, muted chats included, and is greyed out when nothing is unread.
