@@ -939,6 +939,10 @@ html[data-no-extra-padding="on"] .chatlog{margin:0}
  #board .row:first-child .ruler-zoom #zoomSlider{flex:1 1 auto;width:auto;min-width:0}
 }
 @media(max-width:340px){#board{--ruler-zoom-width:72px}html body #board .ruler-top-controls .ruler-collapse-controls{gap:2px}}
+/* A control's tooltip fades out after five seconds (app.js); with reduced motion it just goes. */
+#titleTooltip{transition:opacity .4s ease}
+#titleTooltip.fading{opacity:0}
+@media(prefers-reduced-motion:reduce){#titleTooltip{transition:none}}
 </style>
 <link rel="stylesheet" href="custom-themes.css">
 <dialog id="inviteDialog" aria-labelledby="inviteTitle" aria-describedby="inviteDescription"><h2 id="inviteTitle">Review MeshCore invitation</h2><p id="inviteDescription">Only accept invitations you trust. Add contact saves a contact to the connected companion through Farscape. Open in MeshCore app passes the link to an installed app registered as the MeshCore handler instead; Farscape cannot confirm whether that app adds it.</p><dl><dt>Type</dt><dd id="inviteType"></dd><dt>Name</dt><dd id="inviteName"></dd></dl><button id="inviteAdd" type="button" hidden>Add contact</button> <a id="inviteOpen">Open in MeshCore app</a> <button id="inviteCancel" type="button">Cancel</button></dialog>

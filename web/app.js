@@ -1391,9 +1391,9 @@ function inspect(group, message) {
   setFollow(false);
   // A message reached inside the selected group's bar keeps the group selected.
   if(!inActiveTrack(group[0]) || !selectedGroupTrackKeys()) selectTrack(group[0][0],false);
+  // Centre on the message (or the group) at the time scale already chosen: only the zoom slider, the wheel and pinches
+  // change the scale. Previous, Next and search results used to zoom in to 90 seconds every time.
   const first = group[0][1], last = group.at(-1)[1];
-  const target = Math.max(MIN_TIME_SPAN, Math.min(MAX_TIME_SPAN, message ? 90 : (last - first) * 1.4));
-  if (span > target) span=target;
   if(message) start=message[1]-span/2;
   else start=(first+last)/2-span/2;
   if(message) selected=message;
@@ -4793,7 +4793,19 @@ document.addEventListener('scroll',hideMessageTooltip,{capture:true,passive:true
 // Over a message the message's own tooltip shows: a title held from the bar or lane under it waits until the mouse
 // leaves the message, so the two never show together.
 let titleTooltipElement=null,titleTooltipTimer=0,titleTooltipPoint={x:0,y:0},titleTooltipOverClip=false;
-function pauseTitleTooltip(){clearTimeout(titleTooltipTimer);titleTooltipTimer=0;$('titleTooltip').hidden=true;}
+// A control's tooltip fades out after it has shown for a while, and stays away while the mouse rests where it is;
+// moving off and resting again brings it back.
+const TITLE_TOOLTIP_SHOW_MS=5000,TITLE_TOOLTIP_FADE_MS=400;
+let titleTooltipFadeTimer=0,titleTooltipFaded=false;
+function stopTitleTooltipFade(){clearTimeout(titleTooltipFadeTimer);titleTooltipFadeTimer=0;titleTooltipFaded=false;$('titleTooltip').classList.remove('fading');}
+function startTitleTooltipFade(){
+  stopTitleTooltipFade();
+  titleTooltipFadeTimer=setTimeout(()=>{
+    const tip=$('titleTooltip');tip.classList.add('fading');
+    titleTooltipFadeTimer=setTimeout(()=>{titleTooltipFadeTimer=0;tip.hidden=true;tip.classList.remove('fading');titleTooltipFaded=true;},TITLE_TOOLTIP_FADE_MS);
+  },TITLE_TOOLTIP_SHOW_MS);
+}
+function pauseTitleTooltip(){clearTimeout(titleTooltipTimer);titleTooltipTimer=0;stopTitleTooltipFade();$('titleTooltip').hidden=true;}
 const titleTooltipObserver=new MutationObserver(()=>{
   const el=titleTooltipElement;if(!el)return;
   if(el.hasAttribute('title')){el.setAttribute('data-tooltip-title',el.getAttribute('title'));el.removeAttribute('title');}
@@ -4804,13 +4816,15 @@ function showTitleTooltip(){
   if(!tooltipsEnabled || !el?.isConnected || !text){tip.hidden=true;return;}
   // A modal dialog sits above the page, so the tooltip goes inside it to be seen.
   const host=el.closest('dialog[open]')||document.body;if(tip.parentNode!==host)host.appendChild(tip);
+  // A tooltip that was showing keeps its time when its text changes (a button's state updating under the mouse).
+  if(tip.hidden)startTitleTooltipFade();
   tip.textContent=text;tip.hidden=false;
   const box=el.getBoundingClientRect(),width=tip.offsetWidth,height=tip.offsetHeight;
   tip.style.left=`${Math.max(8,Math.min(window.innerWidth-width-8,box.left+box.width/2-width/2))}px`;
   tip.style.top=`${box.bottom+8+height>window.innerHeight-8?Math.max(8,box.top-height-8):box.bottom+8}px`;
 }
 function hideTitleTooltip(){
-  clearTimeout(titleTooltipTimer);titleTooltipTimer=0;titleTooltipObserver.disconnect();
+  clearTimeout(titleTooltipTimer);titleTooltipTimer=0;titleTooltipObserver.disconnect();stopTitleTooltipFade();
   const el=titleTooltipElement;titleTooltipElement=null;$('titleTooltip').hidden=true;
   if(el?.hasAttribute('data-tooltip-title')){if(!el.hasAttribute('title'))el.setAttribute('title',el.getAttribute('data-tooltip-title'));el.removeAttribute('data-tooltip-title');}
 }
@@ -4833,8 +4847,8 @@ document.addEventListener('pointermove',e=>{
   titleTooltipOverClip=!!e.target?.closest?.('.clip');
   if(titleTooltipOverClip){pauseTitleTooltip();return;}
   const tip=$('titleTooltip');
-  if(!tip.hidden && Math.hypot(e.clientX-titleTooltipPoint.x,e.clientY-titleTooltipPoint.y)<=TOOLTIP_MOVE_SLOP)return;
-  tip.hidden=true;clearTimeout(titleTooltipTimer);titleTooltipPoint={x:e.clientX,y:e.clientY};
+  if((!tip.hidden || titleTooltipFaded) && Math.hypot(e.clientX-titleTooltipPoint.x,e.clientY-titleTooltipPoint.y)<=TOOLTIP_MOVE_SLOP)return;
+  stopTitleTooltipFade();tip.hidden=true;clearTimeout(titleTooltipTimer);titleTooltipPoint={x:e.clientX,y:e.clientY};
   titleTooltipTimer=setTimeout(()=>{titleTooltipTimer=0;showTitleTooltip();},450);
 },{capture:true,passive:true});
 for(const type of ['pointerdown','wheel','keydown','scroll'])document.addEventListener(type,()=>{if(!$('titleTooltip').hidden || titleTooltipTimer)hideTitleTooltip();},{capture:true,passive:true});

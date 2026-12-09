@@ -35,7 +35,7 @@ test('message hover tooltips are drawn by the page in readable type',()=>{
 test('button tooltips use the large page tooltip instead of the browser one',()=>{
  assert.match(html,/<div id="titleTooltip" class="message-tooltip title-tooltip" role="tooltip" hidden><\/div>/);
  const sandbox=(attrs)=>{
-  const tip={hidden:true,style:{},offsetWidth:100,offsetHeight:30,parentNode:null,textContent:''};
+  const tip={hidden:true,style:{},offsetWidth:100,offsetHeight:30,parentNode:null,textContent:'',classList:new Set()};tip.classList.remove=tip.classList.delete;
   const body={appendChild(n){n.parentNode=body;}};
   const el={attrs:{...attrs},isConnected:true,hasAttribute(n){return n in this.attrs},getAttribute(n){return this.attrs[n]??null},setAttribute(n,v){this.attrs[n]=String(v)},removeAttribute(n){delete this.attrs[n]},closest(sel){return sel==='[title]'&&this.hasAttribute('title')||sel==='[data-tooltip-title]'&&this.hasAttribute('data-tooltip-title')?this:null},contains(n){return n===this},getBoundingClientRect:()=>({left:50,top:50,width:20,bottom:70})};
   const handlers={},timers=[],observed=[];

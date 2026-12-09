@@ -40,7 +40,7 @@ test('a business card is read for its key, name and type, and offered as a conta
  channel.listeners.click();assert.equal(nodes.inviteAdd.hidden,true,'channels are only handed to the app');
 });
 test('hovering a message in a group bar shows only the message tooltip',()=>{
- const app=source,tip={hidden:true,style:{},offsetWidth:100,offsetHeight:30,parentNode:null};
+ const app=source,tip={hidden:true,style:{},offsetWidth:100,offsetHeight:30,parentNode:null,classList:new Set()};tip.classList.remove=tip.classList.delete;
  const clip={closest:sel=>sel==='.clip'?clip:sel==='[title]'?bar:null};
  const bar={attrs:{title:'Team: #a, #b'},isConnected:true,hasAttribute(n){return n in this.attrs},getAttribute(n){return this.attrs[n]??null},setAttribute(n,v){this.attrs[n]=v},removeAttribute(n){delete this.attrs[n]},
   closest(sel){return sel==='.clip'?null:sel==='[title]'&&this.hasAttribute('title')?this:null},contains:n=>n===bar||n===clip,getBoundingClientRect:()=>({left:0,top:0,width:10,bottom:10})};

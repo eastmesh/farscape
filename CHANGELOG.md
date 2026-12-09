@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Previous message, Next message and search results no longer change the time scale. They zoomed the timeline in to 90 seconds every time; now they centre the message at the scale you chose. Only the zoom slider, the mouse wheel, pinching and the zoom shortcuts change it.
+- Tooltips on buttons and controls fade out after five seconds, and stay away while the mouse rests; move off and rest again to see one again.
 - The time ruler can show day and night: Settings → Display → Show day and night on the time ruler. It turns light by day and dark by night, dusky at dawn and dusk, with a sun at midday and a moon at midnight, and its times stay readable over it.
 - The ruler's buttons and the playback clock no longer overlap on small phones. With the toolbar collapsed and the clock on the ruler, the clock could cover the buttons on phones 375 pixels wide or narrower, and push the live button off the screen with the header collapsed too. The zoom slider and buttons take a little less room there.
 - The time range (10m, 24h) now sits under the zoom slider, without making the ruler taller, which leaves the slider more width.
