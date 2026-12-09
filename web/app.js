@@ -876,7 +876,7 @@ function renderTimelineClipContent(clip,message) {
   // Incoming direct messages carry no author name: show the text alone rather than an empty sender chip.
   const name=String(message[2] ?? '');
   const author=name.trim()?element('span',name,'clip-sender'):null;
-  const body=document.createTextNode(author?` · ${message[3] ?? ''}`:String(message[3] ?? ''));
+  const body=element('span','','clip-text');renderInviteText(body,message[3],true);if(author)body.prepend(document.createTextNode(' · '));
   const count=(clip.visibleMessages||clip.messages||[]).length;
   const badge=count>1?element('span',`${count} messages`,'clip-group-count'):null;
   const favorite=(clip.messages||[message]).some(isFavoriteMessage)?element('span',favoriteEmoji,'favorite-message-marker'):null;
@@ -964,7 +964,14 @@ function guardMessageLink(el) {
   el.addEventListener('pointerdown',e=>e.stopPropagation());
   el.addEventListener('click',e=>e.stopPropagation());
 }
-function renderInviteText(target,text) {
+// Inside a timeline bubble, itself a button, links are spans the bubble's tap handler follows (clip.linkAction):
+// buttons and links cannot sit inside a button.
+function messageLinkElement(tag,className,text,action,inert) {
+  const el=document.createElement(inert?'span':tag);el.className=inert?`${className} clip-link`:className;el.textContent=text;
+  if(inert)el.linkAction=action;else guardMessageLink(el);
+  return el;
+}
+function renderInviteText(target,text,inert=false) {
   text=String(text??'');target.replaceChildren();
   const pattern=new RegExp(MESSAGE_LINK_PATTERN.source,'gi');let last=0,match;
   while((match=pattern.exec(text))) {
@@ -974,24 +981,24 @@ function renderInviteText(target,text) {
       const href=webLinkHref(link);if(!href) continue;
       pattern.lastIndex=match.index+link.length;
       target.append(document.createTextNode(text.slice(last,match.index)));
-      const a=document.createElement('a');a.className='message-link';a.href=href;a.target='_blank';a.rel='noopener noreferrer';a.textContent=link;
-      guardMessageLink(a);target.append(a);last=pattern.lastIndex;continue;
+      const a=messageLinkElement('a','message-link',link,()=>window.open(href,'_blank','noopener,noreferrer'),inert);
+      if(!inert){a.href=href;a.target='_blank';a.rel='noopener noreferrer';}
+      target.append(a);last=pattern.lastIndex;continue;
     }
     if(link.startsWith('#')) {
       if(utf8Length(link)>31) continue;
       pattern.lastIndex=match.index+link.length;
       target.append(document.createTextNode(text.slice(last,match.index)));
-      const button=document.createElement('button');button.type='button';button.className='meshcore-invite-link channel-tag-link';button.textContent=link;
+      const button=messageLinkElement('button','meshcore-invite-link channel-tag-link',link,()=>openChannelLink(link),inert);
       button.title=`Open or add the ${link} channel`;
-      guardMessageLink(button);button.addEventListener('click',()=>openChannelLink(link));
+      if(!inert){button.type='button';button.addEventListener('click',()=>openChannelLink(link));}
       target.append(button);last=pattern.lastIndex;continue;
     }
     const parsed=parseMeshcoreInvite(link);if(!parsed) continue;
     pattern.lastIndex=match.index+link.length;
     target.append(document.createTextNode(text.slice(last,match.index)));
-    const button=document.createElement('button');button.type='button';button.className='meshcore-invite-link';button.textContent=link;
-    guardMessageLink(button);
-    button.addEventListener('click',()=>openInviteDialog(link,parsed));
+    const button=messageLinkElement('button','meshcore-invite-link',link,()=>openInviteDialog(link,parsed),inert);
+    if(!inert){button.type='button';button.addEventListener('click',()=>openInviteDialog(link,parsed));}
     target.append(button);last=pattern.lastIndex;
   }
   target.append(document.createTextNode(text.slice(last)));
@@ -1941,9 +1948,11 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       // reaches here twice (the timed second click, then dblclick), so the enlarged view only opens once.
       const enlarge=(byHold=false)=>{if(!$('messageZoomDialog').open){openMessageZoom(b.renderedMessage);zoomOpenedByPress=byHold;}},actions=()=>showMessageActionsBubble(b.renderedMessage,b);
       const holdAction=()=>messageGestures==='swap'?actions():enlarge(true),doubleAction=()=>messageGestures==='swap'?enlarge():actions();
+      const linkAt=e=>e?.target?.closest?.('.clip-link');
       b.addEventListener('pointerdown',e=>{
         if(e.button!==0 && e.pointerType!=='touch') return;
         cancelLongPress();b.longPressTriggered=false;
+        if(linkAt(e))return;
         pressPointer=e.pointerId;pressX=e.clientX;pressY=e.clientY;
         longPressTimer=window.setTimeout(()=>{longPressTimer=0;pressPointer=null;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;b.longPressTriggered=true;window.getSelection?.()?.removeAllRanges();holdAction();},550);
       });
@@ -1951,9 +1960,11 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
       b.addEventListener('pointerup',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointercancel',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
       b.addEventListener('pointerleave',e=>{if(e.pointerId===pressPointer) cancelLongPress();});
-      b.addEventListener('dblclick',e=>{e.preventDefault();if(clickTimer)clearTimeout(clickTimer);clickTimer=0;doubleAction();});
-      b.onclick=()=>{
+      b.addEventListener('dblclick',e=>{e.preventDefault();if(linkAt(e))return;if(clickTimer)clearTimeout(clickTimer);clickTimer=0;doubleAction();});
+      b.onclick=e=>{
         if(b.longPressTriggered){b.longPressTriggered=false;return;}
+        // A tap on a link follows it, whatever a tap on the bubble does.
+        const link=linkAt(e);if(link){if(clickTimer)clearTimeout(clickTimer);clickTimer=0;link.linkAction?.();return;}
         if(clickTimer){clearTimeout(clickTimer);clickTimer=0;doubleAction();return;}
         clickTimer=window.setTimeout(()=>{clickTimer=0;selectTimelineMessage(b.renderedMessage);},280);
       };

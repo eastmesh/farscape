@@ -8,6 +8,7 @@ function harness(){
  vm.runInContext(source.slice(source.indexOf('function parseContactCard('),source.indexOf('// END MESHCORE INVITES')),ctx);
  return {ctx,nodes};
 }
+const render2=(ctx,text)=>{const t={children:[],replaceChildren(...x){this.children=x},append(...x){this.children.push(...x)}};ctx.renderInviteText(t,text,true);return t.children;};
 const render=(ctx,text)=>{const t={children:[],replaceChildren(...x){this.children=x},append(...x){this.children.push(...x)}};ctx.renderInviteText(t,text);return t.children;};
 // The same card the Rust tests read: a flood advert from key ab…ab with a location and a name.
 function card(name,flagsType=1){
@@ -52,6 +53,14 @@ test('#channel names become links that open the chat, or Settings with the name 
  calls.length=0;links[1].listeners.click();
  assert.deepEqual(calls,['settings','advanced']);assert.equal(vm.runInContext('pendingChannelLink',ctx),'#new-one');
  for(const text of ['issue #1','a#b','https://example.com/#top','#'+'x'.repeat(31)])assert.ok(!render(ctx,text).some(p=>p.tag==='button'),text);
+});
+test('inside a timeline bubble, links are spans that carry their action for the bubble to follow',()=>{
+ const {ctx,nodes}=harness();const opened=[];ctx.window={open:(...a)=>opened.push(a)};
+ const parts=render2(ctx,'go https://example.com/x and '+card('Ann'));
+ const [web,invite]=parts.filter(p=>p.className?.includes('clip-link'));
+ assert.equal(web.tag,'span');assert.equal(web.className,'message-link clip-link');assert.equal(web.href,undefined);assert.equal(web.listeners,undefined,'the bubble handles taps');
+ web.linkAction();assert.deepEqual(opened,[['https://example.com/x','_blank','noopener,noreferrer']]);
+ assert.equal(invite.tag,'span');invite.linkAction();assert.equal(nodes.inviteDialog.open,true);
 });
 test('hovering a message in a group bar shows only the message tooltip',()=>{
  const app=source,tip={hidden:true,style:{},offsetWidth:100,offsetHeight:30,parentNode:null,classList:new Set()};tip.classList.remove=tip.classList.delete;
