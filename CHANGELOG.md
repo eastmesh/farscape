@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Every big bubble (an enlarged message, and the large reply and compose boxes) has a drop shadow. On touch screens they follow your finger when dragged: let go after a short drag and the bubble springs back; drag or flick it further and it flies off the screen, stepping to the next or previous message, closing the enlarged message, or putting the reply or compose box away with your draft kept.
 - Chat on computers and tablets shows the conversation in a fixed-width column with the side panel beside it, both centred in the window.
 - New messages are easier to notice in Chat: one arriving in the open chat fades in with a short glow in the conversation's colour, and the empty space either side of the centred chat glows in the colour of the conversation the message came from. Turn either off in Settings → Messages.
 - Channels, conversations and groups have stronger default colours, drawn at random from twelve (red, blue, yellow, green, orange, purple, cyan, magenta, lime, indigo, teal and pink) instead of cycling through three. Each keeps its colour on every visit and in every browser, and no colour repeats until all twelve are in use. Colours you chose yourself are kept, and choosing one never changes another track's colour.

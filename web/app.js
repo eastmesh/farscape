@@ -1488,9 +1488,6 @@ function readerAdjacentMessage(messages,current,direction) {
   const index=list.findIndex(m=>m===current || (m[4]!=null && current[4]!=null && m[4]===current[4]));
   return index<0 ? null : list[index+direction] || null;
 }
-function readerSwipeDirection(dx,dy) {
-  return Math.abs(dx)>=50 && Math.abs(dx)>Math.abs(dy)*1.3 ? (dx<0?1:-1) : 0;
-}
 function readerHasReplyText(text,prefix) {
   return !!(prefix && text.startsWith(prefix) ? text.slice(prefix.length) : text).trim();
 }
@@ -3064,6 +3061,7 @@ function renderMessageZoom(direction=0){
   $('messageZoomPrevious').disabled=!readerAdjacentMessage(data,message,-1);
   $('messageZoomNext').disabled=!readerAdjacentMessage(data,message,1);
   bubble.scrollTop=0;
+  syncMessageZoomTouch();
   bubble.classList.remove('slide-next','slide-previous');
   if(direction){void bubble.offsetWidth;bubble.classList.add(direction>0?'slide-next':'slide-previous');}
 }
@@ -3173,6 +3171,8 @@ function resizeMessageZoomReply(){
   input.style.height='auto';
   const limit=Math.max(60,(window.visualViewport?.height||window.innerHeight)-220);
   input.style.height=`${Math.min(input.scrollHeight,limit)}px`;input.style.overflowY=input.scrollHeight>limit?'auto':'hidden';
+  // Short text can be swiped away in any direction; text long enough to scroll keeps vertical drags for scrolling.
+  form.style.touchAction=input.style.overflowY==='auto'?'pan-y':'none';
 }
 async function sendMessageZoomReply(){
   const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),original=input.value,text=original.trim();
@@ -3237,13 +3237,85 @@ $('messageZoomBubble').addEventListener('pointermove',e=>{
 });
 $('messageZoomBubble').addEventListener('dblclick',e=>{e.preventDefault();clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;window.getSelection?.()?.removeAllRanges();showMessageZoomActions();});
 $('messageZoomBubble').addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;showMessageZoomActions();});
-$('messageZoomBubble').addEventListener('pointerup',e=>{
-  clearTimeout(zoomHoldTimer);zoomHoldTimer=0;
-  if(zoomSwipe?.id!==e.pointerId||!zoomSwipe.touch){zoomSwipe=null;return;}
-  const direction=readerSwipeDirection(e.clientX-zoomSwipe.x,e.clientY-zoomSwipe.y);
-  zoomSwipe=null;
-  if(direction)navigateMessageZoom(direction);
-});
+$('messageZoomBubble').addEventListener('pointerup',()=>{clearTimeout(zoomHoldTimer);zoomHoldTimer=0;zoomSwipe=null;});
+// Big bubbles are swiped away by touch: the bubble follows the finger (tilting a little, its shadow deepening), and let
+// go far enough or with a quick flick it flies off the screen the way it was going. Short drags spring back.
+const BUBBLE_SWIPE_DISTANCE=80,BUBBLE_FLICK_SPEED=.6; // px; px per ms
+function bubbleSwipeTransform(dx,dy){return `translate(${dx}px,${dy}px) rotate(${Math.max(-12,Math.min(12,dx/24))}deg)`;}
+// Whether a drag is a swipe, and along which axis: far enough, or a quick flick the same way.
+function bubbleSwipeAxis({dx,dy,vx,vy}){
+  const horizontal=Math.abs(dx)>=Math.abs(dy),distance=horizontal?dx:dy,speed=horizontal?vx:vy;
+  const swiped=Math.abs(distance)>=BUBBLE_SWIPE_DISTANCE || (Math.abs(distance)>=30 && Math.abs(speed)>=BUBBLE_FLICK_SPEED && Math.sign(speed)===Math.sign(distance));
+  return swiped?{horizontal,sign:Math.sign(distance)}:null;
+}
+function bubbleSpringBack(element){
+  element.classList.remove('dragging');element.classList.add('settling');
+  element.style.transform='';element.style.opacity='';
+  setTimeout(()=>element.classList.remove('settling'),300);
+}
+function bubbleFlyAway(element,dx,dy,done){
+  element.classList.remove('dragging');
+  let finished=false;
+  const finish=()=>{if(finished)return;finished=true;element.classList.remove('flying');element.style.transform='';element.style.opacity='';done();};
+  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){finish();return;}
+  const length=Math.hypot(dx,dy)||1,far=Math.max(window.innerWidth,window.innerHeight)*1.3;
+  element.classList.add('flying');void element.offsetWidth;
+  element.style.transform=bubbleSwipeTransform(dx/length*far,dy/length*far);element.style.opacity='0';
+  element.addEventListener('transitionend',finish,{once:true});setTimeout(finish,340);
+}
+// follow(dx,dy) limits how the bubble moves (resisting where a swipe would do nothing); decide(gesture) returns what a
+// swipe does, or nothing to spring back.
+function bubbleSwipe(element,{follow,decide}){
+  let drag=null;
+  element.addEventListener('pointerdown',e=>{
+    if(e.pointerType==='mouse' || element.classList.contains('flying'))return;
+    drag={id:e.pointerId,x:e.clientX,y:e.clientY,dx:0,dy:0,moved:false,samples:[[e.clientX,e.clientY,e.timeStamp]]};
+  });
+  element.addEventListener('pointermove',e=>{
+    if(drag?.id!==e.pointerId)return;
+    const rawX=e.clientX-drag.x,rawY=e.clientY-drag.y;
+    if(!drag.moved){
+      if(Math.hypot(rawX,rawY)<10)return;
+      drag.moved=true;element.classList.remove('settling','slide-next','slide-previous');element.classList.add('dragging');
+      try{element.setPointerCapture(e.pointerId);}catch{}
+    }
+    drag.samples.push([e.clientX,e.clientY,e.timeStamp]);if(drag.samples.length>5)drag.samples.shift();
+    [drag.dx,drag.dy]=follow(rawX,rawY);
+    element.style.transform=bubbleSwipeTransform(drag.dx,drag.dy);
+    element.style.opacity=String(Math.max(.4,1-Math.hypot(drag.dx,drag.dy)/(Math.max(window.innerWidth,window.innerHeight)*.9)));
+  });
+  const end=(e,cancelled)=>{
+    if(drag?.id!==e.pointerId)return;
+    const d=drag;drag=null;if(!d.moved)return;
+    const [x0,y0,t0]=d.samples[0],[x1,y1,t1]=d.samples[d.samples.length-1],dt=Math.max(1,t1-t0);
+    const action=cancelled?null:decide({dx:e.clientX-d.x,dy:e.clientY-d.y,vx:(x1-x0)/dt,vy:(y1-y0)/dt});
+    if(action)bubbleFlyAway(element,d.dx,d.dy,action);else bubbleSpringBack(element);
+  };
+  element.addEventListener('pointerup',e=>end(e,false));
+  element.addEventListener('pointercancel',e=>end(e,true));
+  // A text box starts its own touch gestures (and so cancels the drag) whatever touch-action says, so keep the browser
+  // out of the way while the bubble is being dragged: always where it cannot scroll, and sideways where it can.
+  element.addEventListener('touchmove',e=>{
+    if(!drag || !e.cancelable)return;
+    const t=e.touches[0];if(!t)return;
+    const sideways=Math.abs(t.clientX-drag.x)>Math.abs(t.clientY-drag.y);
+    if(element.style.touchAction==='none' || sideways)e.preventDefault();
+  },{passive:false});
+}
+// A message that fits needs no scrolling, so it can be dragged up and down too; a long one keeps vertical drags for
+// scrolling it.
+function messageZoomScrolls(){const bubble=$('messageZoomBubble');return bubble.scrollHeight>bubble.clientHeight+1;}
+function syncMessageZoomTouch(){$('messageZoomBubble').style.touchAction=messageZoomScrolls()?'pan-y':'none';}
+// The enlarged message: sideways shows the next or previous message (resisting at either end), up or down closes it.
+bubbleSwipe($('messageZoomBubble'),{
+  follow:(dx,dy)=>[readerAdjacentMessage(data,zoomMessage,dx<0?1:-1)?dx:dx*.3,messageZoomScrolls()?0:dy],
+  decide:gesture=>{
+    const swipe=bubbleSwipeAxis(gesture);if(!swipe || !zoomMessage)return null;
+    if(swipe.horizontal){const direction=swipe.sign<0?1:-1;return readerAdjacentMessage(data,zoomMessage,direction)?()=>navigateMessageZoom(direction):null;}
+    return messageZoomScrolls()?null:()=>closeMessageZoom();
+  }});
+// Writing or replying in the large bubble: a swipe any way puts it away, keeping the draft.
+bubbleSwipe($('messageZoomReply'),{follow:(dx,dy)=>[dx,dy],decide:gesture=>bubbleSwipeAxis(gesture)&&zoomReplying?()=>closeMessageZoomReply():null});
 $('messageZoomBubble').addEventListener('pointercancel',()=>{zoomSwipe=null;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;});
 messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(String(actionBubbleMessage[3]??''));else{const a=document.createElement('textarea');a.value=String(actionBubbleMessage[3]??'');a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.append(a);try{a.select();if(!document.execCommand('copy'))throw Error('copy failed');}finally{a.remove();}}closeMessageActionsBubble();}catch{}};
 // Grow with the text instead of scrolling; only past the viewport height does a scroll bar appear.
