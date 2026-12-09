@@ -44,5 +44,5 @@ test('your bubble colour colours your messages in every kind of conversation, an
 test('Appearance settings offer your bubble colour with a way back to automatic',()=>{
  assert.match(html,/<input id="ownBubbleColor" type="color"/);
  assert.match(html,/<button id="ownBubbleColorReset" type="button">Automatic<\/button>/);
- assert.match(app,/PROFILE_KEYS=[\s\S]*?SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape\.recent-colors\.v1'\]/);
+ assert.match(app,/PROFILE_KEYS=[\s\S]*?SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape\.recent-colors\.v1'[,\]]/);
 });

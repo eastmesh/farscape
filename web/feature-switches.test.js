@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const app=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
 const picker=fs.readFileSync(__dirname+'/color-picker.js','utf8');
-const SWITCHES={largeBubblesOnly:false,distinctSenderColors:true,pageColorPicker:true,tooltipFade:true,jumpZoom:false,smallMeridiem:true,headerClockSeconds:false,headerClockPhones:false};
+const SWITCHES={largeBubblesOnly:false,distinctSenderColors:true,pageColorPicker:true,tooltipFade:true,jumpZoom:false,smallMeridiem:true,headerClockSeconds:false,headerClockPhones:false,chatBubbleColors:false,chatTrackBackground:false};
 
 test('every switch has a checkbox with its default, is wired, and travels in profiles',()=>{
  for(const [id,on] of Object.entries(SWITCHES)){

@@ -418,7 +418,7 @@ try {
 } catch {}
 // Switches for newer features (Settings → Appearance, Messages, Timeline and Clocks). Sender colours and the colour picker keep their own beside their
 // code. These are declared before the settings page wires them up.
-let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true;
+let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false;
 try {
   tooltipFade=localStorage.getItem('tooltipFade')!=='off';
   largeBubblesOnly=localStorage.getItem('largeBubblesOnly')==='on';
@@ -426,6 +426,8 @@ try {
   smallMeridiem=localStorage.getItem('smallMeridiem')!=='off';
   headerClockSeconds=localStorage.getItem('headerClockSeconds')==='on';
   headerClockPhones=localStorage.getItem('headerClockPhones')==='on';
+  chatBubbleColors=localStorage.getItem('chatBubbleColors')==='on';
+  chatTrackBackground=localStorage.getItem('chatTrackBackground')==='on';
 } catch {}
 try {
   const saved=storedAppearance(localStorage.getItem('themeStyle'),localStorage.getItem('colorScheme'),localStorage.getItem('themeChoice'));
@@ -819,8 +821,15 @@ function sidebar() {
   const focusedResult=focused?.dataset?.pickerGroup ? {...focused.dataset} : null;
   let replacement=null;
   const children=[];
-  for(const [kind,label] of [['recent','Recent'],['channel','Channels'],['room','Rooms'],['dm','Companions']]) {
-    const items=kind==='recent'?recent:groups[kind];
+  // Your track groups come after Recent, each listing its chats (a group whose name matches lists them all).
+  const trackGroupLists=trackGroups.map(group=>{
+    const members=destinationEntries().filter(entry=>trackGroupOf(trackKey(entry.kind,entry.id))===group.id);
+    const label=group.emoji?`${group.emoji} ${group.name}`:group.name;
+    return [`group:${group.id}`,label,label.toLowerCase().includes(query)?members:members.filter(entry=>destinationLabel(entry).toLowerCase().includes(query))];
+  });
+  const lists={recent,...groups,...Object.fromEntries(trackGroupLists.map(([kind,,items])=>[kind,items]))};
+  for(const [kind,label] of [['recent','Recent'],...trackGroupLists.map(([kind,label])=>[kind,label]),['channel','Channels'],['room','Rooms'],['dm','Companions']]) {
+    const items=lists[kind]||[];
     if(!items.length) continue;
     children.push(element('h2',label));
     for(const entry of items) {
@@ -1049,6 +1058,9 @@ function chat() {
   if(same)saveChatScroll(id);
   $('chatTitle').textContent = title(id) || 'No conversation';
   const messages=trackMessages(id),record=chatRecord(id);
+  // The conversation's track colour and kind, for the track-coloured background and the timeline's bubble colours.
+  const kind=contacts.has(id)?contacts.get(id).kind||'dm':'channel',color=trackColor(kind,id);
+  log.dataset.kind=kind;log.style.setProperty('--track',color);log.style.setProperty('--track-ink',trackInk(color));
   if(!same)chatDividerKey=null;
   // The divider marks where unread messages began when the chat was opened, and stays there while it is open.
   // One is added later only for messages that arrive while the reader is scrolled up.
@@ -1061,6 +1073,7 @@ function chat() {
     if(key===chatDividerKey&&!divider){const count=unreadFrom(messages,index,isOutgoingMessage);divider=element('div',count?`${count} unread message${count===1?'':'s'}`:'Unread messages','unread-divider');divider.setAttribute('role','separator');items.push(divider);}
     const item = element('article', '', outgoing ? 'outgoing' : '');
     item.dataset.key=key;item.message=m;
+    if(chatBubbleColors)setSenderBubbleColor(item.style,kind,m,contactPreferenceIds.get(m[0]));
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
     const body=element('p','');renderInviteText(body,m[3]);
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
@@ -4062,14 +4075,21 @@ async function contactAction(op,fields,pending){
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='contacts')loadContacts();},5000);
 for(const id of ['contactsSearch','contactsType','contactsSort'])$(id).addEventListener(id==='contactsSearch'?'input':'change',renderContacts);
 $('contactsReload').onclick=()=>contactAction('refresh-contacts',{},'Reading the contacts from the radio…');
-// Chat side panel: on computers and tablets, recent chats, every channel and every device the radio knows sit beside
-// the conversation, so a chat is one click away. Narrow screens keep the Conversations picker instead.
+// Chat side panel: on computers and tablets, recent chats, your groups, every channel and every device the radio knows
+// sit beside the conversation, so a chat is one click away. Narrow screens keep the Conversations picker instead.
 const CHAT_SIDE_PANEL_MEDIA='(min-width:700px) and (min-height:501px)';
 const CHAT_SIDE_COLLAPSED_KEY='farscape.chat-side-collapsed.v1';
+const CHAT_SIDE_HIDDEN_STORAGE='farscape.chat-side-hidden.v1',CHAT_SIDE_SORT_STORAGE='farscape.chat-side-sort.v1';
+// The panel's sections, in order. The filter box turns each on or off.
+const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','Companions'],['rooms','Rooms'],['others','Repeaters and sensors']];
+const CHAT_SIDE_SORTS=['activity','name','heard'];
 const chatSidePanelQuery=typeof window!=='undefined' && window.matchMedia ? window.matchMedia(CHAT_SIDE_PANEL_MEDIA) : null;
 let sideDevices=null,sideDevicesAt=0,sideDevicesLoading=false,chatSideSignature='';
-let chatSideCollapsed=new Set();
+let chatSideCollapsed=new Set(),chatSideHidden=new Set(),chatSideSort='activity';
 try{const saved=JSON.parse(localStorage.getItem(CHAT_SIDE_COLLAPSED_KEY)||'[]');if(Array.isArray(saved))chatSideCollapsed=new Set(saved.filter(x=>typeof x==='string'));}catch{}
+function sanitizeChatSideHidden(value){return Array.isArray(value)?value.filter(id=>CHAT_SIDE_SECTIONS.some(([key])=>key===id)):[];}
+try{chatSideHidden=new Set(sanitizeChatSideHidden(JSON.parse(localStorage.getItem(CHAT_SIDE_HIDDEN_STORAGE)||'[]')));}catch{}
+try{const saved=localStorage.getItem(CHAT_SIDE_SORT_STORAGE);if(CHAT_SIDE_SORTS.includes(saved))chatSideSort=saved;}catch{}
 function chatSidePanelShown(){return mode==='chat' && !!chatSidePanelQuery?.matches;}
 async function loadSideDevices(force=false){
   if(!live || sideDevicesLoading || (!force && Date.now()-sideDevicesAt<10000))return;
@@ -4084,6 +4104,8 @@ function sideDeviceList(){
   if(sideDevices)return sideDevices;
   return [...contacts.values()].map(c=>({key:'',name:c.name,type:c.kind==='room'?'room':'companion',id:c.id,hops:null,lastAdvert:0}));
 }
+// Which panel section a device belongs in.
+function sideDeviceSection(d){return d.type==='companion'?'companions':d.type==='room'?'rooms':'others';}
 function sideDeviceFreshness(seconds){
   if(!seconds)return 'never';
   const age=Date.now()/1000-seconds;
@@ -4100,9 +4122,18 @@ function sidePreview(m){
   const who=isOutgoingMessage(m)?'You':m[2],text=String(m[3]||'').replace(/\s+/g,' ').trim();
   return who?`${who}: ${text}`:text;
 }
-function sideAvatar(name,color){
-  const letter=[...String(name||'?').replace(/^[#\s]+/,'')][0]||'#';
-  const avatar=element('span',letter.toUpperCase(),'side-avatar');avatar.setAttribute('aria-hidden','true');
+// Sorts rows by the chosen order: newest message first, by name, or most recently heard first. Rows without the
+// chosen value (a channel is never "heard") fall back to their newest message, then their name.
+function sortSideItems(items,sort){
+  const byName=(a,b)=>String(a.name).localeCompare(String(b.name),undefined,{sensitivity:'base'});
+  const time=v=>Number.isFinite(v)?v:-Infinity;
+  return [...items].sort((a,b)=>sort==='name'?byName(a,b)
+    :sort==='heard'?(time(b.heard)-time(a.heard)) || (time(b.time)-time(a.time)) || byName(a,b)
+    :(time(b.time)-time(a.time)) || (time(b.heard)-time(a.heard)) || byName(a,b));
+}
+function sideAvatar(name,color,emoji){
+  const letter=emoji || [...String(name||'?').replace(/^[#\s]+/,'')][0] || '#';
+  const avatar=element('span',emoji?letter:letter.toUpperCase(),'side-avatar');avatar.setAttribute('aria-hidden','true');
   if(color){avatar.style.setProperty('--side-avatar',color);avatar.style.setProperty('--side-avatar-ink',trackInk(color));}
   return avatar;
 }
@@ -4119,16 +4150,30 @@ function sideRow(key,{name,sub,time,unread,color,pressed,onclick,tag='button',fr
   if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);row.append(badge);}
   return row;
 }
-function sideSection(id,label,rows,emptyText){
+function rememberSideCollapsed(id,open){
+  if(open)chatSideCollapsed.delete(id);else chatSideCollapsed.add(id);
+  try{localStorage.setItem(CHAT_SIDE_COLLAPSED_KEY,JSON.stringify([...chatSideCollapsed]));}catch{}
+}
+function sideSection(id,label,rows,emptyText,count=rows.length){
   const section=element('details','','side-section');section.dataset.sideSection=id;section.open=!chatSideCollapsed.has(id);
-  const summary=element('summary','');summary.append(element('span',label),element('span',String(rows.length),'side-count'));
+  const summary=element('summary','');summary.append(element('span',label),element('span',String(count),'side-count'));
   section.append(summary);
   if(rows.length)section.append(...rows);else section.append(element('p',emptyText,'muted side-empty'));
-  section.addEventListener('toggle',()=>{
-    if(section.open)chatSideCollapsed.delete(id);else chatSideCollapsed.add(id);
-    try{localStorage.setItem(CHAT_SIDE_COLLAPSED_KEY,JSON.stringify([...chatSideCollapsed]));}catch{}
-  });
+  section.addEventListener('toggle',()=>rememberSideCollapsed(id,section.open));
   return section;
+}
+// One of your track groups, folded like the sections, with its emoji and colour and the chats in it.
+function sideGroup(group,rows,unread,color){
+  const id=`group:${group.id}`,block=element('details','','side-group');block.dataset.sideSection=id;block.open=!chatSideCollapsed.has(id);
+  const summary=element('summary',''),label=element('span','','side-group-label');
+  label.append(sideAvatar(group.name,color,group.emoji),element('strong',group.name,'side-name'));
+  summary.append(label);
+  if(unread){const badge=element('span',String(unread),'unread-count');badge.setAttribute('aria-label',`${unread} unread`);summary.append(badge);}
+  summary.append(element('span',String(rows.length),'side-count'));
+  block.append(summary);
+  if(rows.length)block.append(...rows);else block.append(element('p','No chats in this group match.','muted side-empty'));
+  block.addEventListener('toggle',()=>rememberSideCollapsed(id,block.open));
+  return block;
 }
 function openDeviceInContacts(d){
   $('radioButton').click();
@@ -4136,33 +4181,62 @@ function openDeviceInContacts(d){
   selectSettingsPage('contacts');
   $('contactsType').value='';$('contactsSearch').value=d.name||d.key.slice(0,8);renderContacts();
 }
+// The filter box: which sections show, and how rows are sorted. The toggle shows a dot while anything is hidden.
+function syncChatSideFilters(){
+  for(const box of $('chatSidebarFilters').querySelectorAll('input[data-side-filter]'))box.checked=!chatSideHidden.has(box.dataset.sideFilter);
+  $('chatSidebarSort').value=chatSideSort;
+  $('chatSidebarFilterToggle').classList.toggle('filtered',chatSideHidden.size>0);
+  $('chatSidebarFilterToggle').setAttribute('aria-label',chatSideHidden.size?`Show and sort (${chatSideHidden.size} section${chatSideHidden.size===1?'':'s'} hidden)`:'Show and sort');
+}
 function renderChatSidePanel(){
   const list=$('chatSidebarList');
   if(!list || !chatSidePanelShown())return;
   loadSideDevices();
   const query=$('chatSidebarSearch').value.trim().toLowerCase(),match=(...texts)=>!query || texts.some(t=>String(t||'').toLowerCase().includes(query));
-  const entries=destinationEntries();
-  const recent=entries.map(entry=>{const messages=trackMessages(entry.id);return {entry,last:messages[messages.length-1],time:newestTime(entry.id)};})
-    .filter(item=>Number.isFinite(item.time) && match(destinationLabel(item.entry))).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,10);
-  const recentRows=recent.map(({entry,last})=>sideRow(`chat:${entry.id}`,{
-    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),color:trackColor(entry.kind==='channel'?'channel':entry.kind,entry.id),pressed:entry.id===activeChannel,
-    sub:last?sidePreview(last):'',onclick:()=>openConversation(entry.id)}));
-  const channelRows=entries.filter(e=>e.kind==='channel' && match(e.name)).map(entry=>sideRow(`channel:${entry.id}`,{
-    name:entry.name,unread:chatUnreadCount(entry.id),color:trackColor('channel',entry.id),pressed:entry.id===activeChannel,onclick:()=>openConversation(entry.id)}));
-  const deviceRows=sideDeviceList().filter(d=>match(d.name,CONTACT_TYPES[d.type]))
-    .sort((a,b)=>(b.lastAdvert||0)-(a.lastAdvert||0) || String(a.name).localeCompare(String(b.name),undefined,{sensitivity:'base'}))
-    .map(d=>{
-      const chattable=Number.isInteger(d.id) && contacts.has(d.id),kind=contacts.get(d.id)?.kind||'dm';
-      return sideRow(`device:${d.key||d.id}`,{name:d.name||d.key.slice(0,8),sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
-        color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,
-        hint:chattable?`Open the chat with ${d.name}`:`Show ${d.name} in Settings → Contacts`,
-        onclick:chattable?()=>openConversation(d.id):()=>openDeviceInContacts(d)});
-    });
-  const sections=[sideSection('recent','Recent chats',recentRows,query?'No chats match.':'No messages yet.'),
-    sideSection('channels','Channels',channelRows,query?'No channels match.':'No channels yet.'),
-    sideSection('devices','Devices',deviceRows,query?'No devices match.':live?'No devices on the radio yet.':'Connect a radio to see its devices.')];
+  const entries=destinationEntries(),kindOf=entry=>entry.kind==='channel'?'channel':entry.kind;
+  // Every chat, with its newest message, for the recent list, the groups and the sort.
+  const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
+  const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
+    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
+    sub,onclick:()=>openConversation(entry.id)});
+  const sections=[];
+  for(const [id,label] of CHAT_SIDE_SECTIONS){
+    if(chatSideHidden.has(id))continue;
+    if(id==='recent'){
+      const recent=[...chats.values()].filter(item=>Number.isFinite(item.time) && match(destinationLabel(item.entry))).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,10);
+      sections.push(sideSection(id,label,recent.map(item=>chatRow('chat',item)),query?'No chats match.':'No messages yet.'));
+    } else if(id==='groups'){
+      const blocks=[];
+      for(const group of trackGroups){
+        const members=[...chats.values()].filter(item=>trackGroupOf(trackKey(kindOf(item.entry),item.entry.id))===group.id);
+        const shown=match(group.name)?members:members.filter(item=>match(destinationLabel(item.entry)));
+        if(query && !shown.length)continue;
+        const items=sortSideItems(shown.map(item=>({...item,name:item.entry.name})),chatSideSort);
+        // A group without its own colour takes its first chat's, as its bar on the timeline does.
+        const color=group.color || (members[0]?trackColor(kindOf(members[0].entry),members[0].entry.id):null);
+        blocks.push(sideGroup(group,items.map(item=>chatRow(`group-${group.id}`,item)),members.reduce((n,item)=>n+chatUnreadCount(item.entry.id),0),color));
+      }
+      sections.push(sideSection(id,label,blocks,query?'No groups match.':'No groups yet. Make one in Settings → Groups, or from a track’s palette button on the timeline.'));
+    } else if(id==='channels'){
+      const items=sortSideItems([...chats.values()].filter(item=>item.entry.kind==='channel' && match(item.entry.name)).map(item=>({...item,name:item.entry.name})),chatSideSort);
+      sections.push(sideSection(id,label,items.map(item=>chatRow('channel',item,'')),query?'No channels match.':'No channels yet.'));
+    } else {
+      const devices=sideDeviceList().filter(d=>sideDeviceSection(d)===id && match(d.name,CONTACT_TYPES[d.type]));
+      const items=sortSideItems(devices.map(d=>({device:d,name:d.name||d.key.slice(0,8),heard:d.lastAdvert||-Infinity,time:Number.isInteger(d.id)&&contacts.has(d.id)?newestTime(d.id):-Infinity})),chatSideSort);
+      const rows=items.map(({device:d,name})=>{
+        const chattable=Number.isInteger(d.id) && contacts.has(d.id),kind=contacts.get(d.id)?.kind||'dm';
+        return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
+          color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,
+          hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
+          onclick:chattable?()=>openConversation(d.id):()=>openDeviceInContacts(d)});
+      });
+      const noun=label.toLowerCase();
+      sections.push(sideSection(id,label,rows,query?`No ${noun} match.`:live?`No ${noun} on the radio.`:`Connect a radio to see its ${noun}.`));
+    }
+  }
+  if(!sections.length)sections.push(element('p','Every section is hidden. Choose what to show with the filter button above.','muted side-empty'));
   // Polls redraw the panel only when something in it changed, so hovering, scrolling and keyboard focus stay put.
-  const signature=sections.map(s=>s.textContent+[...s.querySelectorAll('[aria-pressed=true]')].map(b=>b.dataset.sideKey).join()).join('|');
+  const signature=sections.map(s=>s.textContent+[...s.querySelectorAll('[aria-pressed=true]')].map(b=>b.dataset.sideKey).join()+[...s.querySelectorAll('.side-avatar')].map(a=>a.style.getPropertyValue('--side-avatar')).join()).join('|');
   if(signature===chatSideSignature && list.childElementCount)return;
   chatSideSignature=signature;
   const focused=document.activeElement?.dataset?.sideKey;
@@ -4170,6 +4244,21 @@ function renderChatSidePanel(){
   if(focused)[...list.querySelectorAll('[data-side-key]')].find(row=>row.dataset.sideKey===focused)?.focus();
 }
 $('chatSidebarSearch').addEventListener('input',renderChatSidePanel);
+$('chatSidebarFilterToggle').onclick=()=>{
+  const open=$('chatSidebarFilters').hidden;
+  $('chatSidebarFilters').hidden=!open;$('chatSidebarFilterToggle').setAttribute('aria-expanded',String(open));
+};
+for(const box of $('chatSidebarFilters').querySelectorAll('input[data-side-filter]'))box.onchange=()=>{
+  if(box.checked)chatSideHidden.delete(box.dataset.sideFilter);else chatSideHidden.add(box.dataset.sideFilter);
+  try{localStorage.setItem(CHAT_SIDE_HIDDEN_STORAGE,JSON.stringify([...chatSideHidden]));}catch{}
+  syncChatSideFilters();renderChatSidePanel();
+};
+$('chatSidebarSort').onchange=()=>{
+  chatSideSort=CHAT_SIDE_SORTS.includes($('chatSidebarSort').value)?$('chatSidebarSort').value:'activity';
+  try{localStorage.setItem(CHAT_SIDE_SORT_STORAGE,chatSideSort);}catch{}
+  renderChatSidePanel();
+};
+syncChatSideFilters();
 chatSidePanelQuery?.addEventListener?.('change',()=>{chatSideSignature='';renderChatSidePanel();});
 setInterval(()=>{if(chatSidePanelShown()&&!document.hidden)loadSideDevices();},10000);
 renderChatSide=renderChatSidePanel;renderChatSidePanel();
@@ -4523,7 +4612,8 @@ const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_S
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
-  'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1'];
+  'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
+  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
@@ -4739,9 +4829,14 @@ const featureSwitches={
   smallMeridiem:{get:()=>smallMeridiem,set:v=>{smallMeridiem=v;delete $('playheadTimeDisplay').dataset.clockSignature;updateTimeReadout();}},
   headerClockSeconds:{get:()=>headerClockSeconds,set:v=>{headerClockSeconds=v;updateSystemClock();}},
   headerClockPhones:{get:()=>headerClockPhones,set:v=>{headerClockPhones=v;document.documentElement.dataset.headerClockPhones=v?'on':'off';}},
+  chatBubbleColors:{get:()=>chatBubbleColors,set:v=>{chatBubbleColors=v;document.documentElement.dataset.chatBubbleColors=v?'on':'off';if(mode==='chat')chat();}},
+  chatTrackBackground:{get:()=>chatTrackBackground,set:v=>{chatTrackBackground=v;document.documentElement.dataset.chatTrackBackground=v?'on':'off';if(mode==='chat')chat();}},
 };
 document.documentElement.dataset.headerClockPhones=headerClockPhones?'on':'off';
-for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones']]) {
+// Chat can take the timeline's sender colours for its bubbles and its track colour for its background; CSS reads these.
+document.documentElement.dataset.chatBubbleColors=chatBubbleColors?'on':'off';
+document.documentElement.dataset.chatTrackBackground=chatTrackBackground?'on':'off';
+for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground']]) {
   const control=$(id),feature=featureSwitches[id];
   control.checked=feature.get();
   control.onchange=()=>{try{localStorage.setItem(key,control.checked?'on':'off');}catch{}feature.set(control.checked);};
