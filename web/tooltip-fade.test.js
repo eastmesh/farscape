@@ -9,7 +9,7 @@ function sandbox(){
  const el={attrs:{title:'Play · Space'},isConnected:true,hasAttribute(n){return n in this.attrs},getAttribute(n){return this.attrs[n]??null},setAttribute(n,v){this.attrs[n]=String(v)},removeAttribute(n){delete this.attrs[n]},
   closest(sel){return sel==='[title]'&&this.hasAttribute('title')||sel==='[data-tooltip-title]'&&this.hasAttribute('data-tooltip-title')?this:null},contains(n){return n===this},getBoundingClientRect:()=>({left:0,right:40,top:0,bottom:20,width:40,height:20})};
  const handlers={};let timers=new Map(),next=1;
- const ctx={tooltipsEnabled:true,TOOLTIP_MOVE_SLOP:4,$:id=>id==='titleTooltip'?tip:null,window:{innerWidth:800,innerHeight:600},document:{body,addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
+ const ctx={tooltipsEnabled:true,tooltipFade:true,TOOLTIP_MOVE_SLOP:4,$:id=>id==='titleTooltip'?tip:null,window:{innerWidth:800,innerHeight:600},document:{body,addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
   setTimeout:(f,ms)=>{timers.set(next,{f,ms});return next++},clearTimeout:id=>timers.delete(id),
   MutationObserver:class{observe(){}disconnect(){}}};
  vm.createContext(ctx);

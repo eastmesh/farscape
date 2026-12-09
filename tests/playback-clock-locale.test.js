@@ -11,7 +11,7 @@ class Element {
 }
 const document={createElement:()=>new Element(),createElementNS:()=>new Element(),createTextNode:text=>({textContent:text})};
 const start=source.indexOf('function renderStyledPlayhead('),end=source.indexOf('\nconst clock =',start);
-const ctx=vm.createContext({document,playbackClockStyle:'seven-segment'});
+const ctx=vm.createContext({document,playbackClockStyle:'seven-segment',smallMeridiem:true});
 // The styled clock marks its small parts (milliseconds, AM/PM) with the classic clock's helper.
 const parts=source.indexOf('function playheadSmallParts(');
 vm.runInContext(source.slice(parts,source.indexOf('\n}',parts)+2)+source.slice(start,end),ctx);

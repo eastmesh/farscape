@@ -213,6 +213,9 @@ function hueInk(hue) { return hslInk(hue); }
 const SENDER_COLOR_STORAGE='farscape.sender-colors.v1';
 const SENDER_TONES=[[65,50],[80,38],[60,64],[45,48]];
 const SENDER_COLOR_MAX=600,SENDER_SHOWN_MAX=48,SENDER_CANDIDATES=12,SENDER_DISTINCT=24;
+// Off, each name simply has its hash colour (the same in every browser), look-alikes and all.
+let distinctSenderColors=true;
+try { distinctSenderColors=localStorage.getItem('distinctSenderColors')!=='off'; } catch {}
 const senderColors=new Map(),senderShown=new Map();
 try {
   const saved=JSON.parse(localStorage.getItem(SENDER_COLOR_STORAGE)||'{}');
@@ -242,6 +245,7 @@ function colorLab([r,g,b]) {
   return [116*y-16,500*(x-y),200*(y-z)];
 }
 function senderColor(name) {
+  if(!distinctSenderColors) return senderCandidate(name,0);
   let color=senderColors.get(name);
   if(!color) {
     const shown=[...senderShown.values()];let best=null,bestDistance=-1;
@@ -410,6 +414,17 @@ try {
   zoomArrowsEnabled=localStorage.getItem('zoomArrowsEnabled')!=='off';
   hideChannelNamesMobile=localStorage.getItem('hideChannelNamesMobile')==='on';
 } catch {}
+// Switches for newer features (Settings → Display). Sender colours and the colour picker keep their own beside their
+// code. These are declared before the settings page wires them up.
+let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true;
+try {
+  tooltipFade=localStorage.getItem('tooltipFade')!=='off';
+  largeBubblesOnly=localStorage.getItem('largeBubblesOnly')==='on';
+  jumpZoom=localStorage.getItem('jumpZoom')==='on';
+  smallMeridiem=localStorage.getItem('smallMeridiem')!=='off';
+  headerClockSeconds=localStorage.getItem('headerClockSeconds')==='on';
+  headerClockPhones=localStorage.getItem('headerClockPhones')==='on';
+} catch {}
 try {
   const saved=storedAppearance(localStorage.getItem('themeStyle'),localStorage.getItem('colorScheme'),localStorage.getItem('themeChoice'));
   themeStyle=saved.theme;colorScheme=saved.scheme;
@@ -455,7 +470,7 @@ function playheadSmallParts(text,milliseconds) {
   const parts=[];
   const fraction=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
   if(fraction) parts.push({start:fraction.index,end:fraction.index+fraction[0].length,className:'playhead-milliseconds'});
-  const period=text.match(/\s*\p{Letter}[\p{Letter}.]*/u);
+  const period=smallMeridiem && text.match(/\s*\p{Letter}[\p{Letter}.]*/u);
   if(period) parts.push({start:period.index,end:period.index+period[0].length,className:'playhead-meridiem'});
   return parts.sort((a,b)=>a.start-b.start);
 }
@@ -534,10 +549,11 @@ function renderStyledPlayhead(output,text,milliseconds) {
 }
 const clock = t => live ? formatDate(new Date(t*1000), {...TIME_FIELDS,hour12:timeFormat==='12'}) : formatDate(new Date(Date.UTC(2000,0,1,14,0,Math.round(t))), {...TIME_FIELDS,hour12:timeFormat==='12',timeZone:'UTC'});
 function updateSystemClock() {
-  // Hours and minutes only: checked each second so the minute turns on time, but redrawn only when it does.
-  const now=new Date(),text=formatDate(now,{hour:'2-digit',minute:'2-digit',hour12:timeFormat==='12'}),output=$('systemClock');
+  // Hours and minutes (seconds too if chosen): checked each second, but redrawn only when the text changes.
+  const options={hour:'2-digit',minute:'2-digit',hour12:timeFormat==='12'};if(headerClockSeconds)options.second='2-digit';
+  const now=new Date(),text=formatDate(now,options),output=$('systemClock');
   if(output.textContent===text) return;
-  output.textContent=text;output.dateTime=now.toISOString().slice(0,16)+'Z';
+  output.textContent=text;output.dateTime=headerClockSeconds?now.toISOString().slice(0,19)+'Z':now.toISOString().slice(0,16)+'Z';
 }
 updateSystemClock();
 setInterval(updateSystemClock,1000);
@@ -1391,9 +1407,10 @@ function inspect(group, message) {
   setFollow(false);
   // A message reached inside the selected group's bar keeps the group selected.
   if(!inActiveTrack(group[0]) || !selectedGroupTrackKeys()) selectTrack(group[0][0],false);
-  // Centre on the message (or the group) at the time scale already chosen: only the zoom slider, the wheel and pinches
-  // change the scale. Previous, Next and search results used to zoom in to 90 seconds every time.
+  // Centre on the message (or the group) at the time scale already chosen. Settings → Display → Zoom in when skipping to
+  // a message brings back the old way: in to 90 seconds (or to fit the group) if the view is wider.
   const first = group[0][1], last = group.at(-1)[1];
+  if(jumpZoom) span=Math.min(span,Math.max(MIN_TIME_SPAN,Math.min(MAX_TIME_SPAN,message?90:(last-first)*1.4)));
   if(message) start=message[1]-span/2;
   else start=(first+last)/2-span/2;
   if(message) selected=message;
@@ -3190,7 +3207,7 @@ messageActionReply.onclick=()=>{
   const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   closeMessageActionsBubble();
   if($('messageZoomDialog').open){zoomMessage=message;openMessageZoomReply();return;}
-  openTimelineComposer(message[0],{clientX:rect.left-8,clientY:rect.top-8},{text:initial.text,autoPrefix:initial.autoPrefix,draftKey:messageKey(message)});
+  openTimelineComposer(message[0],{clientX:rect.left-8,clientY:rect.top-8},{text:initial.text,autoPrefix:initial.autoPrefix,draftKey:messageKey(message),message});
 };
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
 // Copy the look of a message we send to `destination` (a hidden sample clip in its lane), so what we type matches what appears after sending.
@@ -3225,6 +3242,12 @@ async function sendTimelineComposer(){
   finally{delete input.dataset.sending;}
 }
 function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
+  // Settings → Display → Write and reply in the large bubble only: the small floating bubble is never used.
+  if(largeBubblesOnly) {
+    if(!reply) openMessageZoomCompose(channelId);
+    else if(reply.message) {openMessageZoom(reply.message);openMessageZoomReply();}
+    return;
+  }
   activeChannel=Number.isFinite(Number(channelId))?Number(channelId):activeChannel;
   if(point) {
     const bubble=$('timelineComposeBubble'),input=$('timelineComposeInput');
@@ -3479,6 +3502,8 @@ board.addEventListener('pointerdown', e => {
       lastTrackTap=null;
       window.getSelection?.()?.removeAllRanges();
       openTimelineComposer(state.channel,point);
+      // The large bubble opens while the finger is still down: the click its lift makes must not close it.
+      if(largeBubblesOnly)zoomOpenedByPress=true;
     },550);
   }
   board.setPointerCapture(e.pointerId);
@@ -4381,7 +4406,7 @@ const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_S
   TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE,COLLAPSED_GROUP_MESSAGES_STORAGE,
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
-  'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight',
+  'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
@@ -4589,6 +4614,23 @@ $('playbackClockColor').oninput=()=>{playbackClockColor=$('playbackClockColor').
 $('playbackClockColorReset').onclick=()=>{playbackClockColor='';$('playbackClockColor').value='#f5e7bb';try{localStorage.removeItem(CLOCK_COLOR_STORAGE);}catch{}applyPlaybackClockColor();};
 $('playbackClockStyle').onchange=()=>{ playbackClockStyle=playbackClockStyles.includes($('playbackClockStyle').value)?$('playbackClockStyle').value:'classic'; try{localStorage.setItem('meshcore.timeline.clock-style.v1',playbackClockStyle);}catch{} updateTimeReadout(); };
 $('timeFormat').value=timeFormat;
+// The switches for newer features: each is stored on or off and applied at once.
+const featureSwitches={
+  largeBubblesOnly:{get:()=>largeBubblesOnly,set:v=>{largeBubblesOnly=v;if(v&&!$('timelineComposeBubble').hidden)closeTimelineComposer();}},
+  distinctSenderColors:{get:()=>distinctSenderColors,set:v=>{distinctSenderColors=v;if(mode==='chat')chat();else timeline();}},
+  pageColorPicker:{get:()=>{try{return localStorage.getItem('pageColorPicker')!=='off';}catch{return true;}},set:()=>{}},
+  tooltipFade:{get:()=>tooltipFade,set:v=>{tooltipFade=v;if(!v)stopTitleTooltipFade();}},
+  jumpZoom:{get:()=>jumpZoom,set:v=>{jumpZoom=v;}},
+  smallMeridiem:{get:()=>smallMeridiem,set:v=>{smallMeridiem=v;delete $('playheadTimeDisplay').dataset.clockSignature;updateTimeReadout();}},
+  headerClockSeconds:{get:()=>headerClockSeconds,set:v=>{headerClockSeconds=v;updateSystemClock();}},
+  headerClockPhones:{get:()=>headerClockPhones,set:v=>{headerClockPhones=v;document.documentElement.dataset.headerClockPhones=v?'on':'off';}},
+};
+document.documentElement.dataset.headerClockPhones=headerClockPhones?'on':'off';
+for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones']]) {
+  const control=$(id),feature=featureSwitches[id];
+  control.checked=feature.get();
+  control.onchange=()=>{try{localStorage.setItem(key,control.checked?'on':'off');}catch{}feature.set(control.checked);};
+}
 $('rulerDayNight').checked=rulerDayNight;
 $('rulerDayNight').onchange=()=>{rulerDayNight=$('rulerDayNight').checked;try{localStorage.setItem('rulerDayNight',rulerDayNight?'on':'off');}catch{}const ruler=$('board').querySelector('.row:first-child .lane');if(ruler)renderRulerTicks(ruler);};
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };
@@ -4817,7 +4859,7 @@ function showTitleTooltip(){
   // A modal dialog sits above the page, so the tooltip goes inside it to be seen.
   const host=el.closest('dialog[open]')||document.body;if(tip.parentNode!==host)host.appendChild(tip);
   // A tooltip that was showing keeps its time when its text changes (a button's state updating under the mouse).
-  if(tip.hidden)startTitleTooltipFade();
+  if(tip.hidden&&tooltipFade)startTitleTooltipFade();
   tip.textContent=text;tip.hidden=false;
   const box=el.getBoundingClientRect(),width=tip.offsetWidth,height=tip.offsetHeight;
   tip.style.left=`${Math.max(8,Math.min(window.innerWidth-width-8,box.left+box.width/2-width/2))}px`;

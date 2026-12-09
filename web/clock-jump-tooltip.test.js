@@ -39,7 +39,7 @@ test('button tooltips use the large page tooltip instead of the browser one',()=
   const body={appendChild(n){n.parentNode=body;}};
   const el={attrs:{...attrs},isConnected:true,hasAttribute(n){return n in this.attrs},getAttribute(n){return this.attrs[n]??null},setAttribute(n,v){this.attrs[n]=String(v)},removeAttribute(n){delete this.attrs[n]},closest(sel){return sel==='[title]'&&this.hasAttribute('title')||sel==='[data-tooltip-title]'&&this.hasAttribute('data-tooltip-title')?this:null},contains(n){return n===this},getBoundingClientRect:()=>({left:50,top:50,width:20,bottom:70})};
   const handlers={},timers=[],observed=[];
-  const ctx={tooltipsEnabled:true,TOOLTIP_MOVE_SLOP:4,$:id=>id==='titleTooltip'?tip:null,window:{innerWidth:800,innerHeight:600},document:{body,addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
+  const ctx={tooltipsEnabled:true,tooltipFade:true,TOOLTIP_MOVE_SLOP:4,$:id=>id==='titleTooltip'?tip:null,window:{innerWidth:800,innerHeight:600},document:{body,addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
    setTimeout:f=>{timers.push(f);return timers.length},clearTimeout(){},
    MutationObserver:class{constructor(f){this.f=f}observe(n){observed.push(this)}disconnect(){}}};
   vm.createContext(ctx);

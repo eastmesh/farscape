@@ -7,7 +7,7 @@ const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 test('millisecond digits are separately styled without changing clock text',()=>{
  const output={textContent:'',append(...nodes){this.children=nodes;}};
  const document={createElement:()=>({className:'',textContent:''}),createTextNode:text=>({textContent:text})};
- const context={document,output};
+ const context={document,output,smallMeridiem:true};
  const start=app.indexOf('function playheadSmallParts(');
  assert.notEqual(start,-1,'clock rendering helper exists');
  const end=app.indexOf('\n}',app.indexOf('function renderPlayheadTime('))+2;
@@ -28,16 +28,18 @@ test('the day period is half height in every clock face, drawn in segments and L
  assert.match(app,/const LED_LETTERS=\{A:\[[^\]]+\],P:\[[^\]]+\],M:\[[^\]]+\]\}/);
  assert.match(app,/const letterPatterns=\{A:'abcefg',P:'abefg',M:'bcefhi'\}/);
  const start=app.indexOf('function playheadSmallParts(');
- const ctx={};runInNewContext(app.slice(start,app.indexOf('\n}',start)+2)+';this.f=playheadSmallParts',ctx);
+ const ctx={smallMeridiem:true};runInNewContext(app.slice(start,app.indexOf('\n}',start)+2)+';this.f=playheadSmallParts',ctx);
  const parts=(t,ms)=>JSON.parse(JSON.stringify(ctx.f(t,ms)));
  assert.deepEqual(parts('09:28:41.000 AM',true),[{start:9,end:12,className:'playhead-milliseconds'},{start:12,end:15,className:'playhead-meridiem'}]);
  assert.deepEqual(parts('9:28 a.m.',false),[{start:4,end:9,className:'playhead-meridiem'}]);
  assert.deepEqual(parts('오전 9:28',false),[{start:0,end:2,className:'playhead-meridiem'}],'a period before the time');
  assert.deepEqual(parts('21:28:41',false),[]);
+ ctx.smallMeridiem=false;
+ assert.deepEqual(parts('09:28:41.000 AM',true),[{start:9,end:12,className:'playhead-milliseconds'}],'turned off, AM and PM stay full size');
 });
 test('the header clock shows hours and minutes, and hides on phones',()=>{
  const body=app.slice(app.indexOf('function updateSystemClock('),app.indexOf('updateSystemClock();'));
- assert.doesNotMatch(body,/second:/,'no seconds');
  assert.match(body,/hour:'2-digit',minute:'2-digit'/);
- assert.match(html,/@media\(max-width:580px\),\(max-height:500px\) and \(orientation:landscape\)\{html body #systemClock\{display:none\}\}/);
+ assert.match(html,/@media\(max-width:580px\),\(max-height:500px\) and \(orientation:landscape\)\{html:not\(\[data-header-clock-phones="on"\]\) body #systemClock\{display:none\}\}/,'unless Show the header clock on phones is on');
+ assert.match(body,/if\(headerClockSeconds\)options\.second='2-digit'/,'seconds only when chosen');
 });

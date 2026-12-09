@@ -45,7 +45,7 @@ test('hovering a message in a group bar shows only the message tooltip',()=>{
  const bar={attrs:{title:'Team: #a, #b'},isConnected:true,hasAttribute(n){return n in this.attrs},getAttribute(n){return this.attrs[n]??null},setAttribute(n,v){this.attrs[n]=v},removeAttribute(n){delete this.attrs[n]},
   closest(sel){return sel==='.clip'?null:sel==='[title]'&&this.hasAttribute('title')?this:null},contains:n=>n===bar||n===clip,getBoundingClientRect:()=>({left:0,top:0,width:10,bottom:10})};
  const handlers={},timers=[];
- const ctx={tooltipsEnabled:true,TOOLTIP_MOVE_SLOP:4,$:()=>tip,window:{innerWidth:800,innerHeight:600},document:{body:{appendChild(){}},addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
+ const ctx={tooltipsEnabled:true,tooltipFade:true,TOOLTIP_MOVE_SLOP:4,$:()=>tip,window:{innerWidth:800,innerHeight:600},document:{body:{appendChild(){}},addEventListener(t,f){(handlers[t]??=[]).push(f)}},Math,
   setTimeout:f=>{timers.push(f);return timers.length},clearTimeout(){},MutationObserver:class{observe(){}disconnect(){}}};
  vm.createContext(ctx);
  vm.runInContext(app.slice(app.indexOf('// Over a message the message'),app.indexOf('\n',app.indexOf("for(const type of ['pointerdown','wheel','keydown','scroll'])"))),ctx);

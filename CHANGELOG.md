@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- You can write and reply in the large bubble only: Settings → Display → Write and reply in the large bubble only. Writing on a track and Reply then open the large bubble instead of the small one beside the message.
+- Each newer feature can be turned on and off in Settings → Display: Keep sender colours distinct, Use Farscape's colour picker, Fade button hints after 5 seconds, Zoom in when skipping to a message (the old way), Show AM and PM at half size on the playback clock, Show seconds on the header clock and Show the header clock on phones. Profiles keep them.
 - Previous message, Next message and search results no longer change the time scale. They zoomed the timeline in to 90 seconds every time; now they centre the message at the scale you chose. Only the zoom slider, the mouse wheel, pinching and the zoom shortcuts change it.
 - Tooltips on buttons and controls fade out after five seconds, and stay away while the mouse rests; move off and rest again to see one again.
 - The time ruler can show day and night: Settings → Display → Show day and night on the time ruler. It turns light by day and dark by night, dusky at dawn and dusk, with a sun at midday and a moon at midnight, and its times stay readable over it.

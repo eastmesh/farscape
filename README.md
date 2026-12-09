@@ -60,6 +60,8 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 - Drag a track's handle to reorder it, or use Alt+Up/Down while the handle is focused. Alt with the + and - keys (Alt+= / Alt+-) makes every track one line taller or shorter (custom heights keep their difference), and adding Shift (Alt++ / Alt+_) does the same for the selected track or group; all four can be changed in Settings → Shortcuts. Use its eye to hide or unhide it; **Show all** temporarily reveals hidden tracks without clearing their saved choices. Track display preferences are local to the browser.
 - **Follow latest** follows the selected conversation's newest message; **Live edge** tracks the current time. They keep running when you change the time range, and playback keeps running when tracks are hidden or shown.
 - With the toolbar collapsed, the playhead clock can be shown centred on the ruler (Settings → Display).
+- **Large bubble only** (Settings → Display) makes writing on a track and Reply open the large bubble instead of the small one beside the message.
+- Newer features each have a switch in Settings → Display: distinct sender colours, Farscape's colour picker, fading button hints, zooming in when skipping to a message, half-size AM/PM, and the header clock's seconds and showing it on phones.
 - **Day and night** (Settings → Display) colours the time ruler by the time of day: light by day, dark by night, with a sun at midday and a moon at midnight.
 
 ## E-reader (Kindle) view

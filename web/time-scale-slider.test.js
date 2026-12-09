@@ -12,7 +12,7 @@ test('time scale is hard limited and adjusted by a slider in the ruler',()=>{
  assert.doesNotMatch(html, /data-op="(?:in|out|day)"/);
  // Only the slider, the wheel, pinches and the zoom shortcuts change the scale: showing a message keeps it.
  const inspect=app.slice(app.indexOf('function inspect('),app.indexOf('function read('));
- assert.doesNotMatch(inspect,/\bspan\s*=[^=]/);
+ assert.match(inspect,/if\(jumpZoom\) span=/,'only when Zoom in when skipping to a message is on');
  assert.match(app,/existingRuler\?\.querySelector\('#zoomSlider'\)/);
  const shortcuts=readFileSync(new URL('./button-shortcuts.js',import.meta.url),'utf8');
  assert.match(shortcuts,/'context:zoomIn':'\+'/);
@@ -26,8 +26,10 @@ test('ruler ticks are timestamp anchored and move in live mode',()=>{
 
 test('Previous, Next and search results centre the message without changing the time scale',()=>{
  const inspect=app.slice(app.indexOf('function inspect('),app.indexOf('function read('));
- const ctx={span:3600,start:0,selected:null,setFollow(){},inActiveTrack:()=>true,selectedGroupTrackKeys:()=>null,selectTrack(){},timeline(){},read(){}};
+ const ctx={jumpZoom:false,MIN_TIME_SPAN:60,MAX_TIME_SPAN:86400,span:3600,start:0,selected:null,setFollow(){},inActiveTrack:()=>true,selectedGroupTrackKeys:()=>null,selectTrack(){},timeline(){},read(){}};
  vm.createContext(ctx);vm.runInContext(inspect+';this.inspect=inspect;',ctx);
  ctx.inspect([[1,50000,'A','hi']],[1,50000,'A','hi']);
  assert.equal(ctx.span,3600,'the scale stays');assert.equal(ctx.start,50000-1800,'the message is centred');
+ ctx.jumpZoom=true;ctx.inspect([[1,50000,'A','hi']],[1,50000,'A','hi']);
+ assert.equal(ctx.span,90,'with Zoom in when skipping to a message on, it zooms in as before');
 });
