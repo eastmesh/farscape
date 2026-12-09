@@ -4062,9 +4062,9 @@ async function contactAction(op,fields,pending){
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='contacts')loadContacts();},5000);
 for(const id of ['contactsSearch','contactsType','contactsSort'])$(id).addEventListener(id==='contactsSearch'?'input':'change',renderContacts);
 $('contactsReload').onclick=()=>contactAction('refresh-contacts',{},'Reading the contacts from the radio…');
-// Chat side panel: on computer-sized screens, recent chats, every channel and every device the radio knows sit beside
+// Chat side panel: on computers and tablets, recent chats, every channel and every device the radio knows sit beside
 // the conversation, so a chat is one click away. Narrow screens keep the Conversations picker instead.
-const CHAT_SIDE_PANEL_MEDIA='(min-width:900px) and (min-height:501px)';
+const CHAT_SIDE_PANEL_MEDIA='(min-width:700px) and (min-height:501px)';
 const CHAT_SIDE_COLLAPSED_KEY='farscape.chat-side-collapsed.v1';
 const chatSidePanelQuery=typeof window!=='undefined' && window.matchMedia ? window.matchMedia(CHAT_SIDE_PANEL_MEDIA) : null;
 let sideDevices=null,sideDevicesAt=0,sideDevicesLoading=false,chatSideSignature='';

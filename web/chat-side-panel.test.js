@@ -5,13 +5,13 @@ const vm = require('node:vm');
 const html = fs.readFileSync(__dirname + '/index.html', 'utf8');
 const app = fs.readFileSync(__dirname + '/app.js', 'utf8');
 
-test('chat has a side panel for chats and devices that shows only on computer-sized screens', () => {
+test('chat has a side panel for chats and devices that shows on computers and tablets, not phones', () => {
   assert.match(html, /<aside id="chatSidebar" aria-label="Chats and devices"><input id="chatSidebarSearch" type="search"[^>]*><div id="chatSidebarList"><\/div><\/aside><div class="conversation">/);
   assert.match(html, /#chat>#chatSidebar\{display:none\}/, 'hidden by default, outranking the older #chat aside phone rules');
-  const wide = html.split('@media(min-width:900px) and (min-height:501px){')[1]?.split('\n}')[0] || '';
+  const wide = html.split('@media(min-width:700px) and (min-height:501px){')[1]?.split('\n}')[0] || '';
   assert.match(wide, /#chat>#chatSidebar\{display:flex;/);
   assert.match(wide, /#chatPickerOpen\{display:none\}/, 'the Conversations button is not needed beside the panel');
-  assert.match(app, /const CHAT_SIDE_PANEL_MEDIA='\(min-width:900px\) and \(min-height:501px\)';/, 'script and CSS agree on when it shows');
+  assert.match(app, /const CHAT_SIDE_PANEL_MEDIA='\(min-width:700px\) and \(min-height:501px\)';/, 'script and CSS agree on when it shows');
   assert.doesNotMatch(html, /#chatSidebar[^{]*:has\(/, 'no :has() (Safari before 15.4)');
 });
 

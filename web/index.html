@@ -20,10 +20,10 @@
 #chatPickerDialog #search{width:100%;min-width:0}
 #chatPickerDialog #conversations{overflow-y:auto;min-height:0;overscroll-behavior:contain}
 #chatPickerDialog #conversations h2{font-size:14px}
-/* Chat side panel: recent chats, channels and devices beside the conversation on computer-sized screens */
+/* Chat side panel: recent chats, channels and devices beside the conversation on computers and tablets */
 #chat>#chatSidebar{display:none}
-@media(min-width:900px) and (min-height:501px){
- #chat.chat-layout{grid-template-columns:minmax(240px,300px) minmax(0,1fr)}
+@media(min-width:700px) and (min-height:501px){
+ #chat.chat-layout{grid-template-columns:minmax(220px,300px) minmax(0,1fr)}
  #chat.chat-layout .conversation{padding-left:14px}
  #chatPickerOpen{display:none}
  #chat>#chatSidebar{display:flex;flex-direction:column;gap:8px;min-height:0;padding:6px 12px 6px 0;border-right:1px solid var(--theme-border,#424242);overflow:hidden}
@@ -36,7 +36,8 @@
 #chatSidebar .side-section[open]>summary::before{transform:rotate(90deg)}
 #chatSidebar .side-count{margin-left:auto;font-weight:600;letter-spacing:0;opacity:.8}
 #chatSidebar .side-row{display:flex;align-items:center;gap:10px;width:100%;margin:1px 0;padding:6px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;box-shadow:none}
-#chatSidebar .side-row:hover{border-color:var(--theme-border,#666)}
+@media(hover:hover){#chatSidebar .side-row:hover{border-color:var(--theme-border,#666)}}
+@media(pointer:coarse){#chatSidebar .side-row,#chatSidebar .side-section>summary,#chatSidebarSearch{min-height:44px}}
 #chatSidebar .side-row[aria-pressed=true]{background:var(--theme-button,#293238);border-color:var(--active-track-color,var(--theme-border,#666))}
 #chatSidebar .side-avatar{flex:none;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background:var(--side-avatar,var(--theme-button,#3a4349));color:var(--side-avatar-ink,var(--theme-ink,#e6ebed));font-weight:700;font-size:15px}
 #chatSidebar .side-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
