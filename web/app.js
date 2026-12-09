@@ -266,7 +266,7 @@ function senderColor(name) {
   return color;
 }
 function senderHue(name) { return senderColor(name)[0]; }
-// Settings → Display: the colour of your own bubbles, or '' for one picked like everyone else's.
+// Settings → Appearance: the colour of your own bubbles, or '' for one picked like everyone else's.
 const OWN_BUBBLE_COLOR_STORAGE='farscape.own-bubble-color.v1';
 let ownBubbleColor='';
 try { const saved=localStorage.getItem(OWN_BUBBLE_COLOR_STORAGE); if(/^#[0-9a-f]{6}$/i.test(saved||'')) ownBubbleColor=saved.toLowerCase(); } catch {}
@@ -414,7 +414,7 @@ try {
   zoomArrowsEnabled=localStorage.getItem('zoomArrowsEnabled')!=='off';
   hideChannelNamesMobile=localStorage.getItem('hideChannelNamesMobile')==='on';
 } catch {}
-// Switches for newer features (Settings → Display). Sender colours and the colour picker keep their own beside their
+// Switches for newer features (Settings → Appearance, Messages, Timeline and Clocks). Sender colours and the colour picker keep their own beside their
 // code. These are declared before the settings page wires them up.
 let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,tooltipFade=true;
 try {
@@ -1407,7 +1407,7 @@ function inspect(group, message) {
   setFollow(false);
   // A message reached inside the selected group's bar keeps the group selected.
   if(!inActiveTrack(group[0]) || !selectedGroupTrackKeys()) selectTrack(group[0][0],false);
-  // Centre on the message (or the group) at the time scale already chosen. Settings → Display → Zoom in when skipping to
+  // Centre on the message (or the group) at the time scale already chosen. Settings → Timeline → Zoom in when skipping to
   // a message brings back the old way: in to 90 seconds (or to fit the group) if the view is wider.
   const first = group[0][1], last = group.at(-1)[1];
   if(jumpZoom) span=Math.min(span,Math.max(MIN_TIME_SPAN,Math.min(MAX_TIME_SPAN,message?90:(last-first)*1.4)));
@@ -1444,7 +1444,7 @@ function rulerTickStep(width) {
   const raw=span/desired;
   return [1,2,5,10,15,30,60,120,300,600,900,1800,3600,7200,10800,21600,43200,86400].find(n=>n>=raw);
 }
-// Day and night on the time ruler (Settings → Display → Time format). The ruler's sky follows the time of day on
+// Day and night on the time ruler (Settings → Timeline → Time ruler). The ruler's sky follows the time of day on
 // the clock the ruler shows (local time when live; the sample timeline's own day otherwise): dark at midnight, light at
 // midday, dusky in between, with a sun at each midday and a moon at each midnight. The sky is a band laid out in time
 // like the ticks, drawn when the ticks are and only moved while the timeline pans or plays.
@@ -2810,7 +2810,7 @@ function syncCollapseControlPlacement() {
 let rulerPlayheadClock=false;
 try{rulerPlayheadClock=localStorage.getItem('rulerPlayheadClock')==='on';}catch{}
 const playheadClockButton=$('playheadClock'),playheadClockHome=$('previousMessage');
-// In the toolbar the clock sits beside the transport buttons, on the left or the right (Display settings),
+// In the toolbar the clock sits beside the transport buttons, on the left or the right (Settings → Clocks),
 // and the speed selector always on the far right: [clock] ⏯ ⏪ ⏩ ■ ⏭ [speed]  or  ⏯ ⏪ ⏩ ■ ⏭ [clock][speed].
 let playheadClockSide='left';
 try{if(localStorage.getItem('playheadClockSide')==='right')playheadClockSide='right';}catch{}
@@ -3242,7 +3242,7 @@ async function sendTimelineComposer(){
   finally{delete input.dataset.sending;}
 }
 function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
-  // Settings → Display → Write and reply in the large bubble only: the small floating bubble is never used.
+  // Settings → Messages → Write and reply in the large bubble only: the small floating bubble is never used.
   if(largeBubblesOnly) {
     if(!reply) openMessageZoomCompose(channelId);
     else if(reply.message) {openMessageZoom(reply.message);openMessageZoomReply();}
@@ -3931,7 +3931,7 @@ function selectSettingsPage(page) {
   $('radio').dataset.page=page;
   if(page==='updates')updatePoll();
   if(page==='groups')renderTrackGroupSettings();
-  if(page==='display')refreshServerProfiles();
+  if(page==='profile')refreshServerProfiles();
   if(page==='contacts')loadContacts();
   for(const section of $('radio').querySelectorAll('[data-settings-page]')) section.hidden=section.dataset.settingsPage!==page;
   for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.setAttribute('aria-pressed',String(tab.dataset.settingsTab===page));

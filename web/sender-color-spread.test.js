@@ -1,5 +1,5 @@
 // Sender bubble colours: names that differ by a letter look different, names keep their colour, and your own
-// bubbles can have a colour of their own (Settings → Display → Your bubble colour).
+// bubbles can have a colour of their own (Settings → Appearance → Your bubble colour).
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const app=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
 const slice=app.slice(app.indexOf('function readableInk('),app.indexOf('function trackKey('));
@@ -41,7 +41,7 @@ test('your bubble colour colours your messages in every kind of conversation, an
  assert.match(v['--bubble-color'],/^hsl\(/,'automatic again');
 });
 
-test('Display settings offer your bubble colour with a way back to automatic',()=>{
+test('Appearance settings offer your bubble colour with a way back to automatic',()=>{
  assert.match(html,/<input id="ownBubbleColor" type="color"/);
  assert.match(html,/<button id="ownBubbleColorReset" type="button">Automatic<\/button>/);
  assert.match(app,/PROFILE_KEYS=[\s\S]*?SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape\.recent-colors\.v1'\]/);

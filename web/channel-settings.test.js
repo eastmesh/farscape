@@ -11,7 +11,7 @@ test('Display label setting restores, persists, and redraws immediately',()=>{
  const values=new Map(),control={value:''};let redraws=0;const localStorage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)};
  const run=()=>{const ctx={localStorage,$:()=>control,timeline:()=>redraws++};vm.createContext(ctx);vm.runInContext(startup+wiring,ctx);return ctx;};
  run();assert.equal(control.value,'emoji');control.value='emoji-name';control.onchange();assert.equal(values.get('channelLabelMode'),'emoji-name');assert.equal(redraws,1);run();assert.equal(control.value,'emoji-name');values.set('channelLabelMode','invalid');run();assert.equal(control.value,'emoji');
- assert.match(html,/<section class="settings-page" data-settings-page="display"[\s\S]*?id="channelLabelMode"/);for(const mode of ['name','emoji-name','emoji'])assert.match(html,new RegExp(`<option value="${mode}">`));
+ assert.match(html,/<section class="settings-page settings-cards" data-settings-page="timeline"[\s\S]*?id="channelLabelMode"/);for(const mode of ['name','emoji-name','emoji'])assert.match(html,new RegExp(`<option value="${mode}">`));
  assert.match(app,/title\.setAttribute\('aria-label',`\$\{kind===/);
 });
 
@@ -27,7 +27,7 @@ test('channel emoji size setting restores, persists, applies a CSS size and redr
  let r=run();assert.equal(control.value,'normal');assert.equal(r.props['--channel-emoji-size'],'1em');
  control.value='huge';control.onchange();assert.equal(values.get('channelEmojiSize'),'huge');assert.equal(r.props['--channel-emoji-size'],'2.5em');assert.equal(r.root.dataset.channelEmojiSize,'huge');assert.equal(redraws,1);
  r=run();assert.equal(control.value,'huge');values.set('channelEmojiSize','bogus');r=run();assert.equal(control.value,'normal');
- assert.match(html,/data-settings-page="display"[\s\S]*?id="channelEmojiSize"/);for(const v of ['small','normal','large','xlarge','huge'])assert.match(html,new RegExp(`id="channelEmojiSize"[^]*?<option value="${v}">`));
+ assert.match(html,/data-settings-page="timeline"[\s\S]*?id="channelEmojiSize"/);for(const v of ['small','normal','large','xlarge','huge'])assert.match(html,new RegExp(`id="channelEmojiSize"[^]*?<option value="${v}">`));
  assert.match(html,/#board \.track-emoji\{[^}]*font-size:var\(--channel-emoji-size/);
 });
 

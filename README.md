@@ -24,7 +24,7 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 
 ### Settings
 
-![Companion settings open on the Display tab, showing theme style and colour scheme menus](docs/screenshots/web-settings-display.png)
+![Settings open on the Appearance page: sections down the side, and the theme, outline and colour options in cards](docs/screenshots/web-settings-display.png)
 
 ### Phone and e-reader
 
@@ -37,8 +37,9 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 
 - **Timeline** opens by default and shows a track for each conversation with messages. Search tracks by name, drag to pan, reorder tracks, choose track colours, and hide tracks or temporarily show hidden ones. Channel messages are coloured by sender name.
 - **Track groups** gather channels and conversations under one bar, with its own emoji and colour, that collapses and expands. Create them in Settings → Groups, or from a track's palette button. A group's bar answers taps as a track's lane does: tap it (or the empty part of its header) to select the group (when its bar shows messages, previous and next message, J and L, then step through all its tracks), and double-click (or double-tap) its bar to fill the timeline with it, showing every message from its tracks in one bar the way a focused track does; do it again, tap the group's name or use **Show all tracks** to go back.
-- **Colours:** every colour setting (tracks, groups, your bubbles, the playback clock) opens the same colour picker in every browser: a saturation and brightness square, a hue bar, a hex box, preset swatches and your recent colours, with **System picker…** for the browser's own one. Each sender's bubbles get a colour of their own, chosen to look different from the senders already shown, and keep it. Settings → Display → **Your bubble colour** colours the messages you send; **Automatic** gives yours one the same way.
-- **Profiles:** Settings → Display → **Export profile** saves every browser setting (theme, display, clock, gestures, shortcuts, track layout, groups, emojis and sounds, custom sound files included) to a file; **Import profile** loads one, and **Reset all settings** returns everything to its default. **Save to server** keeps a named profile in the server's data folder (`web-profiles/`, next to the saved companion; saving under an existing name replaces it), and **Load** or **Delete** acts on the one picked from the list, so every browser using the server can share the same settings; keep exporting files for backups. A profile saved before names existed appears as **Default**. Favourite messages are kept.
+- **Colours:** every colour setting (tracks, groups, your bubbles, the playback clock) opens the same colour picker in every browser: a saturation and brightness square, a hue bar, a hex box, preset swatches and your recent colours, with **System picker…** for the browser's own one. Each sender's bubbles get a colour of their own, chosen to look different from the senders already shown, and keep it. Settings → Appearance → **Your bubble colour** colours the messages you send; **Automatic** gives yours one the same way.
+- **Settings** are grouped down the side on wider screens (tabs across the top on phones): Companion (Connection, Radio, Device, Contacts, Advanced), This browser (Appearance, Messages, Timeline, Clocks, Groups, Shortcuts, Profile) and Farscape (Updates).
+- **Profiles:** Settings → Profile → **Export profile** saves every browser setting (theme, display, clock, gestures, shortcuts, track layout, groups, emojis and sounds, custom sound files included) to a file; **Import profile** loads one, and **Reset all settings** returns everything to its default. **Save to server** keeps a named profile in the server's data folder (`web-profiles/`, next to the saved companion; saving under an existing name replaces it), and **Load** or **Delete** acts on the one picked from the list, so every browser using the server can share the same settings; keep exporting files for backups. A profile saved before names existed appears as **Default**. Favourite messages are kept.
 - **Per-conversation appearance:** each track's palette button sets an emoji, track colour, group, and notification sound (default chime, a custom audio file up to 1 MiB, or silent). Sounds and track preferences are stored in the browser.
 - **Visual playback** offers Jump and 1×, 2×, 4×, 8×, and 16× speeds, with a choice of playhead clock faces (Classic, Seven-segment, LED, Flip, Terminal, Minimal). Live edge tracks the current local time. Default shortcuts include **K** or **Space** (play/pause), **F** (follow latest), **T** (live edge), and **Home** / **End** (scroll earlier / jump to latest).
 - **Chat** has a searchable Conversations picker listing recent conversations and all channels, rooms, and companions, including ones you haven't used yet. Chat and Timeline share the composer and per-conversation drafts, and message input is limited to the MeshCore firmware sizes.
@@ -59,10 +60,10 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 - The slider at the left of the ruler sets the visible time range (1 minute to 24 hours); Ctrl/Command+wheel zooms too, anchoring on the playhead when one is set. The toolbar's track-height slider and single-line button set how many lines each track shows. Ordinary wheel scrolls tracks vertically; horizontal scrolling or Shift+wheel pans time.
 - Drag a track's handle to reorder it, or use Alt+Up/Down while the handle is focused. Alt with the + and - keys (Alt+= / Alt+-) makes every track one line taller or shorter (custom heights keep their difference), and adding Shift (Alt++ / Alt+_) does the same for the selected track or group; all four can be changed in Settings → Shortcuts. Use its eye to hide or unhide it; **Show all** temporarily reveals hidden tracks without clearing their saved choices. Track display preferences are local to the browser.
 - **Follow latest** follows the selected conversation's newest message; **Live edge** tracks the current time. They keep running when you change the time range, and playback keeps running when tracks are hidden or shown.
-- With the toolbar collapsed, the playhead clock can be shown centred on the ruler (Settings → Display).
-- **Large bubble only** (Settings → Display) makes writing on a track and Reply open the large bubble instead of the small one beside the message.
-- Newer features each have a switch in Settings → Display: distinct sender colours, Farscape's colour picker, fading button hints, zooming in when skipping to a message, half-size AM/PM, and the header clock's seconds and showing it on phones.
-- **Day and night** (Settings → Display) colours the time ruler by the time of day: light by day, dark by night, with a sun at midday and a moon at midnight.
+- With the toolbar collapsed, the playhead clock can be shown centred on the ruler (Settings → Timeline).
+- **Large bubble only** (Settings → Messages) makes writing on a track and Reply open the large bubble instead of the small one beside the message.
+- Newer features each have a switch in Settings: distinct sender colours and Farscape's colour picker (Appearance), fading button hints (Messages), zooming in when skipping to a message (Timeline), half-size AM/PM and the header clock's seconds and showing it on phones (Clocks).
+- **Day and night** (Settings → Timeline) colours the time ruler by the time of day: light by day, dark by night, with a sun at midday and a moon at midnight.
 
 ## E-reader (Kindle) view
 
@@ -83,7 +84,7 @@ Browsers older than that (**iOS/iPadOS 9 to 14**, Safari 9 to 14, and others fro
 
 ## Themes
 
-Settings → Display has two independent menus. **Theme style** is shape and texture; **Color scheme** is the palette. Any style works with any scheme.
+Settings → Appearance has two independent menus. **Theme style** is shape and texture; **Color scheme** is the palette. Any style works with any scheme.
 
 - **Styles:** Modern rounded, Original compact, Logic-inspired, **Logic · Vivid** (the Logic layout with high-saturation message bubbles and chat boxes that follow each track's colour), Old-school mixer, ’80s Studio Mixer, plus **Capsule** (pill buttons and speech-bubble messages), **Block** (square, thick borders, hard offset shadows), **Leaf** (asymmetric organic corners), **Wire** (borderless, underline-only controls) and **Ticket** (dashed edges, monospace).
 - **Schemes** (each in dark and light): Standard, Aurora, Field Notes, Amber Radio, **Ember Black**, **Tidepool**, **Topo** (contour-line lanes), **Paper Terminal** (ruled lanes), **Blueprint** (graph-paper lanes) and **High Contrast**.
@@ -95,7 +96,7 @@ Settings → Display has two independent menus. **Theme style** is shape and tex
 
 ## Custom themes
 
-The standalone [**Farscape Theme Tool**](https://github.com/eastmesh/farscape-theme-tool/releases/latest) provides Windows and Linux Mint downloads for creating colour schemes and theme styles in a WYSIWYG editor: colours, borders, layout, icons, and drag-to-move elements. Saved themes appear under Settings → Display, in the Color scheme and Theme style menus.
+The standalone [**Farscape Theme Tool**](https://github.com/eastmesh/farscape-theme-tool/releases/latest) provides Windows and Linux Mint downloads for creating colour schemes and theme styles in a WYSIWYG editor: colours, borders, layout, icons, and drag-to-move elements. Saved themes appear under Settings → Appearance, in the Color scheme and Theme style menus.
 
 ## Installation
 

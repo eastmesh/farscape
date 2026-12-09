@@ -1,4 +1,4 @@
-// Day and night on the time ruler (Settings → Display → Time format): the sky's light follows the time of day, ticks
+// Day and night on the time ruler (Settings → Timeline → Time ruler): the sky's light follows the time of day, ticks
 // take ink that reads on it, and a sun marks midday and a moon midnight.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const app=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');

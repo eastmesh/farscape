@@ -198,7 +198,7 @@
   doc.addEventListener('click',e=>{
     const input=e.target;
     if(!input||input.tagName!=='INPUT'||input.type!=='color'||input.disabled||input===passThrough)return;
-    // Settings → Display → Use Farscape's colour picker: off, the browser's own opens as before.
+    // Settings → Appearance → Use Farscape's colour picker: off, the browser's own opens as before.
     try{if(root.localStorage.getItem('pageColorPicker')==='off')return;}catch(err){}
     e.preventDefault();
     open(input);

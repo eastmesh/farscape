@@ -59,7 +59,7 @@ test('preserves the existing timeline controls and track header layout', () => {
   assert.match(shortcuts, /playbackRunning\?adjustPlaybackSpeed\(-1\):seekPlayback\(-1\)/);
   assert.match(shortcuts, /playbackRunning\?adjustPlaybackSpeed\(1\):seekPlayback\(1\)/);
   assert.match(source, /if\(!Number\.isFinite\(cueTime\)\) setCuePoint\(\)/);
-  assert.match(html, /data-settings-tab="display"/);
+  for (const tab of ['appearance','messages','timeline','clocks','profile']) assert.match(html, new RegExp(`data-settings-tab="${tab}"`));
   assert.match(html, /data-settings-tab="shortcuts"/);
   assert.match(html, /id="timeFormat"/);
   assert.match(html, /id="themeStyle"/);

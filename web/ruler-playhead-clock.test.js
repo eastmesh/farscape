@@ -29,8 +29,8 @@ test('playhead clock moves to the ruler only when enabled and the toolbar is col
  values.set('rulerPlayheadClock','on');const ctx2={...ctx};vm.createContext(ctx2);vm.runInContext(code,ctx2);assert.equal(vm.runInContext('rulerPlayheadClock',ctx2),true,'restores the saved choice');
 });
 
-test('ruler clock option is in Display settings and keeps clock styles on the ruler',()=>{
- assert.match(html,/data-settings-page="display"[\s\S]*?id="rulerPlayheadClock" type="checkbox"/);
+test('ruler clock option is in the Timeline settings and keeps clock styles on the ruler',()=>{
+ assert.match(html,/data-settings-page="timeline"[\s\S]*?id="rulerPlayheadClock" type="checkbox"/);
  assert.match(html,/\.ruler-clock-slot\{position:absolute;left:50%[^}]*translate\(-50%,-50%\) scale\(var\(--ruler-clock-scale/);
  assert.match(html,/html :is\(#controls,\.ruler-clock-slot\) #playheadClock#playheadClock\[data-clock-style="led"\]/);
  assert.match(app,/localStorage\.setItem\('rulerPlayheadClock'/);
@@ -50,6 +50,6 @@ test('the toolbar clock sits left or right of the transport buttons, and the cho
  ctx.side('left');ctx.placePlayheadClockHome();
  assert.deepEqual(transport.children.map(c=>c.id),['playheadClock','playToggle','previousMessage','nextMessage','stopPlayback','latest','playbackSpeed'],'speed stays on the right');
  assert.equal(transport.dataset.clockSide,'left');
- assert.match(html,/data-settings-page="display"[\s\S]*?<select id="playheadClockSide"><option value="left">Left of the transport buttons<\/option><option value="right">Right of the transport buttons<\/option><\/select>/);
+ assert.match(html,/data-settings-page="clocks"[\s\S]*?<select id="playheadClockSide"><option value="left">Left of the transport buttons<\/option><option value="right">Right of the transport buttons<\/option><\/select>/);
  assert.match(app,/localStorage\.setItem\('playheadClockSide',playheadClockSide\)/);
 });

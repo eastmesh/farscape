@@ -1,4 +1,4 @@
-// Settings → Display: the large bubble only option, and an on/off switch for each newer feature.
+// Settings: the large bubble only option, and an on/off switch for each newer feature.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const app=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
 const picker=fs.readFileSync(__dirname+'/color-picker.js','utf8');
