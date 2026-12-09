@@ -1082,6 +1082,10 @@ function restoreChatScroll(log,position,divider){
 }
 // The messages the open chat showed last time it was drawn, so ones that have just arrived can be animated in.
 let chatShownKeys=new Set();
+// What the open chat's log holds, one entry per element, so a redraw can leave it alone (and its scroll position
+// untouched) when nothing in it changed, and only add what is new when messages arrive. Rebuilding the log and
+// setting its scroll position on every poll stops a touch scroll still in motion and moves what is being read.
+let chatRendered={look:'',items:[]};
 function chat() {
   sidebar();
   const id=channel(),log=$('messages'),same=chatShown===id;
@@ -1097,15 +1101,14 @@ function chat() {
   // One is added later only for messages that arrive while the reader is scrolled up.
   if(chatDividerKey===null&&!(same&&record?.scroll?.bottom)){const index=firstUnreadIndex(messages,record?.read,stableMessageKey,isOutgoingMessage);if(index>=0)chatDividerKey=stableMessageKey(messages[index]);}
   let divider=null;
-  const items=[];
+  const items=[],sigs=[];
   messages.forEach((m,index) => {
     const outgoing = isOutgoingMessage(m);
     const key=stableMessageKey(m);
-    if(key===chatDividerKey&&!divider){const count=unreadFrom(messages,index,isOutgoingMessage);divider=element('div',count?`${count} unread message${count===1?'':'s'}`:'Unread messages','unread-divider');divider.setAttribute('role','separator');items.push(divider);}
+    if(key===chatDividerKey&&!divider){const count=unreadFrom(messages,index,isOutgoingMessage);divider=element('div',count?`${count} unread message${count===1?'':'s'}`:'Unread messages','unread-divider');divider.setAttribute('role','separator');items.push(divider);sigs.push(`divider:${key}`);}
     const item = element('article', '', outgoing ? 'outgoing' : '');
     item.dataset.key=key;item.message=m;
     if(chatBubbleColors)setSenderBubbleColor(item.style,kind,m,contactPreferenceIds.get(m[0]));
-    if(chatArrivalAnimation && same && !outgoing && !chatShownKeys.has(key))item.classList.add('arrived');
     const authorLine=element('strong',m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
     const body=element('p','');renderInviteText(body,m[3]);
     item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
@@ -1117,13 +1120,31 @@ function chat() {
         item.append(note);
       }
     }
+    sigs.push(item.outerHTML);
+    if(chatArrivalAnimation && same && !outgoing && !chatShownKeys.has(key))item.classList.add('arrived');
     items.push(item);
   });
-  log.replaceChildren(...items);
+  const look=`${id}|${kind}|${color}|${log.childElementCount}`,old=chatRendered.items;
+  const grows=same && look===chatRendered.look && sigs.length>=old.length && old.every((sig,i)=>sig===sigs[i]);
+  if(grows){
+    // Same chat, nothing already shown changed: add any new messages at the end and leave the rest where it is.
+    // A reader at the bottom follows them; one scrolled up stays put.
+    if(sigs.length>old.length){
+      const atBottom=!!chatRecord(id)?.scroll?.bottom;
+      log.append(...items.slice(old.length));
+      if(atBottom)log.scrollTop=log.scrollHeight;
+    }
+    // The unread line keeps its place and counts the new arrivals.
+    const shownDivider=log.querySelector('.unread-divider');
+    if(divider && shownDivider && shownDivider.textContent!==divider.textContent)shownDivider.textContent=divider.textContent;
+  } else {
+    log.replaceChildren(...items);
+    restoreChatScroll(log,chatRecord(id)?.scroll,same?null:divider);
+  }
+  chatRendered={look:`${id}|${kind}|${color}|${log.childElementCount}`,items:sigs};
   chatShown=id;
   chatShownKeys=new Set(messages.map(stableMessageKey));
   syncComposer();
-  restoreChatScroll(log,chatRecord(id)?.scroll,same?null:divider);
   saveChatScroll(id);
   markVisibleChatRead(id);
   renderChatSide();
@@ -2378,12 +2399,12 @@ function view(next) {
   }
   if(next==='timeline' && mode==='chat') setHeaderCollapsed(timelineHeaderCollapsed);
   if(next!=='timeline') closeMessageZoom();
-  if(next!=='chat') chatShown=null;
+  if(next!=='chat'){chatShown=null;chatRendered={look:'',items:[]};}
   mode = next;
   // A refresh returns to the view last used; the first visit opens on the timeline.
   try{localStorage.setItem(VIEW_KEY,mode);}catch{}
   $('collapseHeader').disabled=mode==='chat';
-  if(mode==='chat') $('messages').before($('roomControls'));
+  if(mode==='chat' && $('roomControls').nextElementSibling!==$('messages')) $('messages').before($('roomControls'));
   if(mode==='timeline') $('timelineComposer').prepend($('roomControls'));
   for (const name of ['chat','timeline']) {
     $(name).hidden = name !== mode;
@@ -4211,7 +4232,7 @@ function placeChatSidebar(){
 function openChatPicker(){
   placeChatSidebar();
   const dialog=$('chatPickerDialog');if(dialog.open)return;
-  dialog.showModal();chatSideSignature='';renderChatSidePanel();
+  dialog.showModal();chatSideSignature='';chatSideScrolledAt=0;renderChatSidePanel();
   // Start at the top, with the current chat in view if it is listed there.
   $('chatSidebarList').scrollTop=0;
   $('chatSidebarList').querySelector('.side-row[aria-pressed=true]')?.scrollIntoView?.({block:'nearest'});
@@ -4389,6 +4410,8 @@ function renderChatSidePanel(){
   }
   if(!sections.length)sections.push(element('p','Every section is hidden. Choose what to show with the filter button above.','muted side-empty'));
   // Polls redraw the panel only when something in it changed, so hovering, scrolling and keyboard focus stay put.
+  // Redrawing under a finger can stop the list's scroll, so a poll waits until it has been still for a moment.
+  if(Date.now()-chatSideScrolledAt<1200){clearTimeout(chatSideRedrawTimer);chatSideRedrawTimer=setTimeout(renderChatSidePanel,1200);return;}
   const signature=sections.map(s=>s.textContent+[...s.querySelectorAll('[aria-pressed=true]')].map(b=>b.dataset.sideKey).join()+[...s.querySelectorAll('.side-avatar')].map(a=>a.style.getPropertyValue('--side-avatar')).join()).join('|');
   if(signature===chatSideSignature && list.childElementCount)return;
   chatSideSignature=signature;
@@ -4396,7 +4419,11 @@ function renderChatSidePanel(){
   list.replaceChildren(...sections);
   if(focused)[...list.querySelectorAll('[data-side-key]')].find(row=>row.dataset.sideKey===focused)?.focus();
 }
-$('chatSidebarSearch').addEventListener('input',renderChatSidePanel);
+let chatSideScrolledAt=0,chatSideRedrawTimer=0;
+for(const type of ['scroll','touchmove','wheel'])$('chatSidebarList').addEventListener(type,()=>{chatSideScrolledAt=Date.now();},{passive:true});
+// What you do in the panel redraws it at once.
+function renderChatSideNow(){chatSideScrolledAt=0;renderChatSidePanel();}
+$('chatSidebarSearch').addEventListener('input',renderChatSideNow);
 $('chatMarkAllRead').onclick=markAllChatsRead;
 $('chatSidebarFilterToggle').onclick=()=>{
   const open=$('chatSidebarFilters').hidden;
@@ -4405,12 +4432,12 @@ $('chatSidebarFilterToggle').onclick=()=>{
 for(const box of $('chatSidebarFilters').querySelectorAll('input[data-side-filter]'))box.onchange=()=>{
   if(box.checked)chatSideHidden.delete(box.dataset.sideFilter);else chatSideHidden.add(box.dataset.sideFilter);
   try{localStorage.setItem(CHAT_SIDE_HIDDEN_STORAGE,JSON.stringify([...chatSideHidden]));}catch{}
-  syncChatSideFilters();renderChatSidePanel();
+  syncChatSideFilters();renderChatSideNow();
 };
 $('chatSidebarSort').onchange=()=>{
   chatSideSort=CHAT_SIDE_SORTS.includes($('chatSidebarSort').value)?$('chatSidebarSort').value:'activity';
   try{localStorage.setItem(CHAT_SIDE_SORT_STORAGE,chatSideSort);}catch{}
-  renderChatSidePanel();
+  renderChatSideNow();
 };
 syncChatSideFilters();
 chatSidePanelQuery?.addEventListener?.('change',()=>{placeChatSidebar();chatSideSignature='';renderChatSidePanel();});

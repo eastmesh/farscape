@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Chat no longer redraws the whole conversation, and resets where it is scrolled, every time anything on the radio changes. The open chat is left alone unless its own messages change, and new ones are added at the end: you follow them if you are at the bottom and stay put if you have scrolled up. The side panel and the phone Conversations view wait until you stop scrolling them before updating.
 - Chat has a **Mark all as read** button (✓✓) beside the search box in the side panel and the phone Conversations view. It clears every unread count at once, muted chats included, and is greyed out when nothing is unread.
 - On phones, the Conversations button opens a full-screen list that matches the side panel on computers: chats and devices sorted into Recent, Groups, Channels, Companions, Rooms, and Repeaters and sensors, with a search box and a filter button to choose which sections show and how they are sorted.
 - Chats can be muted with the bell beside the chat's name. A muted chat shows no unread count in the side panel (or the Conversations view on phones) or its group, is marked with a struck-through bell, and does not make the sides of the window glow. Mutes are remembered and saved in profiles.

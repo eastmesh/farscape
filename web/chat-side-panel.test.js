@@ -207,3 +207,9 @@ test('mark all as read clears every unread count, muted chats included, and the 
   assert.equal(button.disabled, true, 'nothing left to mark');
   assert.match(app, /\$\('chatMarkAllRead'\)\.onclick=markAllChatsRead;/);
 });
+
+test('polls do not redraw the panel while it is being scrolled, but your own changes do at once', () => {
+  assert.match(app, /if\(Date\.now\(\)-chatSideScrolledAt<1200\)\{clearTimeout\(chatSideRedrawTimer\);chatSideRedrawTimer=setTimeout\(renderChatSidePanel,1200\);return;\}/);
+  assert.match(app, /for\(const type of \['scroll','touchmove','wheel'\]\)\$\('chatSidebarList'\)\.addEventListener\(type,\(\)=>\{chatSideScrolledAt=Date\.now\(\);\},\{passive:true\}\);/);
+  assert.match(app, /\$\('chatSidebarSearch'\)\.addEventListener\('input',renderChatSideNow\);/);
+});
