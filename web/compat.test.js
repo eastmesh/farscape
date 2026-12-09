@@ -86,7 +86,7 @@ test('clock face and invite bubble styles do not depend on :has()',()=>{
   assert.match(css,/#playheadClock#playheadClock\[data-clock-style="led"\]/);
   // The LED colon is one lens wide: it is marked with a class rather than found with :has().
   assert.match(css,/\[data-clock-style="led"\] \.clock-digit\.led-colon\{aspect-ratio:1\/7\}/);
-  assert.match(app,/node\.classList\.toggle\('led-colon',!digit\)/);
+  assert.match(app,/node\.classList\.toggle\('led-colon',ch===':'\)/);
   assert.match(app,/\$\('playheadClock'\)\.dataset\.clockStyle=playbackClockStyle/);
   assert.match(app,/bubble\.classList\.toggle\('has-invite',invite\)/);
 });

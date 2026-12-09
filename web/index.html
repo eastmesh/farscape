@@ -75,7 +75,7 @@ body>header .view-nav button{white-space:nowrap}
 #playheadTimeDisplay[data-clock-style="led"] .clock-glyph:not(.clock-digit){text-shadow:0 0 5px currentColor}
 html :is(#controls,.ruler-clock-slot) #playheadClock#playheadClock[data-clock-style="led"],html :is(#controls,.ruler-clock-slot) #playheadClock#playheadClock.live[data-clock-style="led"]{background:#0c0606!important;border-color:#3a1815!important;box-shadow:inset 0 1px 4px #000}
 #playheadTimeDisplay[data-clock-color] , #playheadTimeDisplay[data-clock-color] .clock-glyph{color:var(--clock-ink)!important}
-#playheadTimeDisplay .playhead-milliseconds{font:inherit;font-size:50%;letter-spacing:inherit;color:inherit;vertical-align:baseline}
+#playheadTimeDisplay :is(.playhead-milliseconds,.playhead-meridiem){font:inherit;font-size:50%;letter-spacing:inherit;color:inherit;vertical-align:baseline}
 /* Styled clocks use a matched palette surface and ink, including transparent themes. */
 #playheadClock#playheadClock[data-clock-style]:not([data-clock-style="classic"]){background:var(--theme-surface,#24221c);color:var(--theme-ink,#f5e7bb)}
 #playheadClock#playheadClock.live[data-clock-style]:not([data-clock-style="classic"]){background:#402020;color:#ffcccc}
@@ -918,6 +918,8 @@ html[data-no-extra-padding="on"] .chatlog{margin:0}
 .color-picker-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;margin-left:-6px}
 .color-picker-actions button{margin:6px 0 0 6px}
 .color-picker-system{margin-right:auto!important}
+/* Phones and short landscape screens: no room for the header clock; the playback clock still shows the time. */
+@media(max-width:580px),(max-height:500px) and (orientation:landscape){html body #systemClock{display:none}}
 </style>
 <link rel="stylesheet" href="custom-themes.css">
 <dialog id="inviteDialog" aria-labelledby="inviteTitle" aria-describedby="inviteDescription"><h2 id="inviteTitle">Review MeshCore invitation</h2><p id="inviteDescription">Only accept invitations you trust. Add contact saves a contact to the connected companion through Farscape. Open in MeshCore app passes the link to an installed app registered as the MeshCore handler instead; Farscape cannot confirm whether that app adds it.</p><dl><dt>Type</dt><dd id="inviteType"></dd><dt>Name</dt><dd id="inviteName"></dd></dl><button id="inviteAdd" type="button" hidden>Add contact</button> <a id="inviteOpen">Open in MeshCore app</a> <button id="inviteCancel" type="button">Cancel</button></dialog>

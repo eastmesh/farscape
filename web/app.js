@@ -449,19 +449,35 @@ function playheadClockText(t) {
   const date=live?new Date(t*1000):new Date(Date.UTC(2000,0,1,14,0,0)+t*1000);
   return formatDate(date,options);
 }
+// The parts of the clock drawn at half height: the milliseconds, and the day period (AM, PM, or another language's)
+// with the space before it, so the hours and minutes stay the clock's largest figures in every face.
+function playheadSmallParts(text,milliseconds) {
+  const parts=[];
+  const fraction=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
+  if(fraction) parts.push({start:fraction.index,end:fraction.index+3,className:'playhead-milliseconds'});
+  const period=text.match(/\s*\p{Letter}[\p{Letter}.]*/u);
+  if(period) parts.push({start:period.index,end:period.index+period[0].length,className:'playhead-meridiem'});
+  return parts.sort((a,b)=>a.start-b.start);
+}
 function renderPlayheadTime(output,text,milliseconds) {
-  const match=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
-  if(!match) { output.textContent=text; return; }
-  const fraction=document.createElement('span');
-  fraction.className='playhead-milliseconds';
-  fraction.textContent=match[0];
+  const parts=playheadSmallParts(text,milliseconds);
+  if(!parts.length) { output.textContent=text; return; }
+  const nodes=[];let at=0;
+  for(const part of parts){
+    if(part.start>at) nodes.push(document.createTextNode(text.slice(at,part.start)));
+    const span=document.createElement('span');span.className=part.className;span.textContent=text.slice(part.start,part.end);nodes.push(span);
+    at=part.end;
+  }
+  if(at<text.length) nodes.push(document.createTextNode(text.slice(at)));
   output.textContent='';
-  output.append(document.createTextNode(text.slice(0,match.index)),fraction,document.createTextNode(text.slice(match.index+match[0].length)));
+  output.append(...nodes);
 }
 // Reuse digit nodes during playback; only changed glyphs are updated.
 // LED face: 5x7 matrix of round 5mm LED lenses; unlit lenses stay visible as dim domes.
 const LED_FONT=[['01110','10001','10011','10101','11001','10001','01110'],['00100','01100','00100','00100','00100','00100','01110'],['01110','10001','00001','00010','00100','01000','11111'],['11110','00001','00001','01110','00001','00001','11110'],['00010','00110','01010','10010','11111','00010','00010'],['11111','10000','11110','00001','00001','10001','01110'],['00110','01000','10000','11110','10001','10001','01110'],['11111','00001','00010','00100','01000','01000','01000'],['01110','10001','10001','01110','10001','10001','01110'],['01110','10001','10001','01111','00001','00010','01100']];
 const LED_COLON=['0','0','1','0','1','0','0'];
+// The day period's letters, at half height beside the digits.
+const LED_LETTERS={A:['01110','10001','10001','11111','10001','10001','10001'],P:['11110','10001','10001','11110','10000','10000','10000'],M:['10001','11011','10101','10101','10001','10001','10001']};
 function ledGlyph(rows) {
   const ns='http://www.w3.org/2000/svg',cols=rows[0].length,svg=document.createElementNS(ns,'svg');
   svg.setAttribute('viewBox',`0 0 ${cols*6} 42`);svg.setAttribute('aria-hidden','true');
@@ -476,21 +492,27 @@ function ledGlyph(rows) {
 }
 function renderStyledPlayhead(output,text,milliseconds) {
   if(playbackClockStyle==='classic') { renderPlayheadTime(output,text,milliseconds); return; }
-  const fraction=milliseconds && text.match(/\p{Number}{3}(?=\D|$)/u);
   const chars=Array.from(text);
-  const fractionStart=fraction ? Array.from(text.slice(0,fraction.index)).length : -1;
-  const signature=playbackClockStyle+':'+chars.length+':'+fractionStart;
+  // Small parts by character, not UTF-16 unit, as the glyphs are.
+  const small=new Array(chars.length).fill('');
+  for(const part of playheadSmallParts(text,milliseconds)){
+    const from=Array.from(text.slice(0,part.start)).length,to=from+Array.from(text.slice(part.start,part.end)).length;
+    for(let i=from;i<to;i++) small[i]=part.className;
+  }
+  const signature=playbackClockStyle+':'+chars.length+':'+small.join(',');
   if(output.dataset.clockSignature!==signature) {
     output.replaceChildren();
     chars.forEach((ch,i)=>{
       const node=document.createElement('span');
-      node.className='clock-glyph'+(fraction && i>=fractionStart && i<fractionStart+3?' playhead-milliseconds':'');
+      node.className='clock-glyph'+(small[i]?' '+small[i]:'');
       output.append(node);
     });
     output.dataset.clockSignature=signature;
   }
   const patterns=['abcdef','bc','abged','abgcd','fgbc','afgcd','afgecd','abc','abcdefg','abfgcd'];
-  const paths={a:'3,1 13,1 11,3 5,3',b:'13,2 14,3 14,10 12,11 12,4',c:'12,13 14,14 14,21 13,22 12,20',d:'5,21 11,21 13,23 3,23',e:'2,13 4,14 4,20 3,22 2,21',f:'2,3 3,2 4,4 4,10 2,11',g:'3,12 5,11 11,11 13,12 11,13 5,13'};
+  // A and P in segments; M adds two diagonals (h, i) to the four uprights.
+  const letterPatterns={A:'abcefg',P:'abefg',M:'bcefhi'};
+  const paths={a:'3,1 13,1 11,3 5,3',b:'13,2 14,3 14,10 12,11 12,4',c:'12,13 14,14 14,21 13,22 12,20',d:'5,21 11,21 13,23 3,23',e:'2,13 4,14 4,20 3,22 2,21',f:'2,3 3,2 4,4 4,10 2,11',g:'3,12 5,11 11,11 13,12 11,13 5,13',h:'4,3 6.5,3 9.3,9.6 8,12 6.7,9.6',i:'12,3 9.5,3 6.7,9.6 8,12 9.3,9.6'};
   chars.forEach((ch,i)=>{
     const node=output.children[i]; if(node.dataset.glyph===ch) return;
     node.dataset.glyph=ch;
@@ -499,21 +521,23 @@ function renderStyledPlayhead(output,text,milliseconds) {
     // adjacent mathematical digit sets; modulo ten handles both cases.
     let value=0;
     if(digit) { let code=ch.codePointAt(0); while(code>0 && /^\p{Decimal_Number}$/u.test(String.fromCodePoint(code-1))) { code--; value++; } value%=10; }
-    if(playbackClockStyle==='led' && (digit||ch===':')) {
-      node.replaceChildren(ledGlyph(digit?LED_FONT[value]:LED_COLON)); node.classList.add('clock-digit'); node.classList.toggle('led-colon',!digit);
-    } else if(playbackClockStyle==='seven-segment' && digit) {
+    const letter=ch.toUpperCase();
+    if(playbackClockStyle==='led' && (digit||ch===':'||LED_LETTERS[letter])) {
+      node.replaceChildren(ledGlyph(digit?LED_FONT[value]:ch===':'?LED_COLON:LED_LETTERS[letter])); node.classList.add('clock-digit'); node.classList.toggle('led-colon',ch===':');
+    } else if(playbackClockStyle==='seven-segment' && (digit||letterPatterns[letter])) {
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
       svg.setAttribute('viewBox','0 0 16 24'); svg.setAttribute('aria-hidden','true');
-      for(const segment of patterns[value]) { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); svg.append(polygon); }
+      for(const segment of digit?patterns[value]:letterPatterns[letter]) { const polygon=document.createElementNS('http://www.w3.org/2000/svg','polygon'); polygon.setAttribute('points',paths[segment]); svg.append(polygon); }
       node.replaceChildren(svg); node.classList.add('clock-digit');
     } else { node.textContent=ch; node.classList.toggle('clock-digit',digit); }
   });
 }
 const clock = t => live ? formatDate(new Date(t*1000), {...TIME_FIELDS,hour12:timeFormat==='12'}) : formatDate(new Date(Date.UTC(2000,0,1,14,0,Math.round(t))), {...TIME_FIELDS,hour12:timeFormat==='12',timeZone:'UTC'});
 function updateSystemClock() {
-  const now=new Date();
-  $('systemClock').dateTime=now.toISOString();
-  $('systemClock').textContent=now.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:timeFormat==='12'});
+  // Hours and minutes only: checked each second so the minute turns on time, but redrawn only when it does.
+  const now=new Date(),text=formatDate(now,{hour:'2-digit',minute:'2-digit',hour12:timeFormat==='12'}),output=$('systemClock');
+  if(output.textContent===text) return;
+  output.textContent=text;output.dateTime=now.toISOString().slice(0,16)+'Z';
 }
 updateSystemClock();
 setInterval(updateSystemClock,1000);
