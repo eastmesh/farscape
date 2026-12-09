@@ -35,3 +35,14 @@ test('wide screens show the sections as a sidebar; narrow ones keep the tabs acr
  assert.match(html,/@media\(min-width:760px\) and \(min-height:501px\)\{\n #radio\[open\]\{display:grid;grid-template-columns:176px minmax\(0,1fr\)/);
  assert.match(html,/\.settings-cards:not\(\[hidden\]\)\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(min\(100%,270px\),1fr\)\)/);
 });
+
+test('every settings section button has a decorative icon drawn like the header icons',()=>{
+ const buttons=[...nav.matchAll(/<button type="button" data-settings-tab="(\w+)"[^>]*>(.*?)<\/button>/g)];
+ assert.equal(buttons.length,13);
+ for(const [,tab,inner] of buttons){
+  assert.match(inner,/^<svg class="settings-tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">.+<\/svg>[A-Z][a-z]+$/,`${tab} has an icon before its name`);
+ }
+ const icons=buttons.map(([,,inner])=>inner.split('</svg>')[0]);
+ assert.equal(new Set(icons).size,icons.length,'no two sections share an icon');
+ assert.match(html,/\.settings-tab-icon\{[^}]*stroke:currentColor;stroke-width:var\(--style-icon-weight,1\.8\)/);
+});
