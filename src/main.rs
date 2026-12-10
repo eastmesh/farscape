@@ -11,6 +11,7 @@ mod lite;
 mod proto;
 mod store;
 mod themes;
+mod updater;
 mod util;
 mod web;
 
@@ -172,8 +173,12 @@ fn web_bind(args: &[String], env: Option<&str>) -> Result<std::net::SocketAddr, 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a|a=="--help" || a=="-h") {
-        println!("MeshCore web client\nUsage: meshcore-rust-client [--web|--bind IPv4:PORT] [--scan | --probe DEVICE]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876");
+        println!("MeshCore web client\nUsage: meshcore-rust-client [--web|--bind IPv4:PORT] [--scan | --probe DEVICE | --version]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876");
         return;
+    }
+    if args.iter().any(|a|a=="--version" || a=="-V") {
+        let build=updater::installed();
+        println!("Farscape {} (commit {})",build.display(),build.commit);return;
     }
     if args.iter().any(|a|a=="--scan") { scan_cli(); return; }
     if let Some(i)=args.iter().position(|a|a=="--probe") {

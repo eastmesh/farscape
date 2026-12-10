@@ -7,8 +7,9 @@ VERSION="${1:-latest}"
 BIND="${FARSCAPE_BIND:-0.0.0.0:8876}"
 case "$VERSION" in
   latest) API="https://api.github.com/repos/$REPO/releases/latest" ;;
+  main) API="https://api.github.com/repos/$REPO/releases/tags/latest-main" ;;
   v*) API="https://api.github.com/repos/$REPO/releases/tags/$VERSION" ;;
-  *) echo 'Usage: install-binary.sh [vX.Y.Z]' >&2; exit 2 ;;
+  *) echo 'Usage: install-binary.sh [vX.Y.Z | main]' >&2; exit 2 ;;
 esac
 [[ $EUID -ne 0 ]] || { echo 'Run as your normal user, not with sudo.' >&2; exit 1; }
 for cmd in curl python3 systemctl install sha256sum; do command -v "$cmd" >/dev/null || { echo "Missing required command: $cmd" >&2; exit 1; }; done
@@ -44,7 +45,7 @@ curl --fail --silent --show-error --location "$url" -o "$work/$archive"
 curl --fail --silent --show-error --location "$sums" -o "$work/SHA256SUMS.txt"
 (cd "$work" && sha256sum -c SHA256SUMS.txt --ignore-missing)
 tar -xzf "$work/$archive" -C "$work"
-package="$work/meshcore-rust-client-$tag-linux-x86_64"
+package=$(dirname "$(find "$work" -mindepth 2 -maxdepth 2 -type f -name "$BIN" | head -n1)")
 [[ -x "$package/$BIN" ]] || { echo 'Archive is missing the executable.' >&2; exit 1; }
 step 'Installing verified binary and user service'
 config="${XDG_CONFIG_HOME:-$HOME/.config}/meshcore-timeline"
@@ -55,6 +56,8 @@ install -d -m700 "$config" "$state" "$(dirname "$binary")" "$(dirname "$unit")" 
 install -m755 "$package/$BIN" "$binary.new"
 if [[ -x "$binary" ]]; then cp -p "$binary" "$binary.previous"; fi
 mv -f "$binary.new" "$binary"
+# Farscape updates itself from these downloads now (Settings → Updates); clear away the old git-based updater.
+rm -f "$HOME/.local/libexec/meshcore-update-worker.py" "$config/checkout" "$config/installed-commit" "$config/update-status.json"
 for f in LICENSE THIRD-PARTY-NOTICES.txt; do [[ ! -f "$package/$f" ]] || install -m644 "$package/$f" "$HOME/.local/share/licenses/farscape/$f"; done
 printf '%s\n' "$BIND" > "$config/bind"
 cat > "$unit" <<EOF

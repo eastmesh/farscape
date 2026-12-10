@@ -4437,7 +4437,7 @@ function transport() {
 // Updates controller
 let updateBusy=false, updateAvailable=false, updateRestarting=false;
 let updateLastStatus=null, updateStarting=null;
-const updateStatusKey=data=>JSON.stringify([data.state,data.message,data.installed,data.latest,data.available]);
+const updateStatusKey=data=>JSON.stringify([data.state,data.message,data.installed,data.latest,data.available,data.run]);
 async function updatePoll() {
   if(updateBusy)return;
   updateBusy=true;
@@ -4445,18 +4445,21 @@ async function updatePoll() {
     const response=await fetch('/api/update',{cache:'no-store'});
     if(!response.ok)throw Error(response.status===404?'This copy of Farscape can’t update itself':`error ${response.status}`);
     const data=await response.json();
-    const busy=['checking','installing','updating','restarting'].includes(String(data.state).toLowerCase());
+    const busy=data.busy===true||['checking','downloading','installing','restarting'].includes(String(data.state).toLowerCase());
     const key=updateStatusKey(data);
     // The detached worker may not have written its first status when POST returns.
     if(updateStarting && !busy && Date.now()<updateStarting.deadline &&
        (updateStarting.previous===null || key===updateStarting.previous)) return;
     updateStarting=null;updateLastStatus=key;
     updateAvailable=data.available===true;
-    updateRestarting=busy && ['installing','updating','restarting'].includes(String(data.state).toLowerCase());
+    updateRestarting=busy && ['installing','restarting'].includes(String(data.state).toLowerCase());
     $('updateInstalled').textContent=data.installed || 'Unknown';
-    $('updateLatest').textContent=data.latest || 'Unknown';
-    $('updateStatus').textContent=[data.state,data.message].filter(Boolean).join(': ') || 'Couldn’t check for updates';
-    $('updateCheck').disabled=busy;
+    $('updateLatest').textContent=data.latest || 'Not checked yet';
+    $('updateStatus').textContent=data.message || 'Couldn’t check for updates';
+    const unsupported=data.state==='unsupported';
+    if(data.channel)$('updateChannel').value=data.channel;
+    $('updateChannel').disabled=busy||unsupported;
+    $('updateCheck').disabled=busy||unsupported;
     $('updateInstall').disabled=busy || !updateAvailable;
     renderUpdateChanges(data);
   } catch(error) {
@@ -4472,7 +4475,7 @@ function renderUpdateChanges(data){
   const sections=Array.isArray(data.changes)?data.changes.filter(s=>s && typeof s.title==='string' && Array.isArray(s.items) && s.items.length):[];
   $('updateChanges').hidden=!sections.length;
   if(!sections.length){$('updateChangesList').replaceChildren();return;}
-  const installedNow=data.changesFrom && data.installed && data.changesFrom!==data.installed;
+  const installedNow=data.changesFrom && data.installedCommit && data.changesFrom!==data.installedCommit;
   $('updateChangesTitle').textContent=installedNow?'What changed in the update you installed':'What’s new since your version';
   $('updateChangesList').replaceChildren(...sections.flatMap(section=>{
     const heading=document.createElement('h4'),list=document.createElement('ul');
@@ -4481,14 +4484,14 @@ function renderUpdateChanges(data){
     return [heading,list];
   }));
 }
-async function updateAction(op) {
+async function updateAction(op,fields={}) {
   if(updateBusy)return;
   if(op==='install-update' && (!updateAvailable || !confirm('Install this update? Farscape will restart and the radio will disconnect for a moment. Your messages and settings are kept.')))return;
   updateBusy=true;$('updateCheck').disabled=true;$('updateInstall').disabled=true;
   if(op==='install-update')updateRestarting=true;
-  $('updateStatus').textContent=op==='install-update'?'Installing; Farscape may restart…':'Checking for updates…';
+  $('updateStatus').textContent=op==='install-update'?'Downloading the update…':'Checking for updates…';
   try {
-    const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op})});
+    const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields})});
     const result=await response.json();
     if(!response.ok)throw Error(result.error || result.message || `HTTP ${response.status}`);
   } catch(error) {
@@ -4501,6 +4504,7 @@ async function updateAction(op) {
 }
 $('updateCheck').onclick=()=>updateAction('check-update');
 $('updateInstall').onclick=()=>updateAction('install-update');
+$('updateChannel').onchange=()=>updateAction('set-update-channel',{channel:$('updateChannel').value});
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='updates')updatePoll();},2000);
 // End updates controller
 function hardwareSettingsPage(page) { return ['radio','device','contacts','advanced'].includes(page); }

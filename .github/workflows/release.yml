@@ -1,16 +1,27 @@
 name: Release
 
+# A tag (v*) publishes a stable release. Every push to main publishes the same downloads to the "latest-main"
+# pre-release, replacing the last build of main, so installs following main can update from it without git.
 on:
   push:
     tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# A newer push to main supersedes a build of main still running; releases are never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
   BIN: meshcore-rust-client
+  # Built into the program, so it knows which build it is and which channel to update from.
+  FARSCAPE_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'main' }}
+  FARSCAPE_CHANNEL: ${{ startsWith(github.ref, 'refs/tags/') && 'stable' || 'main' }}
 
 jobs:
   linux:
@@ -103,7 +114,7 @@ jobs:
 
   release:
     needs: [linux, windows, macos]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,12 +122,38 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
-      - name: Publish release
+      - name: Build description, changelog and checksums
+        run: |
+          python3 - "$GITHUB_SHA" "$FARSCAPE_VERSION" "$(git show -s --format=%ct HEAD)" "$FARSCAPE_CHANNEL" > dist/build.json <<'PY'
+          import json, sys
+          commit, version, time, channel = sys.argv[1:5]
+          print(json.dumps({"commit": commit, "version": version, "time": int(time), "channel": channel}))
+          PY
+          cp CHANGELOG.md dist/CHANGELOG.md
+          cd dist && sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
+      - name: Publish stable release
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=${GITHUB_REF_NAME}
-          notes="Farscape is a web-only MeshCore companion-radio service. Installers and platform archives are included for Linux x86_64, Windows x86_64, macOS Apple Silicon, and macOS Intel. See INSTALL.md and the platform-specific INSTALL.txt files. The web service has no login or TLS; use on trusted networks only. Verify downloads with SHA256SUMS.txt. GPL-3.0-only; see LICENSE and THIRD-PARTY-NOTICES.txt."
-          gh release create "$tag" dist/* --title "Farscape $tag" --notes "$notes" --verify-tag
+          notes="Farscape is a web-only MeshCore companion-radio service. Installers and platform archives are included for Linux x86_64, Windows x86_64, macOS Apple Silicon, and macOS Intel. See INSTALL.md and the platform-specific INSTALL.txt files. Installed copies update themselves from Settings → Updates. The web service has no login or TLS; use on trusted networks only. Verify downloads with SHA256SUMS.txt. GPL-3.0-only; see LICENSE and THIRD-PARTY-NOTICES.txt."
+          gh release create "$tag" dist/* --title "Farscape $tag" --notes "$notes" --verify-tag --latest
+      - name: Publish the latest build of main
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=latest-main
+          notes="The newest build of main, replaced with every change. Copies of Farscape set to update to Every change (Settings → Updates) install it from here. For tested versions use the latest stable release. Verify downloads with SHA256SUMS.txt."
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --prerelease --title "Farscape · latest main" --notes "$notes"
+            # The checksums and build description go last: until they change, the previous build stays consistent,
+            # and an archive that doesn't match its checksum is never installed.
+            gh release upload "$tag" dist/*.tar.gz dist/*.zip dist/CHANGELOG.md --clobber
+            gh release upload "$tag" dist/SHA256SUMS.txt dist/build.json --clobber
+          else
+            gh release create "$tag" dist/* --prerelease --title "Farscape · latest main" --notes "$notes" --verify-tag
+          fi

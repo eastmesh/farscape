@@ -491,39 +491,23 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/fonts/Ubuntu-Light.ttf", "font/ttf", include_bytes!("../assets/fonts/Ubuntu-Light.ttf")),
 ];
 
-fn update_config() -> std::path::PathBuf {
-    std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(".config/meshcore-timeline")
-}
-fn update_status_at(config: &std::path::Path) -> Value {
-    let unsupported=json!({"state":"unsupported","message":"This copy of Farscape wasn’t set up with its installer, so it can’t update itself.","installed":null,"latest":null,"available":false});
-    if !config.join("checkout").is_file() || !config.join("installed-commit").is_file() { return unsupported; }
-    let installed=std::fs::read_to_string(config.join("installed-commit")).unwrap_or_default().trim().to_string();
-    let mut status:Value=std::fs::read(config.join("update-status.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or(json!({"state":"idle","message":"Check for updates.","latest":null}));
-    if matches!(status["state"].as_str(), Some("checking" | "installing")) {
-        let active = std::process::Command::new("systemctl").args(["--user", "is-active", "meshcore-web-update.service"]).output()
-            .is_ok_and(|o| o.status.success() || String::from_utf8_lossy(&o.stdout).trim() == "activating");
-        if !active {
-            status["state"] = json!("error");
-            status["message"] = json!("Update worker stopped before completing; retry the update.");
+/// Listens on `addr`. A program started by its own update waits a little for the one it replaced to let go of
+/// the address.
+fn bind(addr: SocketAddr) -> Result<Server, String> {
+    let wait = std::env::var_os("FARSCAPE_RESTART_WAIT").is_some();
+    let deadline = std::time::Instant::now() + Duration::from_secs(if wait { 20 } else { 0 });
+    loop {
+        match Server::http(addr) {
+            Ok(server) => return Ok(server),
+            Err(e) if std::time::Instant::now() >= deadline => return Err(e.to_string()),
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
         }
     }
-    let latest=status["latest"].as_str().map(str::to_owned);
-    status["installed"]=json!(installed);
-    status["available"]=json!(status["state"] == "ready" && latest.as_ref().is_some_and(|s| !installed.is_empty() && *s!=installed));
-    status
-}
-fn start_update(op:&str) -> Result<(), &'static str> {
-    let config=update_config();
-    if update_status_at(&config)["state"] == "unsupported" {return Err("Updates are not supported by this installation");}
-    let helper=std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(".local/libexec/meshcore-update-worker.py");
-    if !helper.is_file() {return Err("Update helper is not installed; rerun the installer");}
-    let output=std::process::Command::new("systemd-run").args(["--user","--collect","--unit=meshcore-web-update","--property=Type=exec","--"]).arg("/usr/bin/python3").arg(helper).arg(op).output().map_err(|_|"Couldn’t start the update")?;
-    if !output.status.success() { return Err("Couldn’t start the update (another update may be running)"); }
-    Ok(())
 }
 
 pub fn run(addr: SocketAddr) -> Result<(), String> {
-    let server = Server::http(addr).map_err(|e| e.to_string())?;
+    let server = bind(addr)?;
+    let updater = crate::updater::Updater::load(crate::util::data_dir().join("update.json"));
     let mut app = App::new(Arc::new(|| {}));
     // Conversation numbers are kept between runs: the page stores its track layout by them.
     let mut ids = crate::store::load_conversation_ids();
@@ -638,7 +622,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             if path == "/custom-themes.css" { respond(req, 200, "text/css; charset=utf-8", crate::themes::css().into_bytes()); continue; }
             if path == "/custom-themes.json" { reply(req, 200, crate::themes::list_json()); continue; }
             let value = match path {
-                "/api/update" => update_status_at(&update_config()),
+                "/api/update" => updater.status(),
                 "/api/state" => {
                     let body = state_body(&app, &mut ids, &mut state_cache, preference_seed.as_ref(), session_id.as_deref(), saved.as_ref(), paused);
                     let tag = etag(body.as_bytes()); let len = body.len();
@@ -714,7 +698,9 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         };
         let text = |k: &str| value[k].as_str().unwrap_or("");
         let result = match text("op") {
-            "check-update" | "install-update" => start_update(text("op")),
+            "check-update" => updater.check(),
+            "install-update" => updater.install(),
+            "set-update-channel" => updater.set_channel(text("channel")),
             "scan" => { if scan.as_ref().is_none_or(|(_,t)|t.elapsed()>Duration::from_secs(12)) { scan = Some((Scanner::start(Arc::new(||{})),std::time::Instant::now())); } Ok(()) }
             "connect" => {
                 let endpoint = text("endpoint");
@@ -1051,19 +1037,6 @@ mod tests {
     }
 
     #[test]
-    fn updater_error_never_advertises_available() {
-        let dir = std::env::temp_dir().join(format!("updater-error-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("checkout"), "/tmp/checkout").unwrap();
-        std::fs::write(dir.join("installed-commit"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap();
-        std::fs::write(dir.join("update-status.json"), r#"{"state":"error","latest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#).unwrap();
-        assert_eq!(update_status_at(&dir)["available"], false);
-        std::fs::write(dir.join("update-status.json"), r#"{"state":"checking","latest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}"#).unwrap();
-        assert_eq!(update_status_at(&dir)["available"], false);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn named_profiles_save_list_and_delete() {
         let dir=std::env::temp_dir().join(format!("farscape-profiles-{}",std::process::id()));
         let _=std::fs::remove_dir_all(&dir);
@@ -1123,13 +1096,6 @@ mod tests {
         assert_eq!(f["track"], "3"); assert_eq!(f["msg"], "12");
         assert_eq!(f["text"], "@[Sam] hi \u{1F4E1} 50%");
         assert_eq!(f["empty"], ""); assert_eq!(f["bad"], "%zz%4", "broken escapes are kept as typed");
-    }
-
-    #[test]
-    fn updater_without_installer_is_explicitly_unsupported() {
-        let status=update_status_at(std::path::Path::new("/nonexistent-farscape-updater"));
-        assert_eq!(status["state"], "unsupported");
-        assert_eq!(status["available"], false);
     }
 
     #[test]
