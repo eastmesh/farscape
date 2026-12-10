@@ -9,6 +9,9 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-10
 
+- Pressing Scan starts a new Bluetooth scan whenever the last one has stopped. Before, it did nothing for 12 seconds after the previous press, even if that scan had already ended or failed.
+- On Linux, Farscape now gets your radio's Bluetooth messages through a channel of its own. Messages the radio sends twice in a row are no longer dropped as duplicates. Another program can't subscribe to the radio while Farscape is connected, so their replies can't get mixed up.
+- USB and Wi-Fi (TCP) connections now cope with text the radio prints as it starts up. Before, stray text could swallow the radio's first replies and delay the connection by several seconds.
 - A Bluetooth scan now stops after 30 seconds, or as soon as you connect, instead of running until Farscape is closed. It no longer competes with your radio's Bluetooth connection. Radios it found stay in the list.
 - If the radio gives an answer Farscape doesn't expect, nothing gets stuck any more. Before, new messages could stop arriving until you reconnected, or a message could stay on "Sending…" or a room on "Logging in…". Now the message shows as failed so you can retry it, and the room login can be tried again.
 - The code that talks to your radio (USB, TCP and Bluetooth, and the MeshCore companion protocol) has been rewritten from scratch for Farscape. Nothing should look or work differently; if your radio connects or behaves differently than before, please report it.

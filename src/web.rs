@@ -515,7 +515,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     let preference_seed=preference_seed(&crate::util::data_dir().join("web-channel-preferences.key")).ok();
     let mut session_bytes=[0u8;16];
     let session_id=getrandom::fill(&mut session_bytes).ok().map(|_|crate::util::hex(&session_bytes));
-    let mut scan: Option<(Scanner, std::time::Instant)> = None;
+    let mut scan: Option<Scanner> = None;
     let profile=crate::util::data_dir().join("web-companion.json");
     let profile_dir=crate::util::data_dir().join("web-profiles");
     // The single profile kept before profiles had names becomes "Default".
@@ -634,7 +634,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 }
                 "/api/contacts" => contacts_json(&app, &mut ids),
                 "/api/log" => json!({"log":app.log.iter().map(|(at,text)|json!([at,text])).collect::<Vec<_>>()}),
-                "/api/devices" => json!({"serial":transport::serial::list_ports(),"ble":scan.as_ref().map(|(s,_)| s.found().iter().map(|f| json!([f.id,f.name])).collect::<Vec<_>>()),"scanError":scan.as_ref().and_then(|(s,_)|s.error())}),
+                "/api/devices" => json!({"serial":transport::serial::list_ports(),"ble":scan.as_ref().map(|s| s.found().iter().map(|f| json!([f.id,f.name])).collect::<Vec<_>>()),"scanError":scan.as_ref().and_then(Scanner::error)}),
                 _ => { reply(req,404,json!({"error":"Not found"})); continue; }
             };
             reply(req,200,value); continue;
@@ -700,7 +700,8 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         let result = match text("op") {
             "check-update" => updater.check(),
             "install-update" => updater.install(),
-            "scan" => { if scan.as_ref().is_none_or(|(_,t)|t.elapsed()>Duration::from_secs(12)) { scan = Some((Scanner::start(),std::time::Instant::now())); } Ok(()) }
+            // A scan still listening carries on; one that has stopped (out of time, for a connection, or failed) starts afresh.
+            "scan" => { if !scan.as_ref().is_some_and(Scanner::listening) { scan = Some(Scanner::start()); } Ok(()) }
             "connect" => {
                 let endpoint = text("endpoint");
                 // The saved or current companion was checked when it first connected, so it can be chosen again even
@@ -711,11 +712,11 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let target = known.or_else(|| match text("transport") {
                     "tcp" => endpoint.parse::<SocketAddr>().ok().filter(|a| a.port()!=0 && !a.ip().is_unspecified()).map(Target::Tcp),
                     "serial" => transport::serial::list_ports().into_iter().find(|(p,_)| p==endpoint).map(|(p,_)|Target::Serial(p)),
-                    "ble" => scan.as_ref().and_then(|(s,_)|s.found().into_iter().find(|f|f.id==endpoint)).map(|f|Target::Ble{id:f.id,name:f.name,pin:value["pin"].as_u64().filter(|p|*p<=999999).unwrap_or(0) as u32}),
+                    "ble" => scan.as_ref().and_then(|s|s.found().into_iter().find(|f|f.id==endpoint)).map(|f|Target::Ble{id:f.id,name:f.name,pin:value["pin"].as_u64().filter(|p|*p<=999999).unwrap_or(0) as u32}),
                     _ => None,
                 });
                 // A scan still listening would compete with the new connection for the Bluetooth radio.
-                if let (Some((s,_)),Some(Target::Ble{..}))=(&scan,&target) { s.stop(); }
+                if let (Some(s),Some(Target::Ble{..}))=(&scan,&target) { s.stop(); }
                 if let Some(t)=target { pending=Some(t.clone()); paused=false; retry=std::time::Instant::now()+Duration::from_secs(10); app.me=None; app.remotes.clear(); room_pending.clear(); attempted.clear(); app.connect(t); Ok(()) } else { Err("Select a discovered device or enter a TCP IP:port") }
             }
             "disconnect" => { paused=true;pending=None;app.disconnect(); Ok(()) }

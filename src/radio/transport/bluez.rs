@@ -3,10 +3,15 @@
 //! BlueZ lists each adapter, device, GATT service and characteristic as an object. Connecting is: make sure BlueZ
 //! knows the device, connect, pair if needed (Farscape's agent gives the PIN), wait for the services, then subscribe
 //! to the radio's notifications and write frames to it one at a time.
+//!
+//! Notifications come on a socket of their own (AcquireNotify), which keeps other programs from subscribing while
+//! Farscape has the radio. If another program subscribed first, they come as D-Bus signals instead (StartNotify),
+//! and BlueZ sends one signal per subscribed program for each.
 
-use super::dbus::{Bus, Kind, Message, Value, AGENT_PATH};
+use super::dbus::{Bus, Kind, Message, Value, Woke, AGENT_PATH};
 use super::{looks_like_companion, uart, Found, ScanEnd, Side, Sightings};
 use std::collections::VecDeque;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::time::{Duration, Instant};
 
 const BLUEZ: &str = "org.bluez";
@@ -192,30 +197,86 @@ fn connect(bus: &mut Bus, device: &str, side: &Side) -> Result<Option<Gatt>, Str
     Ok(Some(Gatt { device: device.to_owned(), to_radio, from_radio }))
 }
 
+/// Where the radio's notifications come from.
+enum Notifications {
+    /// A socket of Farscape's own, one notification per packet.
+    Socket(OwnedFd),
+    /// PropertiesChanged signals, one per subscribed program.
+    Signals,
+}
+
+/// Subscribe on a socket of our own. BlueZ refuses while another program is subscribed, and older versions (before
+/// 5.46) lack the call.
+fn acquire_notify(bus: &mut Bus, characteristic: &str) -> Result<OwnedFd, String> {
+    if !bus.passes_fds {
+        return Err("the system bus doesn't pass sockets".into());
+    }
+    let call = Message::call(BLUEZ, characteristic, CHARACTERISTIC, "AcquireNotify", vec![Value::options(vec![])]);
+    let mut reply = bus.call_for_reply(call, Duration::from_secs(10))?;
+    let handle = reply.body.first().cloned().unwrap_or(Value::Fd(u32::MAX));
+    reply.take_fd(&handle).ok_or_else(|| "BlueZ sent no socket".into())
+}
+
+/// Hand on every notification waiting on the socket.
+fn read_notifications(socket: &OwnedFd, side: &Side) -> Result<(), String> {
+    let mut buf = [0u8; 1024];
+    loop {
+        // SAFETY: reads at most `buf.len()` bytes into `buf`.
+        let n = unsafe { libc::recv(socket.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), libc::MSG_DONTWAIT) };
+        if n > 0 {
+            side.received(buf[..n as usize].to_vec());
+            continue;
+        }
+        if n == 0 {
+            // An empty packet, or the end: BlueZ closes the socket when the radio disconnects.
+            let mut poll = libc::pollfd { fd: socket.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+            // SAFETY: one valid pollfd.
+            unsafe { libc::poll(&mut poll, 1, 0) };
+            if poll.revents & libc::POLLHUP != 0 {
+                return Err("the radio disconnected".into());
+            }
+            continue;
+        }
+        let e = std::io::Error::last_os_error();
+        return match e.kind() {
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => Ok(()),
+            _ => Err(format!("notifications: {e}")),
+        };
+    }
+}
+
 impl Gatt {
     /// Subscribe to the radio's notifications and carry frames until the link is closed or the radio goes.
     fn carry(&self, bus: &mut Bus, side: &Side) -> Result<(), String> {
-        for path in [&self.from_radio, &self.device] {
-            bus.add_match(&format!("type='signal',interface='{PROPERTIES}',member='PropertiesChanged',path='{path}'"))?;
-        }
+        bus.add_match(&format!("type='signal',interface='{PROPERTIES}',member='PropertiesChanged',path='{}'", self.device))?;
         if flag(bus, &self.from_radio, CHARACTERISTIC, "Notifying") {
             side.status("Warning: another program on this computer is using this radio; close it, or replies may be mixed up");
         }
-        call(bus, &self.from_radio, CHARACTERISTIC, "StartNotify", vec![], 10).map_err(|e| format!("cannot subscribe to the radio: {e}"))?;
+        let notifications = match acquire_notify(bus, &self.from_radio) {
+            Ok(socket) => Notifications::Socket(socket),
+            Err(_) => {
+                bus.add_match(&format!("type='signal',interface='{PROPERTIES}',member='PropertiesChanged',path='{}'", self.from_radio))?;
+                call(bus, &self.from_radio, CHARACTERISTIC, "StartNotify", vec![], 10).map_err(|e| format!("cannot subscribe to the radio: {e}"))?;
+                Notifications::Signals
+            }
+        };
         side.connected();
-        let result = self.exchange(bus, side);
-        let _ = call(bus, &self.from_radio, CHARACTERISTIC, "StopNotify", vec![], 3);
+        let result = self.exchange(bus, side, &notifications);
+        // Closing the socket ends a subscription made with it.
+        if let Notifications::Signals = notifications {
+            let _ = call(bus, &self.from_radio, CHARACTERISTIC, "StopNotify", vec![], 3);
+        }
         result
     }
 
-    fn exchange(&self, bus: &mut Bus, side: &Side) -> Result<(), String> {
+    fn exchange(&self, bus: &mut Bus, side: &Side, notifications: &Notifications) -> Result<(), String> {
         let mut waiting: VecDeque<Vec<u8>> = VecDeque::new();
         // The write the radio hasn't acknowledged yet: its call's serial, and when it was sent. One at a time, so
         // frames reach the radio in order.
         let mut writing: Option<(u32, Instant)> = None;
-        // BlueZ repeats each notification for every program subscribed to it, so with another one listening every
-        // frame arrives twice. Only a write makes the radio send something new, so the same frame again soon after,
-        // with no write between, is a repeat.
+        // Signals only: with another program subscribed, every notification arrives once for each. Only a write
+        // makes the radio send something new, so the same frame again soon after, with no write between, is taken
+        // for a copy.
         let mut last_frame: Option<(Vec<u8>, Instant)> = None;
         while !side.stopping() {
             waiting.extend(side.outgoing());
@@ -233,7 +294,20 @@ impl Gatt {
                 return Err("the radio stopped acknowledging writes".into());
             }
             let wait = Duration::from_millis(if waiting.is_empty() { 40 } else { 5 });
-            let Some(m) = bus.next(wait)? else { continue };
+            let woke = match notifications {
+                Notifications::Socket(socket) => bus.next_or(socket.as_fd(), wait)?,
+                Notifications::Signals => bus.next(wait)?.map_or(Woke::Nothing, |m| Woke::Message(Box::new(m))),
+            };
+            let m = match woke {
+                Woke::Message(m) => *m,
+                Woke::Other => {
+                    if let Notifications::Socket(socket) = notifications {
+                        read_notifications(socket, side)?;
+                    }
+                    continue;
+                }
+                Woke::Nothing => continue,
+            };
             match m.kind {
                 Kind::Signal if m.member == "PropertiesChanged" => {
                     let changed = m.body.get(1);

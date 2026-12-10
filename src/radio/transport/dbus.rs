@@ -1,5 +1,6 @@
 //! A small D-Bus client: enough of the wire protocol to drive BlueZ over the system bus and to answer its pairing
-//! agent calls. Little-endian messages only, and no file descriptor passing.
+//! agent calls. Little-endian messages only. File descriptors are received (BlueZ hands over a socket for a
+//! characteristic's notifications) but never sent.
 //!
 //! A message is a fixed header (byte order, type, flags, version, body length, serial), an array of header fields
 //! (path, interface, member and so on), padding to 8 bytes, then the body. Every value is aligned to its own size,
@@ -7,6 +8,7 @@
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
@@ -347,7 +349,18 @@ pub enum Kind {
     Signal = 4,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The file descriptors that came with a message, in the order its `h` values number them.
+#[derive(Debug, Default)]
+pub struct Fds(Vec<Option<OwnedFd>>);
+
+impl PartialEq for Fds {
+    fn eq(&self, other: &Fds) -> bool {
+        let numbers = |fds: &Fds| fds.0.iter().map(|fd| fd.as_ref().map(AsRawFd::as_raw_fd)).collect::<Vec<_>>();
+        numbers(self) == numbers(other)
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
 pub struct Message {
     pub kind: Kind,
     pub serial: u32,
@@ -359,6 +372,7 @@ pub struct Message {
     pub destination: String,
     pub sender: String,
     pub body: Vec<Value>,
+    pub fds: Fds,
 }
 
 mod field {
@@ -370,6 +384,7 @@ mod field {
     pub const DESTINATION: u8 = 6;
     pub const SENDER: u8 = 7;
     pub const SIGNATURE: u8 = 8;
+    pub const UNIX_FDS: u8 = 9;
 }
 
 impl Message {
@@ -388,6 +403,12 @@ impl Message {
     /// The first argument, as text: an error's explanation.
     pub fn detail(&self) -> &str {
         self.body.first().and_then(Value::as_str).unwrap_or("")
+    }
+
+    /// Take the file descriptor an `h` value in the body stands for.
+    pub fn take_fd(&mut self, value: &Value) -> Option<OwnedFd> {
+        let Value::Fd(index) = value.inner() else { return None };
+        self.fds.0.get_mut(*index as usize)?.take()
     }
 
     fn encode(&self, serial: u32) -> Vec<u8> {
@@ -409,6 +430,9 @@ impl Message {
         if !self.body.is_empty() {
             add(field::SIGNATURE, Value::Signature(self.body.iter().map(Value::signature).collect()));
         }
+        if !self.fds.0.is_empty() {
+            add(field::UNIX_FDS, Value::U32(self.fds.0.len() as u32));
+        }
         let mut m = Encoder { out: vec![b'l', self.kind as u8, 0, 1] };
         m.out.extend_from_slice(&(body.out.len() as u32).to_le_bytes());
         m.out.extend_from_slice(&serial.to_le_bytes());
@@ -424,7 +448,8 @@ impl Message {
         (data.len() >= 16).then(|| (16 + word(12)).div_ceil(8) * 8 + word(4))
     }
 
-    fn decode(data: &[u8]) -> Result<Message, String> {
+    /// A message, and how many file descriptors came with it.
+    fn decode(data: &[u8]) -> Result<(Message, usize), String> {
         if data[0] != b'l' {
             return Err("big-endian D-Bus messages are not supported".into());
         }
@@ -438,6 +463,7 @@ impl Message {
         let mut m = Message { kind, serial: u32::from_le_bytes(data[8..12].try_into().unwrap()), ..Default::default() };
         let fields = Decoder { data, at: 12 }.value("a(yv)", 0).ok_or("unreadable D-Bus header")?;
         let mut signature = String::new();
+        let mut fd_count = 0;
         for f in fields.items() {
             let Value::Struct(f) = f else { continue };
             let (Some(Value::Byte(code)), Some(value)) = (f.first(), f.get(1)) else { continue };
@@ -451,6 +477,7 @@ impl Message {
                 field::DESTINATION => m.destination = text,
                 field::SENDER => m.sender = text,
                 field::SIGNATURE => signature = text,
+                field::UNIX_FDS => fd_count = value.as_i64().unwrap_or(0) as usize,
                 _ => {}
             }
         }
@@ -459,7 +486,7 @@ impl Message {
         for ty in split_signature(&signature).ok_or("unreadable D-Bus signature")? {
             m.body.push(body.value(ty, 0).ok_or_else(|| format!("unreadable {} message body", m.member))?);
         }
-        Ok(m)
+        Ok((m, fd_count))
     }
 }
 
@@ -468,11 +495,23 @@ impl Message {
 /// Where Farscape's pairing agent is served.
 pub const AGENT_PATH: &str = "/farscape/agent";
 
+/// What a wait ended with.
+pub enum Woke {
+    Message(Box<Message>),
+    /// The other socket waited on has something to read (or has closed).
+    Other,
+    Nothing,
+}
+
 pub struct Bus {
     socket: UnixStream,
     last_serial: u32,
     /// Bytes read but not yet a whole message.
     unread: Vec<u8>,
+    /// File descriptors read but not yet handed to their message.
+    unread_fds: VecDeque<OwnedFd>,
+    /// Whether the bus agreed to pass file descriptors.
+    pub passes_fds: bool,
     /// Messages that arrived while waiting for a reply, for `next`.
     held: VecDeque<Message>,
     /// The name the bus gave this connection.
@@ -498,30 +537,50 @@ impl Bus {
         Err(format!("cannot reach the D-Bus system bus ({}); is Bluetooth (BlueZ) running?", last_error.map_or_else(String::new, |e| e.to_string())))
     }
 
+    fn new(socket: UnixStream) -> Bus {
+        Bus {
+            socket,
+            last_serial: 0,
+            unread: Vec::new(),
+            unread_fds: VecDeque::new(),
+            passes_fds: false,
+            held: VecDeque::new(),
+            unique_name: String::new(),
+            agent_pin: None,
+        }
+    }
+
     fn start(socket: UnixStream) -> Result<Bus, String> {
-        let mut bus = Bus { socket, last_serial: 0, unread: Vec::new(), held: VecDeque::new(), unique_name: String::new(), agent_pin: None };
+        let mut bus = Bus::new(socket);
         bus.authenticate()?;
         let hello = bus.call(Message::call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", vec![]), Duration::from_secs(5))?;
         bus.unique_name = hello.first().and_then(Value::as_str).unwrap_or_default().to_owned();
         Ok(bus)
     }
 
-    /// Prove who we are by the socket's credentials (the EXTERNAL mechanism), naming our user id in hex.
+    /// Prove who we are by the socket's credentials (the EXTERNAL mechanism), naming our user id in hex, and ask to
+    /// be passed file descriptors.
     fn authenticate(&mut self) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("D-Bus sign-in: {e}");
         // SAFETY: getuid cannot fail.
         let uid = unsafe { libc::getuid() };
         self.socket.write_all(format!("\0AUTH EXTERNAL {}\r\n", crate::util::hex(uid.to_string().as_bytes())).as_bytes()).map_err(failed)?;
         self.socket.set_read_timeout(Some(Duration::from_secs(5))).map_err(failed)?;
-        let mut line = Vec::new();
-        let mut byte = [0u8];
-        while !line.ends_with(b"\r\n") {
-            self.socket.read_exact(&mut byte).map_err(failed)?;
-            line.push(byte[0]);
-        }
+        let read_line = |socket: &mut UnixStream| -> Result<Vec<u8>, String> {
+            let mut line = Vec::new();
+            let mut byte = [0u8];
+            while !line.ends_with(b"\r\n") {
+                socket.read_exact(&mut byte).map_err(failed)?;
+                line.push(byte[0]);
+            }
+            Ok(line)
+        };
+        let line = read_line(&mut self.socket)?;
         if !line.starts_with(b"OK ") {
             return Err(format!("the D-Bus system bus refused Farscape: {}", String::from_utf8_lossy(&line).trim()));
         }
+        self.socket.write_all(b"NEGOTIATE_UNIX_FD\r\n").map_err(failed)?;
+        self.passes_fds = read_line(&mut self.socket)?.starts_with(b"AGREE_UNIX_FD");
         self.socket.write_all(b"BEGIN\r\n").map_err(failed)
     }
 
@@ -535,6 +594,11 @@ impl Bus {
     /// Call a method and wait for its reply. An error reply becomes `Err`, with BlueZ's error names shortened
     /// ("Failed", "AuthenticationFailed").
     pub fn call(&mut self, call: Message, timeout: Duration) -> Result<Vec<Value>, String> {
+        self.call_for_reply(call, timeout).map(|reply| reply.body)
+    }
+
+    /// Call a method and wait for its reply, whole: for one that hands over file descriptors.
+    pub fn call_for_reply(&mut self, call: Message, timeout: Duration) -> Result<Message, String> {
         let serial = self.send(&call)?;
         let deadline = Instant::now() + timeout;
         loop {
@@ -545,7 +609,7 @@ impl Bus {
             }
             return match m.kind {
                 Kind::Error => Err(format!("{} {}", m.error.trim_start_matches("org.bluez.Error."), m.detail()).trim().to_owned()),
-                _ => Ok(m.body),
+                _ => Ok(m),
             };
         }
     }
@@ -555,6 +619,14 @@ impl Bus {
         match self.held.pop_front() {
             Some(m) => Ok(Some(m)),
             None => self.receive(Instant::now() + wait),
+        }
+    }
+
+    /// The next message, or word that `other` has something to read, waiting up to `wait`.
+    pub fn next_or(&mut self, other: BorrowedFd, wait: Duration) -> Result<Woke, String> {
+        match self.held.pop_front() {
+            Some(m) => Ok(Woke::Message(Box::new(m))),
+            None => self.wait(Instant::now() + wait, Some(other)),
         }
     }
 
@@ -571,31 +643,92 @@ impl Bus {
 
     /// Read the next message from the socket, by `deadline`. Method calls to us are answered here.
     fn receive(&mut self, deadline: Instant) -> Result<Option<Message>, String> {
+        match self.wait(deadline, None)? {
+            Woke::Message(m) => Ok(Some(*m)),
+            Woke::Other | Woke::Nothing => Ok(None),
+        }
+    }
+
+    /// Read the next message from the socket by `deadline`, or stop early once `other` has something to read.
+    fn wait(&mut self, deadline: Instant, other: Option<BorrowedFd>) -> Result<Woke, String> {
         loop {
             if let Some(len) = Message::length(&self.unread).filter(|&len| self.unread.len() >= len) {
                 let bytes: Vec<u8> = self.unread.drain(..len).collect();
-                let m = Message::decode(&bytes)?;
+                let (mut m, fd_count) = Message::decode(&bytes)?;
+                // Descriptors arrive with the first byte of their message, so in order.
+                m.fds = Fds(self.unread_fds.drain(..fd_count.min(self.unread_fds.len())).map(Some).collect());
                 if m.kind == Kind::Call {
                     let answer = self.answer(&m);
                     self.send(&answer)?;
                     continue;
                 }
-                return Ok(Some(m));
+                return Ok(Woke::Message(Box::new(m)));
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Ok(None);
+                return Ok(Woke::Nothing);
             }
-            self.socket.set_read_timeout(Some(left)).map_err(|e| format!("D-Bus: {e}"))?;
-            let mut buf = [0u8; 4096];
-            match self.socket.read(&mut buf) {
-                Ok(0) => return Err("the D-Bus connection closed".into()),
-                Ok(n) => self.unread.extend_from_slice(&buf[..n]),
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return Ok(None),
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return Err(format!("D-Bus read: {e}")),
+            let watch = |fd: i32| libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+            // A negative descriptor is left out.
+            let mut polls = [watch(self.socket.as_raw_fd()), watch(other.map_or(-1, |o| o.as_raw_fd()))];
+            let ms = left.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32;
+            // SAFETY: two valid pollfds.
+            if unsafe { libc::poll(polls.as_mut_ptr(), 2, ms) } < 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(format!("D-Bus: {e}"));
+            }
+            if polls[1].revents != 0 {
+                return Ok(Woke::Other);
+            }
+            if polls[0].revents != 0 {
+                self.read_some()?;
             }
         }
+    }
+
+    /// Read what has arrived on the socket, and the file descriptors that came with it.
+    fn read_some(&mut self) -> Result<(), String> {
+        let mut buf = [0u8; 4096];
+        // Room for more descriptors than one read brings; u64 for the alignment control messages need.
+        let mut control = [0u64; 64];
+        let mut iov = libc::iovec { iov_base: buf.as_mut_ptr().cast(), iov_len: buf.len() };
+        // SAFETY: a zeroed msghdr is valid; it is then pointed at the buffers above, which outlive the call.
+        let mut header: libc::msghdr = unsafe { std::mem::zeroed() };
+        header.msg_iov = &mut iov;
+        header.msg_iovlen = 1;
+        header.msg_control = control.as_mut_ptr().cast();
+        header.msg_controllen = std::mem::size_of_val(&control) as _;
+        // SAFETY: reads into the buffers `header` describes.
+        let n = unsafe { libc::recvmsg(self.socket.as_raw_fd(), &mut header, libc::MSG_DONTWAIT | libc::MSG_CMSG_CLOEXEC) };
+        if n < 0 {
+            let e = std::io::Error::last_os_error();
+            return match e.kind() {
+                ErrorKind::WouldBlock | ErrorKind::Interrupted => Ok(()),
+                _ => Err(format!("D-Bus read: {e}")),
+            };
+        }
+        // SAFETY: walks the control messages recvmsg filled in; each descriptor in them is new and ours.
+        unsafe {
+            let mut message = libc::CMSG_FIRSTHDR(&header);
+            while !message.is_null() {
+                if (*message).cmsg_level == libc::SOL_SOCKET && (*message).cmsg_type == libc::SCM_RIGHTS {
+                    let data = libc::CMSG_DATA(message).cast::<libc::c_int>();
+                    let count = ((*message).cmsg_len as usize - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<libc::c_int>();
+                    for i in 0..count {
+                        self.unread_fds.push_back(OwnedFd::from_raw_fd(data.add(i).read_unaligned()));
+                    }
+                }
+                message = libc::CMSG_NXTHDR(&header, message);
+            }
+        }
+        if n == 0 {
+            return Err("the D-Bus connection closed".into());
+        }
+        self.unread.extend_from_slice(&buf[..n as usize]);
+        Ok(())
     }
 
     /// Answer a method call. The only object served is the pairing agent: it gives BlueZ the PIN when asked and
@@ -616,6 +749,7 @@ impl Bus {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::os::fd::AsFd;
 
     #[test]
     fn messages_round_trip() {
@@ -625,7 +759,7 @@ pub(crate) mod tests {
         ]);
         let bytes = call.encode(7);
         assert_eq!(Message::length(&bytes), Some(bytes.len()));
-        let back = Message::decode(&bytes).unwrap();
+        let (back, _) = Message::decode(&bytes).unwrap();
         call.serial = 7;
         assert_eq!(back, call);
         assert_eq!(back.body[0].as_bytes(), [1, 2, 3]);
@@ -647,7 +781,7 @@ pub(crate) mod tests {
         )]);
         let objects = Value::Array("{oa{sa{sv}}}".into(), vec![Value::Entry(Box::new(Value::Path("/org/bluez/hci0/dev_A".into())), Box::new(device))]);
         let reply = Message { kind: Kind::Return, reply_to: Some(3), body: vec![objects.clone(), Value::Struct(vec![Value::F64(1.5), Value::U64(9)])], ..Default::default() };
-        let back = Message::decode(&reply.encode(9)).unwrap();
+        let (back, _) = Message::decode(&reply.encode(9)).unwrap();
         assert_eq!(back.body[0], objects);
         let props = back.body[0].get("/org/bluez/hci0/dev_A").unwrap().get("org.bluez.Device1").unwrap();
         assert_eq!(props.get("RSSI").and_then(Value::as_i64), Some(-60));
@@ -667,6 +801,67 @@ pub(crate) mod tests {
         assert!(Message::decode(&big_endian).is_err());
         assert_eq!(split_signature("a{sv}(ii)y"), Some(vec!["a{sv}", "(ii)", "y"]));
         assert_eq!(split_signature("a{sv"), None);
+    }
+
+    /// Send `bytes` with the descriptors a message carries, as the bus does.
+    fn send_with_fds(socket: &UnixStream, bytes: &[u8], fds: &Fds) {
+        let numbers: Vec<libc::c_int> = fds.0.iter().flatten().map(AsRawFd::as_raw_fd).collect();
+        let mut control = [0u64; 16];
+        let mut iov = libc::iovec { iov_base: bytes.as_ptr() as *mut _, iov_len: bytes.len() };
+        // SAFETY: the header points at buffers that outlive the call, and the control message fits in `control`.
+        unsafe {
+            let mut header: libc::msghdr = std::mem::zeroed();
+            header.msg_iov = &mut iov;
+            header.msg_iovlen = 1;
+            header.msg_control = control.as_mut_ptr().cast();
+            header.msg_controllen = libc::CMSG_SPACE(std::mem::size_of_val(&numbers[..]) as u32) as _;
+            let message = libc::CMSG_FIRSTHDR(&header);
+            (*message).cmsg_level = libc::SOL_SOCKET;
+            (*message).cmsg_type = libc::SCM_RIGHTS;
+            (*message).cmsg_len = libc::CMSG_LEN(std::mem::size_of_val(&numbers[..]) as u32) as _;
+            std::ptr::copy_nonoverlapping(numbers.as_ptr(), libc::CMSG_DATA(message).cast(), numbers.len());
+            assert_eq!(libc::sendmsg(socket.as_raw_fd(), &header, 0), bytes.len() as isize);
+        }
+    }
+
+    #[test]
+    fn descriptors_come_with_their_messages() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let mut bus = Bus::new(ours);
+        // A socket pair standing in for the one BlueZ hands over for notifications: one end stays, one is passed.
+        let (mut kept, passed) = UnixStream::pair().unwrap();
+        let reply = Message { kind: Kind::Return, reply_to: Some(1), body: vec![Value::Fd(0), Value::U16(23)], fds: Fds(vec![Some(passed.into())]), ..Default::default() };
+        let signal = Message { kind: Kind::Signal, path: "/x".into(), member: "Changed".into(), ..Default::default() };
+        // The second message comes in the same read, without descriptors.
+        let mut bytes = reply.encode(5);
+        bytes.extend(signal.encode(6));
+        send_with_fds(&theirs, &bytes, &reply.fds);
+        drop(reply);
+        let mut got = bus.next(Duration::from_secs(2)).unwrap().expect("the reply");
+        assert_eq!(got.body[1], Value::U16(23));
+        let handle = got.body[0].clone();
+        let mut passed = UnixStream::from(got.take_fd(&handle).expect("the socket"));
+        assert!(got.take_fd(&handle).is_none(), "taken once");
+        kept.write_all(b"hi").unwrap();
+        let mut two = [0u8; 2];
+        passed.read_exact(&mut two).unwrap();
+        assert_eq!(&two, b"hi");
+        let next = bus.next(Duration::from_secs(2)).unwrap().expect("the signal");
+        assert_eq!((next.member.as_str(), next.fds), ("Changed", Fds::default()));
+    }
+
+    #[test]
+    fn a_wait_ends_when_the_other_socket_has_something_to_read() {
+        let (ours, _theirs) = UnixStream::pair().unwrap();
+        let mut bus = Bus::new(ours);
+        let (mut notifier, notifications) = UnixStream::pair().unwrap();
+        let t = Instant::now();
+        assert!(matches!(bus.next_or(notifications.as_fd(), Duration::from_millis(100)).unwrap(), Woke::Nothing));
+        assert!(t.elapsed() >= Duration::from_millis(100));
+        notifier.write_all(&[1]).unwrap();
+        let t = Instant::now();
+        assert!(matches!(bus.next_or(notifications.as_fd(), Duration::from_secs(5)).unwrap(), Woke::Other));
+        assert!(t.elapsed() < Duration::from_secs(1));
     }
 
     /// A private bus for tests, if dbus-daemon is installed: its socket path, and the daemon (stopped on drop).
@@ -712,6 +907,7 @@ pub(crate) mod tests {
         let mut agent = test_bus.connect();
         let agent_name = agent.unique_name.clone();
         assert!(agent_name.starts_with(':'));
+        assert!(agent.passes_fds, "the bus agreed to pass file descriptors");
         agent.agent_pin = Some(4321);
         let mut app = test_bus.connect();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

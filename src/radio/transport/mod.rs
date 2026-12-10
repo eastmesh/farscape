@@ -216,6 +216,8 @@ pub struct Scanner {
     sightings: Sightings,
     error: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
+    /// Set once the scan has ended, for whatever reason.
+    ended: Arc<AtomicBool>,
 }
 
 impl Scanner {
@@ -228,17 +230,24 @@ impl Scanner {
         let sightings = Sightings::default();
         let error = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
+        let ended = Arc::new(AtomicBool::new(false));
         let end = ScanEnd { stop: stop.clone(), at: Instant::now() + time };
-        let (s, e) = (sightings.clone(), error.clone());
+        let (s, e, done) = (sightings.clone(), error.clone(), ended.clone());
         std::thread::Builder::new()
             .name("ble-scan".into())
             .spawn(move || {
                 if let Err(why) = scan(&s, &end) {
                     *e.lock().unwrap() = Some(why);
                 }
+                done.store(true, Ordering::Relaxed);
             })
             .expect("start the Bluetooth scan thread");
-        Scanner { sightings, error, stop }
+        Scanner { sightings, error, stop, ended }
+    }
+
+    /// Whether the scan is still listening: not stopped, out of time or failed.
+    pub fn listening(&self) -> bool {
+        !self.ended.load(Ordering::Relaxed)
     }
 
     /// The companions found so far.
@@ -295,15 +304,29 @@ mod tests {
             })
         };
         let wait = || scans_ended.recv_timeout(Duration::from_secs(5)).expect("the scan to end");
+        let no_longer_listening = |scanner: &Scanner| {
+            let t = Instant::now();
+            while scanner.listening() && t.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            !scanner.listening()
+        };
         let timed = scan(Duration::from_millis(50));
         wait();
+        assert!(no_longer_listening(&timed));
         assert_eq!(timed.found().len(), 1, "what was found stays listed");
         let stopped = scan(Duration::from_secs(600));
+        assert!(stopped.listening());
         stopped.stop();
         wait();
+        assert!(no_longer_listening(&stopped));
         assert_eq!(stopped.found().len(), 1);
         drop(scan(Duration::from_secs(600)));
         wait();
+        // A scan that fails has ended too.
+        let failed = Scanner::start_for(Duration::from_secs(600), |_, _| Err("Bluetooth is switched off".into()));
+        assert!(no_longer_listening(&failed));
+        assert_eq!(failed.error().as_deref(), Some("Bluetooth is switched off"));
     }
 
     #[test]
