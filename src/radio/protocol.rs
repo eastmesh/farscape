@@ -89,6 +89,7 @@ mod request_code {
     pub const EXPORT_PRIVATE_KEY: u8 = 23;
     pub const IMPORT_PRIVATE_KEY: u8 = 24;
     pub const LOGIN: u8 = 26;
+    pub const STATUS_REQUEST: u8 = 27;
     pub const LOGOUT: u8 = 29;
     pub const GET_CONTACT: u8 = 30;
     pub const GET_CHANNEL: u8 = 31;
@@ -99,6 +100,7 @@ mod request_code {
     pub const GET_CUSTOM_VARS: u8 = 40;
     pub const SET_CUSTOM_VAR: u8 = 41;
     pub const GET_TUNING: u8 = 43;
+    pub const BINARY_REQUEST: u8 = 50;
     pub const FACTORY_RESET: u8 = 51;
     pub const SET_AUTO_ADD: u8 = 58;
     pub const GET_AUTO_ADD: u8 = 59;
@@ -144,9 +146,11 @@ mod push_code {
     pub const MESSAGES_WAITING: u8 = 0x83;
     pub const LOGGED_IN: u8 = 0x85;
     pub const LOGIN_FAILED: u8 = 0x86;
+    pub const STATUS_RESPONSE: u8 = 0x87;
     pub const HEARD: u8 = 0x88;
     pub const NEW_NODE: u8 = 0x8A;
     pub const TELEMETRY: u8 = 0x8B;
+    pub const BINARY_RESPONSE: u8 = 0x8C;
     pub const CONTACT_DELETED: u8 = 0x8F;
     pub const CONTACTS_FULL: u8 = 0x90;
 }
@@ -366,6 +370,14 @@ pub enum Request {
     Advertise { flood: bool },
     Login { to: [u8; 32], password: String },
     Logout([u8; 32]),
+    /// Ask a repeater (or room server) we are logged in to for its counters: answered with `Sent`, then a
+    /// [`Push::StatusResponse`].
+    RemoteStatus([u8; 32]),
+    /// Ask a node for its sensor readings: answered with `Sent`, then a [`Push::Telemetry`] carrying its key.
+    RemoteTelemetry([u8; 32]),
+    /// A request of the node's own (its first byte says which): answered with `Sent`, whose code the
+    /// [`Push::BinaryResponse`] carries.
+    RemoteBinary { to: [u8; 32], data: Vec<u8> },
     SetName(String),
     SetLocation { lat: f64, lon: f64 },
     SetRadio { freq_khz: u32, bw_hz: u32, sf: u8, cr: u8, repeat: Option<bool> },
@@ -436,6 +448,10 @@ impl Request {
             Request::Advertise { flood } => vec![c::ADVERTISE, u8::from(*flood)],
             Request::Login { to, password } => Writer::new(c::LOGIN).bytes(to).bytes(password.as_bytes()).done(),
             Request::Logout(pk) => key(c::LOGOUT, pk),
+            Request::RemoteStatus(pk) => key(c::STATUS_REQUEST, pk),
+            // Three reserved bytes, then the key: without one it would be the radio's own readings.
+            Request::RemoteTelemetry(pk) => Writer::new(c::TELEMETRY).bytes(&[0; 3]).bytes(pk).done(),
+            Request::RemoteBinary { to, data } => Writer::new(c::BINARY_REQUEST).bytes(to).bytes(data).done(),
             Request::SetName(name) => Writer::new(c::SET_NAME).text(name, 31).done(),
             Request::SetLocation { lat, lon } => Writer::new(c::SET_LOCATION).degrees(*lat).degrees(*lon).done(),
             Request::SetRadio { freq_khz, bw_hz, sf, cr, repeat } => {
@@ -496,6 +512,9 @@ impl Request {
             Request::Advertise { .. } => "Advert",
             Request::Login { .. } => "Login",
             Request::Logout(_) => "Logout",
+            Request::RemoteStatus(_) => "Status request",
+            Request::RemoteTelemetry(_) => "Sensor readings request",
+            Request::RemoteBinary { .. } => "Request",
             Request::SetName(_) => "Name",
             Request::SetLocation { .. } => "Location",
             Request::SetRadio { .. } => "Radio parameters",
@@ -584,8 +603,14 @@ pub enum Push {
     Delivered { ack: u32, round_trip_ms: u32 },
     /// Messages are waiting to be fetched.
     MessagesWaiting,
-    LoggedIn { prefix: [u8; 6], admin: bool },
+    /// Logged in to a repeater or room server. `role` is its access list's role for us (0 guest, 1 read-only,
+    /// 2 read-write, 3 admin); firmware before access lists leaves it out.
+    LoggedIn { prefix: [u8; 6], admin: bool, role: Option<u8> },
     LoginFailed { prefix: [u8; 6] },
+    /// A repeater's or room server's counters, from the node whose key starts with `prefix`.
+    StatusResponse { prefix: [u8; 6], data: Vec<u8> },
+    /// The answer to a [`Request::RemoteBinary`], with the code its `Sent` reply gave.
+    BinaryResponse { tag: u32, data: Vec<u8> },
     /// A packet the radio heard over the air, and its signal-to-noise ratio in dB.
     Heard { snr: f32, packet: Vec<u8> },
     /// A node advertising that the radio had not listed before; whether it saved the node depends on its settings.
@@ -706,14 +731,24 @@ fn decode_push(code: u8, r: &mut Reader) -> Option<Push> {
         c::PATH_UPDATED => Push::PathUpdated(r.array()?),
         c::DELIVERED => Push::Delivered { ack: r.u32()?, round_trip_ms: r.u32().unwrap_or(0) },
         c::MESSAGES_WAITING => Push::MessagesWaiting,
-        // The first byte holds the permissions granted; bit 0 is admin.
+        // The first byte says whether we are an admin; newer firmware adds the server's clock, then our role.
         c::LOGGED_IN => {
             let permissions = r.u8()?;
-            Push::LoggedIn { admin: permissions & 1 != 0, prefix: r.array()? }
+            let prefix = r.array()?;
+            let role = r.u32().and_then(|_| r.u8()).map(|acl| acl & 3);
+            Push::LoggedIn { admin: permissions & 1 != 0, prefix, role }
         }
         c::LOGIN_FAILED => {
             r.u8()?;
             Push::LoginFailed { prefix: r.array()? }
+        }
+        c::STATUS_RESPONSE => {
+            r.u8()?;
+            Push::StatusResponse { prefix: r.array()?, data: r.rest().to_vec() }
+        }
+        c::BINARY_RESPONSE => {
+            r.u8()?;
+            Push::BinaryResponse { tag: r.u32()?, data: r.rest().to_vec() }
         }
         // Signal-to-noise ratio in quarter dB, then an RSSI byte Farscape doesn't use, then the packet.
         c::HEARD => {
@@ -788,6 +823,12 @@ pub(crate) mod tests {
         assert_eq!(Request::SetCustomVar { name: "gps".into(), value: "1".into() }.encode(), b"\x29gps:1");
         assert_eq!(Request::SetTxPower(-3).encode(), [12, 0xFD]);
         assert_eq!(Request::SetLocation { lat: 51.5, lon: -0.12 }.encode()[1..], [&51_500_000i32.to_le_bytes()[..], &(-120_000i32).to_le_bytes()].concat()[..]);
+        assert_eq!(Request::RemoteStatus(key).encode(), [&[27u8][..], &key].concat());
+        assert_eq!(Request::RemoteTelemetry(key).encode(), [&[39u8, 0, 0, 0][..], &key].concat());
+        assert_eq!(Request::RemoteBinary { to: key, data: vec![7] }.encode(), [&[50u8][..], &key, &[7]].concat());
+        for remote in [Request::RemoteStatus(key), Request::RemoteTelemetry(key), Request::RemoteBinary { to: key, data: vec![7] }] {
+            assert_eq!(remote.answer(), Answer::Reply, "{remote:?} is answered with Sent; its result comes as a push");
+        }
     }
 
     #[test]
@@ -903,12 +944,17 @@ pub(crate) mod tests {
     fn pushes() {
         assert_eq!(push(&[0x83]), Push::MessagesWaiting);
         assert_eq!(push(&[0x82, 4, 3, 2, 1, 0x98, 5, 0, 0]), Push::Delivered { ack: 0x01020304, round_trip_ms: 1432 });
-        assert_eq!(push(&[0x85, 1, 1, 2, 3, 4, 5, 6]), Push::LoggedIn { prefix: [1, 2, 3, 4, 5, 6], admin: true });
+        assert_eq!(push(&[0x85, 1, 1, 2, 3, 4, 5, 6]), Push::LoggedIn { prefix: [1, 2, 3, 4, 5, 6], admin: true, role: None });
+        assert_eq!(push(&[0x85, 0, 1, 2, 3, 4, 5, 6, 9, 9, 9, 9, 0x80, 2]), Push::LoggedIn { prefix: [1, 2, 3, 4, 5, 6], admin: false, role: Some(0) });
+        assert_eq!(push(&[0x85, 1, 1, 2, 3, 4, 5, 6, 9, 9, 9, 9, 3, 2]), Push::LoggedIn { prefix: [1, 2, 3, 4, 5, 6], admin: true, role: Some(3) });
+        assert_eq!(push(&[0x87, 0, 1, 2, 3, 4, 5, 6, 0x68, 0x10]), Push::StatusResponse { prefix: [1, 2, 3, 4, 5, 6], data: vec![0x68, 0x10] });
+        assert_eq!(push(&[0x8C, 0, 4, 3, 2, 1, b'v', b'1']), Push::BinaryResponse { tag: 0x01020304, data: b"v1".to_vec() });
         assert_eq!(push(&[0x86, 0, 1, 2, 3, 4, 5, 6]), Push::LoginFailed { prefix: [1, 2, 3, 4, 5, 6] });
         assert_eq!(push(&[0x88, 24, 0xB0, 0x15, 2]), Push::Heard { snr: 6.0, packet: vec![0x15, 2] });
         assert_eq!(push(&[0x8B, 0, 1, 2, 3, 4, 5, 6, 1, 116]), Push::Telemetry { prefix: [1, 2, 3, 4, 5, 6], data: vec![1, 116] });
         assert_eq!(push(&[0x90]), Push::ContactsFull);
         assert_eq!(push(&[0x8E, 1]), Push::Other(0x8E));
+        assert_eq!(decode(&[0x8C, 0, 4, 3]), None, "a code cut short");
         let Push::NewNode(c) = push(&contact_frame(0x8A, [3; 32], kind::ROOM, "Hut", &[])) else { panic!() };
         assert_eq!((c.name.as_str(), c.path.is_known()), ("Hut", false));
         assert_eq!(decode(&[0x80, 1, 2]), None, "a key cut short");

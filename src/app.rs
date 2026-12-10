@@ -8,6 +8,7 @@ use crate::radio::protocol::{error_text, ReceivedMessage, Origin};
 use crate::radio::session::{ContactList, Event, Session};
 use crate::radio::transport::Target;
 use crate::radio::{kind, telemetry, text, Contact, DeviceInfo, Push, Reply, Request, SelfInfo};
+use crate::repeater::{self, Admin, Ask};
 use crate::store::{Settings, Store};
 use crate::util::{self, hex, now};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -64,23 +65,39 @@ pub struct Channel {
     pub secret: [u8; 16],
 }
 
-/// Login state for a room server.
+/// Login state for a room server or repeater.
 #[derive(Default)]
 pub struct Remote {
+    /// Logged in, and whether as an admin.
     pub logged_in: Option<bool>,
+    /// The role its access list gives us (0 guest, 1 read-only, 2 read-write, 3 admin), when its firmware says.
+    pub role: Option<u8>,
     pub busy: Option<&'static str>,
     login_deadline: Option<Instant>,
     pub login_error: Option<String>,
 }
 
 impl Remote {
-    fn expire_login(&mut self, now: Instant) {
+    /// `noun` is what the node is ("room server", "repeater").
+    fn expire_login(&mut self, now: Instant, noun: &str) {
         if self.login_deadline.is_some_and(|deadline| now >= deadline) {
             self.login_deadline = None;
             self.busy = None;
-            self.login_error = Some("No reply from the room server. Check reachability and try again.".into());
+            self.login_error = Some(format!("No reply from the {noun}. Check reachability and try again."));
         }
     }
+}
+
+/// A request to a repeater the companion has sent, whose answer will come as a push. The companion keeps track of one
+/// such request at a time (a login included), so no other is sent until this one is answered or given up.
+struct RemoteWait {
+    pk: [u8; 32],
+    ask: Ask,
+    /// The code the answer carries, for a binary request.
+    tag: u32,
+    /// Where a page of neighbours starts.
+    offset: u16,
+    deadline: Instant,
 }
 
 #[derive(PartialEq, Clone, Debug)]
@@ -109,6 +126,10 @@ enum Purpose {
     NewNode(Box<Contact>),
     /// Removing a contact, by name.
     Removal(String),
+    /// A request to a repeater, and for neighbours the page it asks for.
+    Admin([u8; 32], Ask, u16),
+    /// A command for a repeater's console.
+    Command([u8; 32]),
 }
 
 /// How many times a direct message is sent before it is given up.
@@ -138,6 +159,9 @@ pub struct App {
     confirmed_channels: HashSet<u8>,
     pub chats: HashMap<ChatKey, Chat>,
     pub remotes: HashMap<[u8; 32], Remote>,
+    /// Repeaters being looked after: what each said, and the console commands on their way.
+    pub admins: HashMap<[u8; 32], Admin>,
+    remote_wait: Option<RemoteWait>,
     store: Option<Store>,
     next_id: u64,
     awaiting_ack: Vec<(ChatKey, u64)>,
@@ -211,6 +235,8 @@ impl App {
             confirmed_channels: HashSet::new(),
             chats: HashMap::new(),
             remotes: HashMap::new(),
+            admins: HashMap::new(),
+            remote_wait: None,
             store: None,
             next_id: 1,
             awaiting_ack: Vec::new(),
@@ -266,6 +292,10 @@ impl App {
         self.channel_cache_identity = None;
         self.confirmed_channels.clear();
         self.syncing = false;
+        self.remote_wait = None;
+        for admin in self.admins.values_mut() {
+            admin.stop("Disconnected", now());
+        }
         for purpose in abandoned {
             if let Purpose::Send(key, id) = purpose {
                 self.set_status(key, id, Status::Failed);
@@ -311,16 +341,17 @@ impl App {
     }
 
     /// Send the next request the radio may have now. Messages wait until every channel slot is known, so each can be
-    /// put in its conversation, and only one room login is in progress at a time, so each answer is told apart.
+    /// put in its conversation, and only one login or other request to a remote node is in progress at a time: the
+    /// companion keeps track of one, and would drop the answer to the first.
     fn pump(&mut self) {
         if !self.connected() {
             return;
         }
-        let login_pending = self.remotes.values().any(|r| r.login_deadline.is_some());
+        let remote_pending = self.remote_wait.is_some() || self.remotes.values().any(|r| r.login_deadline.is_some());
         let sync_ready = self.channel_sync_ready();
         let ready = |request: &Request, _: &Purpose| match request {
             Request::NextMessage => sync_ready,
-            Request::Login { .. } => !login_pending,
+            Request::Login { .. } | Request::RemoteStatus(_) | Request::RemoteTelemetry(_) | Request::RemoteBinary { .. } => !remote_pending,
             _ => true,
         };
         let Some((request, purpose)) = self.session.next(ready) else { return };
@@ -346,9 +377,14 @@ impl App {
             self.on_event(event);
         }
         self.check_acks();
-        for remote in self.remotes.values_mut() {
-            remote.expire_login(Instant::now());
+        let instant = Instant::now();
+        let nouns: Vec<([u8; 32], &'static str)> = self.remotes.keys().map(|pk| (*pk, self.node_noun(pk))).collect();
+        for (pk, noun) in nouns {
+            if let Some(remote) = self.remotes.get_mut(&pk) {
+                remote.expire_login(instant, noun);
+            }
         }
+        self.tend_repeaters(instant);
         if self.connected() && self.last_poll.elapsed() > Duration::from_secs(60) {
             self.last_poll = Instant::now();
             self.ask(Request::GetBattery, Purpose::Plain);
@@ -424,6 +460,8 @@ impl App {
                         remote.login_error = Some("Companion did not acknowledge the login command.".into());
                     }
                     (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
+                    (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, "The companion did not answer".into()),
+                    (_, Purpose::Command(pk)) => self.admin(pk).refused("the companion did not answer", now()),
                     _ => {}
                 }
                 self.disconnect();
@@ -501,6 +539,10 @@ impl App {
                 remote.busy = Some("Logging in…");
                 remote.login_deadline = Some(Instant::now() + Duration::from_millis(u64::from(timeout_ms).max(5_000) + 2_000));
             }
+            (Request::RemoteStatus(_) | Request::RemoteTelemetry(_) | Request::RemoteBinary { .. }, Purpose::Admin(pk, ask, offset), Reply::Sent { ack, timeout_ms, .. }) => {
+                self.remote_wait = Some(RemoteWait { pk, ask, tag: ack, offset, deadline: Instant::now() + repeater::answer_wait(timeout_ms) });
+            }
+            (Request::SendText { .. }, Purpose::Command(pk), Reply::Sent { timeout_ms, .. }) => self.admin(pk).sent(timeout_ms, Instant::now()),
             (Request::GetAutoAdd, _, Reply::AutoAdd { config, max_hops }) => self.autoadd = Some((config, max_hops)),
             (Request::GetTuning, _, Reply::Tuning { rx_delay, airtime }) => self.tuning = Some((rx_delay, airtime)),
             (Request::GetFloodScope, _, Reply::FloodScope(scope)) => self.default_scope = Some(scope),
@@ -533,6 +575,8 @@ impl App {
             (_, Purpose::NewNode(c)) => self.heard_not_added(*c),
             (Request::NextMessage, _) => self.syncing = false,
             (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
+            (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, "The companion couldn't send the request".into()),
+            (_, Purpose::Command(pk)) => self.admin(pk).refused("the companion couldn't send it", now()),
             (Request::Login { to, .. }, _) => {
                 let remote = self.remote(*to);
                 remote.busy = None;
@@ -576,6 +620,8 @@ impl App {
             }
             (_, Purpose::Change(label) | Purpose::NodeChange(label)) => self.toast(format!("{label}: {why}")),
             (_, Purpose::Removal(name)) => self.toast(format!("Removing {name}: {why}")),
+            (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, format!("The companion couldn't send the request: {why}")),
+            (_, Purpose::Command(pk)) => self.admin(pk).refused(why, now()),
             (request, Purpose::Plain) => self.toast(format!("{}: {why}", request.name())),
         }
     }
@@ -715,30 +761,64 @@ impl App {
                 self.contacts_dirty = true;
             }
             Push::ContactsFull => self.toast("The radio's contact list is full".into()),
-            Push::LoggedIn { prefix, admin } => {
+            Push::LoggedIn { prefix, admin, role } => {
                 if let Some(pk) = self.contact_by_prefix(&prefix).map(|c| c.pubkey) {
                     let remote = self.remote(pk);
                     remote.logged_in = Some(admin);
+                    remote.role = role;
                     remote.login_deadline = None;
                     remote.login_error = None;
                     remote.busy = None;
                     let name = self.name_of(&pk);
                     self.toast(format!("Logged in to {name}{}", if admin { " (admin)" } else { "" }));
+                    if self.contact(&pk).is_some_and(|c| c.kind == kind::REPEATER) {
+                        self.repeater_logged_in(pk, admin);
+                    }
                 }
             }
             Push::LoginFailed { prefix } => {
                 if let Some(pk) = self.contact_by_prefix(&prefix).map(|c| c.pubkey) {
+                    let noun = self.node_noun(&pk);
                     let remote = self.remote(pk);
                     remote.logged_in = None;
+                    remote.role = None;
                     remote.login_deadline = None;
-                    remote.login_error = Some("Room server rejected login. Check the room password.".into());
+                    remote.login_error = Some(if noun == "repeater" {
+                        "The repeater refused the login. Check the password.".into()
+                    } else {
+                        "Room server rejected login. Check the room password.".into()
+                    });
                     remote.busy = None;
                     self.toast("Login failed – wrong password?".into());
                 }
             }
+            Push::StatusResponse { prefix, data } => match self.remote_wait.take() {
+                Some(w) if w.ask == Ask::Status && w.pk.starts_with(&prefix) => {
+                    let admin = self.admin(w.pk);
+                    match repeater::read_status(&data) {
+                        Some(status) => {
+                            admin.status = Some((now(), status));
+                            admin.answered(Ask::Status);
+                        }
+                        None => admin.ask_failed(Ask::Status, "The repeater's answer could not be read".into()),
+                    }
+                }
+                other => self.remote_wait = other,
+            },
+            Push::BinaryResponse { tag, data } => match self.remote_wait.take() {
+                Some(w) if w.tag == tag => self.on_binary_answer(w, &data),
+                other => self.remote_wait = other,
+            },
             Push::Heard { snr, packet } => self.match_repeat(&packet, snr),
-            // Readings nobody asked for.
-            Push::Telemetry { .. } => {}
+            Push::Telemetry { prefix, data } => match self.remote_wait.take() {
+                Some(w) if w.ask == Ask::Telemetry && w.pk.starts_with(&prefix) => {
+                    let admin = self.admin(w.pk);
+                    admin.telemetry = Some((now(), telemetry::readings(&data)));
+                    admin.answered(Ask::Telemetry);
+                }
+                // Readings nobody asked for.
+                other => self.remote_wait = other,
+            },
             Push::Other(code) => self.note(format!("Unhandled push 0x{code:02x}")),
         }
     }
@@ -760,6 +840,19 @@ impl App {
                     _ => (String::new(), m.text.clone()),
                 };
                 (ChatKey::Channel(ch.secret), author, text)
+            }
+            Origin::Contact(prefix) if self.contact_by_prefix(&prefix).is_some_and(|c| c.kind == kind::REPEATER) => {
+                // A repeater only ever answers console commands.
+                let pk = self.contact_by_prefix(&prefix).expect("checked above").pubkey;
+                let answered = self.admin(pk).reply(&m.text, now());
+                // A change to who may log in, or to its neighbours, is read back so the page shows it.
+                let worked = m.text.trim_start().get(..2).is_some_and(|s| s.eq_ignore_ascii_case("ok"));
+                match answered.as_deref() {
+                    Some(c) if worked && c.starts_with("setperm ") => self.repeater_ask(pk, Ask::Acl),
+                    Some(c) if worked && c.starts_with("neighbor.remove ") => self.repeater_ask(pk, Ask::Neighbours),
+                    _ => {}
+                }
+                return;
             }
             Origin::Contact(prefix) => {
                 let pk = match self.contact_by_prefix(&prefix) {
@@ -950,15 +1043,26 @@ impl App {
         let remote = self.remote(pk);
         remote.busy = Some("Logging in…");
         remote.login_error = None;
+        if self.contact(&pk).is_some_and(|c| c.kind == kind::REPEATER) {
+            let at = self.radio_now();
+            let admin = self.admin(pk);
+            admin.default_password = password == repeater::DEFAULT_PASSWORD;
+            // The login carries the companion's clock; console commands after it must carry a newer time.
+            admin.logged_in_at(at);
+        }
         self.ask(Request::Login { to: pk, password: password.to_string() }, Purpose::Plain);
     }
 
     pub fn logout(&mut self, pk: [u8; 32]) {
         let remote = self.remote(pk);
         remote.logged_in = None;
+        remote.role = None;
         remote.login_deadline = None;
         remote.login_error = None;
         remote.busy = None;
+        if let Some(admin) = self.admins.get_mut(&pk) {
+            admin.stop("Logged out", now());
+        }
         self.ask(Request::Logout(pk), Purpose::Quiet);
     }
 
@@ -1026,6 +1130,220 @@ impl App {
         m.repeats.push((relay.clone(), snr));
         if let Some(st) = &mut self.store {
             st.add_repeat(id, &relay, snr);
+        }
+    }
+
+    // ------------------------------------------------------------ blocking
+
+    /// Whether a message is hidden because its sender is blocked. Our own messages never are.
+    pub fn is_blocked(&self, key: &ChatKey, m: &Message) -> bool {
+        !m.out && (matches!(key, ChatKey::Contact(pk) if self.blocked_keys.contains(pk)) || (!m.author.is_empty() && self.blocked_names.contains(&m.author)))
+    }
+
+    /// Whether a companion is blocked.
+    pub fn is_blocked_contact(&self, pk: &[u8; 32]) -> bool {
+        self.blocked_keys.contains(pk)
+    }
+
+    fn save_blocked(&mut self) -> Result<(), &'static str> {
+        let keys = self.blocked_keys.iter().map(|k| hex(k)).collect::<Vec<_>>().join(",");
+        let names = self.blocked_names.join("\n");
+        self.settings.set("blocked_keys", &keys);
+        self.settings.set("blocked_names", &names);
+        self.settings.save().map_err(|_| "Could not save the blocked list")
+    }
+
+    /// Block a companion or let it through again: its direct messages, and posts under its name in channels and
+    /// rooms, are dropped from now on and hidden from the conversations they are already in.
+    pub fn set_blocked_contact(&mut self, pk: [u8; 32], on: bool) -> Result<(), &'static str> {
+        let name = self.contact(&pk).map(|c| c.name.clone()).or_else(|| self.known.iter().find(|k| k.pubkey == pk).map(|k| k.name.clone()));
+        self.blocked_keys.retain(|k| *k != pk);
+        if on {
+            self.blocked_keys.push(pk);
+        }
+        if let Some(name) = name.filter(|n| !n.is_empty()) {
+            self.blocked_names.retain(|n| *n != name);
+            if on {
+                self.blocked_names.push(name);
+            }
+        }
+        self.save_blocked()?;
+        self.note(format!("{} {}", if on { "Blocked" } else { "Unblocked" }, self.name_of(&pk)));
+        Ok(())
+    }
+
+    /// Block a sender by the name it posts under, or let it through again. Companions on the radio with that name
+    /// are blocked or unblocked with it.
+    pub fn set_blocked_name(&mut self, name: &str, on: bool) -> Result<(), &'static str> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 64 || name.contains(['\n', '\r', '\0']) {
+            return Err("Select a sender");
+        }
+        self.blocked_names.retain(|n| n != name);
+        let keys: Vec<[u8; 32]> = self.contacts.iter().filter(|c| c.kind == kind::COMPANION && c.name == name).map(|c| c.pubkey).collect();
+        self.blocked_keys.retain(|k| !keys.contains(k));
+        if on {
+            self.blocked_names.push(name.to_string());
+            self.blocked_keys.extend(keys);
+        }
+        self.save_blocked()?;
+        self.note(format!("{} {name}", if on { "Blocked" } else { "Unblocked" }));
+        Ok(())
+    }
+
+    // ------------------------------------------------------------ repeaters
+
+    /// What Farscape keeps for a repeater it looks after.
+    pub fn admin(&mut self, pk: [u8; 32]) -> &mut Admin {
+        self.admins.entry(pk).or_default()
+    }
+
+    /// Whether we are logged in to a node as an admin.
+    pub fn is_admin_of(&self, pk: &[u8; 32]) -> bool {
+        self.remotes.get(pk).and_then(|r| r.logged_in) == Some(true)
+    }
+
+    /// What a remote node is, for messages.
+    fn node_noun(&self, pk: &[u8; 32]) -> &'static str {
+        match self.contact(pk).map(|c| c.kind).or_else(|| self.known_kind(pk)) {
+            Some(kind::REPEATER) => "repeater",
+            Some(kind::SENSOR) => "sensor",
+            _ => "room server",
+        }
+    }
+
+    /// The time by the companion's clock as near as known: the host's, or the radio's if it was found to be ahead
+    /// (it can't be set back). Logins carry the companion's time, and a repeater ignores commands older than its login.
+    fn radio_now(&self) -> u32 {
+        let ahead = self.device_clock.map_or(0, |(radio, local)| u64::from(radio).saturating_sub(local));
+        (now() + ahead) as u32
+    }
+
+    /// After logging in to a repeater: read how it is doing, and as an admin its settings for the setup page.
+    fn repeater_logged_in(&mut self, pk: [u8; 32], admin: bool) {
+        let at = self.radio_now();
+        let state = self.admin(pk);
+        state.logged_in_at(at);
+        if !admin {
+            state.default_password = false;
+        }
+        self.repeater_ask(pk, Ask::Status);
+        if admin {
+            for command in repeater::read_commands(false) {
+                self.admin(pk).command(&command);
+            }
+        }
+    }
+
+    /// Ask a repeater for its status, sensor readings, owner details, neighbours or access list. Asking again while
+    /// the answer is on its way does nothing.
+    pub fn repeater_ask(&mut self, pk: [u8; 32], ask: Ask) {
+        if self.admin(pk).asking.contains(&ask) {
+            return;
+        }
+        self.admin(pk).asked(ask);
+        let request = match ask {
+            Ask::Status => Request::RemoteStatus(pk),
+            Ask::Telemetry => Request::RemoteTelemetry(pk),
+            Ask::Owner => Request::RemoteBinary { to: pk, data: repeater::owner_request() },
+            Ask::Acl => Request::RemoteBinary { to: pk, data: repeater::access_list_request() },
+            Ask::Neighbours => return self.ask_neighbours(pk, 0),
+        };
+        self.ask(request, Purpose::Admin(pk, ask, 0));
+    }
+
+    fn ask_neighbours(&mut self, pk: [u8; 32], offset: u16) {
+        let mut nonce = [0u8; 4];
+        if getrandom::fill(&mut nonce).is_err() {
+            nonce = (now() as u32 ^ u32::from(offset)).to_le_bytes();
+        }
+        self.ask(Request::RemoteBinary { to: pk, data: repeater::neighbours_request(offset, nonce) }, Purpose::Admin(pk, Ask::Neighbours, offset));
+    }
+
+    fn on_binary_answer(&mut self, wait: RemoteWait, data: &[u8]) {
+        let at = now();
+        let admin = self.admin(wait.pk);
+        match wait.ask {
+            Ask::Owner => {
+                admin.owner = Some((at, repeater::read_owner(data)));
+                admin.answered(Ask::Owner);
+            }
+            Ask::Acl => {
+                admin.acl = Some((at, repeater::read_access_list(data)));
+                admin.answered(Ask::Acl);
+            }
+            Ask::Neighbours => {
+                if let Some(next) = admin.neighbours_page(wait.offset, data, at) {
+                    self.ask_neighbours(wait.pk, next);
+                }
+            }
+            Ask::Status | Ask::Telemetry => {}
+        }
+    }
+
+    /// Queue a command for a repeater's console. Only an admin's commands are answered.
+    pub fn repeater_command(&mut self, pk: [u8; 32], command: &str) -> Result<(), &'static str> {
+        if !self.is_admin_of(&pk) {
+            return Err("Log in to the repeater as an admin to use its console");
+        }
+        self.admin(pk).command(command);
+        Ok(())
+    }
+
+    /// Read a repeater's settings: the ones setting it up needs, or the rest.
+    pub fn repeater_read_settings(&mut self, pk: [u8; 32], advanced: bool) -> Result<(), &'static str> {
+        if !self.is_admin_of(&pk) {
+            return Err("Log in to the repeater as an admin to read its settings");
+        }
+        let admin = self.admin(pk);
+        admin.advanced_read |= advanced;
+        for command in repeater::read_commands(advanced) {
+            admin.command(&command);
+        }
+        Ok(())
+    }
+
+    /// Change a repeater's settings, each checked first: nothing is sent unless every value can be used.
+    pub fn repeater_change(&mut self, pk: [u8; 32], changes: &[(String, String)]) -> Result<usize, String> {
+        if !self.is_admin_of(&pk) {
+            return Err("Log in to the repeater as an admin to change its settings".into());
+        }
+        let commands = changes.iter().map(|(key, value)| repeater::set_command(key, value).map_err(|why| why.to_string())).collect::<Result<Vec<_>, _>>()?;
+        let admin = self.admin(pk);
+        for command in &commands {
+            admin.command(command);
+        }
+        Ok(commands.len())
+    }
+
+    /// Requests and commands for repeaters: give up on answers that are overdue, and send each repeater its next
+    /// console command once the last is answered.
+    fn tend_repeaters(&mut self, instant: Instant) {
+        if self.remote_wait.as_ref().is_some_and(|w| instant >= w.deadline) {
+            let wait = self.remote_wait.take().expect("checked above");
+            let name = self.name_of(&wait.pk);
+            let console = self.is_admin_of(&wait.pk);
+            let admin = self.admin(wait.pk);
+            admin.ask_failed(wait.ask, format!("No answer from {name}"));
+            // Firmware that can't list its neighbours on request still lists them on its console.
+            if wait.ask == Ask::Neighbours && wait.offset == 0 && console {
+                admin.asked(Ask::Neighbours);
+                admin.command("neighbors");
+            }
+        }
+        let at = now();
+        for admin in self.admins.values_mut() {
+            admin.expire(instant, at);
+        }
+        if !self.connected() {
+            return;
+        }
+        let stamp = self.radio_now();
+        let ready: Vec<[u8; 32]> = self.admins.iter().filter(|(pk, a)| !a.waiting() && a.pending().next().is_some() && self.is_admin_of(pk)).map(|(pk, _)| *pk).collect();
+        for pk in ready {
+            if let Some((timestamp, text)) = self.admin(pk).next_command(stamp, at) {
+                self.ask(Request::SendText { kind: text::COMMAND, attempt: 0, timestamp, to: pk, text }, Purpose::Command(pk));
+            }
         }
     }
 
@@ -1520,7 +1838,7 @@ pub(crate) mod tests {
     fn room_login_without_reply_clears_busy_and_reports_timeout() {
         let now = Instant::now();
         let mut remote = Remote { busy: Some("Logging in…"), login_deadline: Some(now), ..Default::default() };
-        remote.expire_login(now);
+        remote.expire_login(now, "room server");
         assert_eq!(remote.busy, None);
         assert_eq!(remote.login_error.as_deref(), Some("No reply from the room server. Check reachability and try again."));
     }
@@ -2130,5 +2448,162 @@ pub(crate) mod tests {
         app.session.sent(Request::ImportPrivateKey([0xAB; 64]), Purpose::Plain, ANSWER_TIMEOUT);
         app.tick();
         assert!(app.log.iter().all(|(_, line)| !line.contains("hunter2") && !line.contains("171")), "{:?}", app.log);
+    }
+
+    /// A connected app with the repeater `pk` on the radio and nothing waiting to go.
+    fn app_with_repeater(pk: [u8; 32]) -> (App, Receiver<Vec<u8>>) {
+        let (mut app, sent) = connected_app();
+        hear(&mut app, pk, kind::REPEATER, "Hilltop", &[0x5A], true);
+        (app, sent)
+    }
+
+    /// The companion's answer to a remote request: sent, with this code, expecting an answer within 3 s.
+    fn sent_reply(tag: [u8; 4]) -> Vec<u8> {
+        [&[6u8, 0][..], &tag, &3000u32.to_le_bytes()].concat()
+    }
+
+    /// Log in to the repeater: the login goes out and the repeater accepts it, as an admin or a guest.
+    fn log_in(app: &mut App, sent: &Receiver<Vec<u8>>, pk: [u8; 32], password: &str, admin: bool) {
+        app.login(pk, password);
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::Login { to: pk, password: password.into() }.encode());
+        app.receive(&sent_reply([0x22; 4]));
+        app.receive(&[&[0x85, u8::from(admin)][..], &pk[..6], &[0x22; 4], &[if admin { 3 } else { 0 }, 2]].concat());
+    }
+
+    /// A message from a contact, as the radio hands it over.
+    fn message_from(pk: [u8; 32], kind: u8, text: &str) -> Vec<u8> {
+        [&[16u8, 20, 0, 0][..], &pk[..6], &[0xFF, kind], &1000u32.to_le_bytes(), text.as_bytes()].concat()
+    }
+
+    #[test]
+    fn requests_to_repeaters_go_one_at_a_time_and_their_answers_are_kept() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        app.repeater_ask(pk, Ask::Status);
+        app.repeater_ask(pk, Ask::Owner);
+        app.repeater_ask(pk, Ask::Status);
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::RemoteStatus(pk).encode());
+        app.receive(&sent_reply([1, 2, 3, 4]));
+        app.pump();
+        assert!(sent.try_recv().is_err(), "the companion keeps track of one request at a time");
+        let mut status = vec![0x87, 0];
+        status.extend(&pk[..6]);
+        status.extend(4105u16.to_le_bytes());
+        status.extend([0; 38]);
+        app.receive(&status);
+        assert_eq!(app.admins[&pk].status.as_ref().map(|s| s.1.battery_mv), Some(4105));
+        assert!(!app.admins[&pk].asking.contains(&Ask::Status));
+        app.pump();
+        let owner = sent.try_recv().unwrap();
+        assert_eq!((owner[0], &owner[33..]), (50, &[7u8][..]), "then the owner details, once");
+        app.receive(&sent_reply([9, 8, 7, 6]));
+        app.receive(&[&[0x8C, 0, 1, 1, 1, 1][..], b"other answer"].concat());
+        assert!(app.admins[&pk].owner.is_none(), "an answer with another code is not this one");
+        app.receive(&[&[0x8C, 0, 9, 8, 7, 6][..], b"v1.19.0\nHilltop\nG7XYZ"].concat());
+        assert_eq!(app.admins[&pk].owner.as_ref().map(|o| o.1.info.as_str()), Some("G7XYZ"));
+        app.pump();
+        assert!(sent.try_recv().is_err(), "nothing else was asked");
+    }
+
+    #[test]
+    fn a_login_holds_repeater_requests_until_it_is_answered() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        app.login(pk, "hello");
+        app.repeater_ask(pk, Ask::Telemetry);
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap()[0], 26);
+        app.receive(&sent_reply([0x22; 4]));
+        app.pump();
+        assert!(sent.try_recv().is_err(), "the login is still waiting for the repeater");
+        app.receive(&[&[0x85, 0][..], &pk[..6]].concat());
+        assert_eq!((app.remotes[&pk].logged_in, app.remotes[&pk].role), (Some(false), None), "a guest, by older firmware");
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::RemoteTelemetry(pk).encode());
+    }
+
+    #[test]
+    fn an_admin_login_reads_the_repeater_and_its_console_answers_stay_out_of_the_chats() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        assert!(app.repeater_command(pk, "ver").is_err(), "not logged in");
+        log_in(&mut app, &sent, pk, "password", true);
+        assert_eq!(app.remotes[&pk].role, Some(3));
+        assert!(app.admins[&pk].default_password, "still the password it shipped with");
+        assert!(app.admins[&pk].asking.contains(&Ask::Status));
+        assert_eq!(app.admins[&pk].pending().next(), Some("ver"), "then its settings, starting with the firmware");
+        app.tend_repeaters(Instant::now());
+        let command = queued_commands(&app).into_iter().find(|r| matches!(r, Request::SendText { .. })).expect("a console command");
+        let Request::SendText { kind, timestamp, to, text, .. } = command else { unreachable!() };
+        assert_eq!((kind, to, text.as_str()), (text::COMMAND, pk, "ver"));
+        assert!(timestamp > now() as u32, "newer than the login, or the repeater takes it for the login again");
+        app.tend_repeaters(Instant::now());
+        assert_eq!(queued_commands(&app).iter().filter(|r| matches!(r, Request::SendText { .. })).count(), 1, "one command at a time");
+        app.sent(Request::NextMessage, Purpose::Plain);
+        app.receive(&message_from(pk, text::COMMAND, "v1.19.0 (Build: 3 Dec 2026)"));
+        assert_eq!(app.admins[&pk].readings["ver"].value.as_deref(), Some("v1.19.0 (Build: 3 Dec 2026)"));
+        assert!(!app.chats.contains_key(&ChatKey::Contact(pk)), "a repeater has no chat");
+        assert_eq!(app.admins[&pk].pending().next(), Some("clock"));
+    }
+
+    #[test]
+    fn a_guest_reads_only_the_status_and_has_no_console() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        log_in(&mut app, &sent, pk, "", false);
+        assert_eq!((app.remotes[&pk].logged_in, app.remotes[&pk].role), (Some(false), Some(0)));
+        assert_eq!(app.admins[&pk].pending().count(), 0);
+        assert!(app.repeater_command(pk, "get name").is_err());
+        assert!(app.repeater_read_settings(pk, false).is_err());
+        assert!(app.repeater_change(pk, &[("name".into(), "X".into())]).is_err());
+    }
+
+    #[test]
+    fn repeater_settings_are_all_checked_before_any_is_sent() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        log_in(&mut app, &sent, pk, "password", true);
+        let before = app.admins[&pk].pending().count();
+        let bad = [("name".to_string(), "Hilltop".to_string()), ("radio".into(), "869.525,250,13,5".into())];
+        assert_eq!(app.repeater_change(pk, &bad), Err("Spreading factor is 5 to 12".into()));
+        assert_eq!(app.admins[&pk].pending().count(), before, "nothing queued");
+        let good = [("name".to_string(), "Hilltop".to_string()), ("password".into(), "s3cret".into())];
+        assert_eq!(app.repeater_change(pk, &good), Ok(2));
+        assert_eq!(app.admins[&pk].pending().skip(before).collect::<Vec<_>>(), ["set name Hilltop", "password s3cret"]);
+    }
+
+    #[test]
+    fn neighbours_are_listed_on_the_console_when_the_request_goes_unanswered() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        log_in(&mut app, &sent, pk, "password", true);
+        app.admin(pk).stop("test", 0);
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::RemoteStatus(pk).encode());
+        app.receive(&sent_reply([4; 4]));
+        app.tend_repeaters(Instant::now() + Duration::from_secs(60));
+        assert_eq!(app.admins[&pk].failed, [(Ask::Status, "No answer from Hilltop".to_string())]);
+        app.repeater_ask(pk, Ask::Neighbours);
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap()[33..36], [6, 0, 255]);
+        app.receive(&sent_reply([5; 4]));
+        app.tend_repeaters(Instant::now() + Duration::from_secs(60));
+        assert!(app.remote_wait.is_none());
+        let admin = &app.admins[&pk];
+        assert_eq!((admin.pending().next(), admin.asking.contains(&Ask::Neighbours)), (Some("neighbors"), true));
+    }
+
+    #[test]
+    fn dropping_the_link_drops_what_repeaters_were_waiting_for() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        log_in(&mut app, &sent, pk, "password", true);
+        app.repeater_ask(pk, Ask::Acl);
+        app.disconnect();
+        let admin = &app.admins[&pk];
+        assert_eq!((admin.pending().count(), admin.asking.len()), (0, 0));
+        assert!(app.remote_wait.is_none() && app.remotes.is_empty());
     }
 }

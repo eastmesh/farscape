@@ -65,6 +65,49 @@ if BUSY:
     queue[0] = chan_msg(0, b'Gary: Good morning mesh!', ts=now - 1700)  # keep the opening message inside the first half hour
     queue.sort(key=lambda f: struct.unpack('<I', f[7:11] if f[0] == 17 else f[12:16])[0])
 
+# Hilltop Repeater (key 0x22) answers logins and its console: admin password "password", guest password blank.
+REPEATER = {'name': 'Hilltop Repeater', 'radio': '869.525,250.0,11,5', 'tx': '22', 'repeat': 'on', 'lat': '51.5', 'lon': '-0.12',
+            'owner.info': '', 'guest.password': '', 'advert.interval': '0', 'flood.advert.interval': '12', 'flood.max': '64',
+            'allow.read.only': 'off', 'advert.loc': 'none', 'af': '1.0', 'rxdelay': '0.0', 'txdelay': '0.5', 'direct.txdelay': '0.2',
+            'int.thresh': '14', 'agc.reset.interval': '0', 'multi.acks': '0', 'loop.detect': 'off', 'path.hash.mode': '0'}
+REPEATER_ADMIN = {'password': 'password', 'clock_offset': -600}
+REPEATER_ACL = [(ME[:6], 3), (key(0x11)[:6], 1)]
+REPEATER_NEIGHBOURS = [(key(0x55)[:6], 120, 7), (key(0x66)[:6], 900, 2), (key(0x77)[:6], 3600, -4)]
+def repeater_clock():
+    t = time.gmtime(time.time() + REPEATER_ADMIN['clock_offset'])
+    return '%02d:%02d - %d/%d/%d UTC' % (t.tm_hour, t.tm_min, t.tm_mday, t.tm_mon, t.tm_year)
+def repeater_cli(cmd):
+    """The repeater's answer to a console command, or None for one it doesn't answer (reboot)."""
+    if cmd == 'reboot': return None
+    if cmd == 'ver': return 'v1.18.0 (Build: 1 Nov 2026)'
+    if cmd == 'board': return 'Simulated Heltec V3'
+    if cmd == 'clock sync': REPEATER_ADMIN['clock_offset'] = 0; return 'OK - clock set: ' + repeater_clock()
+    if cmd == 'clock': return repeater_clock()
+    if cmd == 'neighbors': return '\n'.join('%s:%d:%d' % (k[:4].hex().upper(), s, snr * 4) for k, s, snr in REPEATER_NEIGHBOURS) or '-none-'
+    if cmd == 'advert': return 'OK - Advert sent'
+    if cmd == 'advert.zerohop': return 'OK - zerohop advert sent'
+    if cmd == 'clear stats': return '(OK - stats reset)'
+    if cmd.startswith('password '):
+        REPEATER_ADMIN['password'] = cmd[9:]; return 'password now: ' + cmd[9:]
+    if cmd.startswith('neighbor.remove '):
+        pre = bytes.fromhex(cmd[16:]); REPEATER_NEIGHBOURS[:] = [n for n in REPEATER_NEIGHBOURS if not n[0].startswith(pre)]; return 'OK'
+    if cmd.startswith('setperm '):
+        try: hexkey, perm = cmd[8:].split(' '); pk = bytes.fromhex(hexkey); perm = int(perm)
+        except ValueError: return 'Err - bad params'
+        REPEATER_ACL[:] = [e for e in REPEATER_ACL if not pk.startswith(e[0])]
+        if perm & 3: REPEATER_ACL.append((pk[:6], perm))
+        return 'OK'
+    if cmd.startswith('get '):
+        k = cmd[4:]
+        return '> ' + REPEATER[k] if k in REPEATER else '??: ' + k
+    if cmd.startswith('set '):
+        k, _, v = cmd[4:].partition(' ')
+        if k not in REPEATER: return 'unknown config: ' + k
+        if k == 'tx' and int(float(v)) > 30: return 'Error: max 30'
+        REPEATER[k] = v
+        return 'OK - reboot to apply' if k == 'radio' else 'OK'
+    return 'Unknown command'
+
 def contact_frame(code, c):
     pk, typ, flags, plen, path, name = c
     return bytes([code]) + pk + bytes([typ, flags, plen]) + path.ljust(64, b'\0') + name.ljust(32, b'\0') + \
@@ -102,6 +145,13 @@ def handle(f):
         send(queue.pop(0) if queue else bytes([10]))
     elif c == 20:
         send(bytes([12]) + struct.pack('<HII', 4012, 96, 2048))
+    elif c == 2 and f[1] == 1 and f[7:13] == key(0x22)[:6]:  # a console command for the repeater: answered, never acked
+        send(bytes([6, 0]) + struct.pack('<II', 0, 2500))
+        answer = repeater_cli(f[13:].decode('utf-8', 'replace'))
+        if answer is not None:
+            def deliver(answer=answer):
+                queue.append(dm(key(0x22), answer.encode(), txt=1, ts=int(time.time()), hops=2)); return bytes([0x83])
+            later(1.2, deliver)
     elif c == 2:
         send(bytes([6, 0]) + struct.pack('<II', 0x11223344 + f[2], 2500))
         if f[2] >= 1 or f[7:13] != key(0x44)[:6]:  # Bob only answers on the retry
@@ -110,8 +160,13 @@ def handle(f):
         send(bytes([0]))
     elif c == 26:
         send(bytes([6, 1]) + f[1:5] + struct.pack('<I', 4000))
-        ok = f[33:] == b'secret'
-        later(1.0, (bytes([0x85, 1]) if ok else bytes([0x86, 0])) + f[1:7])
+        if f[1:33] == key(0x22):
+            pw = f[33:].decode('utf-8', 'replace')
+            role = 3 if pw == REPEATER_ADMIN['password'] else 0 if pw == REPEATER['guest.password'] else None
+            later(1.5, bytes([0x85, int(role == 3)]) + f[1:7] + bytes([1, 2, 3, 4, role, 2]) if role is not None else bytes([0x86, 0]) + f[1:7])
+        else:
+            ok = f[33:] == b'secret'
+            later(1.0, (bytes([0x85, 1]) if ok else bytes([0x86, 0])) + f[1:7])
     elif c == 27:
         send(bytes([6, 0, 1, 2, 3, 4]) + struct.pack('<I', 3000))
         later(1.0, bytes([0x87, 0]) + f[1:7] + struct.pack('<HHhhIIIIIIIIHhHHII', 4105, 0, -112, -87, 5321, 1210, 3600, 86400 * 3 + 7200, 900, 310, 4000, 1300, 2, -22, 12, 340, 7200, 3))
@@ -143,14 +198,18 @@ def handle(f):
         send(bytes([9]) + struct.pack('<I', int(time.time()) - 42))
     elif c == 42:  # advert path for any contact: via 5a
         send(bytes([22]) + struct.pack('<I', now - 900) + bytes([1, 0x5A]))
-    elif c == 50:  # binary request: neighbours (6) or owner info (7)
+    elif c == 50:  # binary request: access list (5), neighbours (6) or owner info (7)
         tag = bytes([9, 8, 7, 6])
         send(bytes([6, 0]) + tag + struct.pack('<I', 3000))
-        if f[33] == 6:
-            body = struct.pack('<HH', 3, 2) + key(0x22)[:4] + struct.pack('<I', 120) + bytes([28]) + \
-                key(0x55)[:4] + struct.pack('<I', 3600) + bytes([(-14) & 0xFF])
+        if f[33] == 5:
+            body = b''.join(p + bytes([perm]) for p, perm in REPEATER_ACL)
+        elif f[33] == 6:  # two to a page, from the offset asked for
+            offset, prefix_len = struct.unpack('<H', f[36:38])[0], f[39]
+            page = REPEATER_NEIGHBOURS[offset:offset + 2]
+            body = struct.pack('<HH', len(REPEATER_NEIGHBOURS), len(page)) + b''.join(
+                k[:prefix_len] + struct.pack('<I', secs) + bytes([(snr * 4) & 0xFF]) for k, secs, snr in page)
         else:
-            body = b'v1.18.0\nHilltop Repeater\nG7XYZ, hilltop mast'
+            body = ('v1.18.0\n%s\n%s' % (REPEATER['name'], REPEATER['owner.info'] or 'G7XYZ, hilltop mast')).encode()
         later(1.0, bytes([0x8C, 0]) + tag + body)
     else:
         send(bytes([0]))
@@ -176,7 +235,7 @@ while True:
             handle(f)
     t = time.time()
     for p in [p for p in pending if p[0] <= t]:
-        pending.remove(p); send(p[1])
+        pending.remove(p); send(p[1]() if callable(p[1]) else p[1])
     if not tickled and t - start > 12:
         tickled = True
         queue.append(dm(key(0x33), b'Welcome to the village room', txt=2, extra=key(0x44)[:4], ts=now - 30, hops=1))

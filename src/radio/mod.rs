@@ -7,6 +7,6 @@ pub mod protocol;
 pub mod session;
 pub mod telemetry;
 pub mod transport;
-mod wire;
+pub(crate) mod wire;
 
 pub use protocol::{kind, text, Contact, DeviceInfo, Push, Reply, Request, SelfInfo};

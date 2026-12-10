@@ -8,6 +8,7 @@ mod eink;
 mod kindle;
 mod lite;
 mod radio;
+mod repeater;
 mod store;
 mod themes;
 mod updater;

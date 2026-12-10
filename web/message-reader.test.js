@@ -86,7 +86,7 @@ test('pressing and holding a timeline message enlarges it into a large swipeable
  assert.match(app,/\$\('messageZoomBubble'\)\.addEventListener\('dblclick',[^\n]*showMessageZoomActions\(\);\}\);/,'inside the enlarged view, double-click opens the actions');
  assert.match(html,/\.message-zoom-bubble\{[^}]*padding:8px 14px/,'tighter padding');
  assert.doesNotMatch(html+app,/messageActionEnlarge/,'the actions bubble has no Enlarge button');
- assert.match(app,/const buttons=\[\.\.\.\(canRetryMessage\(message\)\?\[messageActionRetry\]:\[\]\),messageActionCopy,messageActionReply,messageActionFavorite,\.\.\.\(title\(message\[0\]\)\?\[messageActionOpen\]:\[\]\)\];/);
+ assert.match(app,/const buttons=\[\.\.\.\(canRetryMessage\(message\)\?\[messageActionRetry\]:\[\]\),messageActionCopy,messageActionReply,messageActionFavorite,\.\.\.\(messageBlockTarget\(message\)\?\[messageActionBlock\]:\[\]\),\.\.\.\(title\(message\[0\]\)\?\[messageActionOpen\]:\[\]\)\];/);
  const nav=app.slice(app.indexOf('function navigateMessageZoom('),app.indexOf('function closeMessageZoom('));
  assert.match(nav,/readerAdjacentMessage\(data,zoomMessage,direction\)/);
  assert.match(html,/\.message-zoom-bubble p\{[^}]*font-size:clamp\(/);

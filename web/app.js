@@ -853,6 +853,7 @@ function restoreLastChat(){
   if(id!==null){activeChannel=id;lastChatPending=false;}
 }
 function openConversation(id) {
+  window.repeaterAdmin?.close?.();
   activeChannel=id;
   lastChatPending=false;
   if(live)rememberLastChat(localStorage,id,channelPreferenceIds.get(id)||contactPreferenceIds.get(id)||null);
@@ -3047,6 +3048,7 @@ function openChatRowMenu(target){
   $('chatRowMenuTitle').textContent=target.name;
   const noun=target.kind==='channel'?'channel':target.kind==='room'?'room':'contact';
   $('chatRowMenuRemove').textContent=`Remove ${noun}`;$('chatRowMenuRemove').hidden=!conversationOnRadio(target);
+  $('chatRowMenuBlock').hidden=!live || target.kind!=='dm';
   $('chatRowMenu').showModal();$('chatRowMenuCancel').focus();
 }
 function runChatRowMenu(task){
@@ -3055,6 +3057,11 @@ function runChatRowMenu(task){
 }
 $('chatRowMenuHistory').onclick=()=>runChatRowMenu(deleteConversationHistory);
 $('chatRowMenuRemove').onclick=()=>runChatRowMenu(target=>removeConversation(target));
+$('chatRowMenuBlock').onclick=()=>runChatRowMenu(async target=>{
+  if(!await confirmBlock({name:target.name,companion:true}))return;
+  await action('block',{destination:target.id,blocked:true});
+  contactsSignature='';loadSideDevices(true);refresh();
+});
 $('chatRowMenuCancel').onclick=()=>$('chatRowMenu').close();
 $('chatRowMenu').addEventListener('close',()=>{chatRowMenuTarget=null;});
 $('channelSettingsColor').addEventListener('input',()=>{
@@ -3211,7 +3218,24 @@ window.addEventListener('resize',()=>positionRulerClock());
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>positionRulerClock()).observe($('board'));
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
-const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionRetry=$('messageActionRetry'),messageActionOpen=$('messageActionOpen');
+const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionRetry=$('messageActionRetry'),messageActionOpen=$('messageActionOpen'),messageActionBlock=$('messageActionBlock');
+// Who a message's Block button blocks: a direct message's companion, or the name a channel or room post was sent
+// under. Never yourself.
+function messageBlockTarget(message){
+  if(!live || !message || isOutgoingMessage(message))return null;
+  const contact=contacts.get(message[0]);
+  if(contact && (contact.kind||'dm')==='dm')return {destination:message[0],name:contact.name,companion:true};
+  const author=String(message[2]??'').trim();
+  if(!author || author==='me' || author==='You' || author===lastState?.radio?.name)return null;
+  return {name:author,companion:false};
+}
+async function blockMessageSender(message){
+  const target=messageBlockTarget(message);if(!target)return;
+  if(!await confirmBlock(target))return;
+  try{await action('block',target.companion?{destination:target.destination,blocked:true}:{name:target.name,blocked:true});}
+  catch(error){const notice=$('demoNotice');notice.textContent=`Unable to block ${target.name}: ${error.message||error}`;notice.hidden=false;return;}
+  contactsSignature='';loadSideDevices(true);refresh();
+}
 const timelineReplyDrafts=new Map(),messageActionsHome=$('messageActionsBubble').parentElement;
 // A failed outgoing message (direct, room or channel) can be sent again. The radio server sends it afresh and drops
 // the failed copy, so it moves to the present instead of appearing twice.
@@ -3288,7 +3312,7 @@ function showMessageActionsBubble(message,clip){
   if(bubble.parentElement!==host)host.append(bubble);
   bubble.style.cssText='';
   const invite=/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''));
-  const buttons=[...(canRetryMessage(message)?[messageActionRetry]:[]),messageActionCopy,messageActionReply,messageActionFavorite,...(title(message[0])?[messageActionOpen]:[])];
+  const buttons=[...(canRetryMessage(message)?[messageActionRetry]:[]),messageActionCopy,messageActionReply,messageActionFavorite,...(messageBlockTarget(message)?[messageActionBlock]:[]),...(title(message[0])?[messageActionOpen]:[])];
   bubble.classList.toggle('has-invite',invite); // a class rather than :has(), which Safari before 15.4 drops
   if(invite){
     const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
@@ -3310,6 +3334,7 @@ function showMessageActionsBubble(message,clip){
 messageActionOpen.onclick=()=>{const message=actionBubbleMessage;closeMessageActionsBubble();if(!message)return;if(mode==='chat')showMessageOnTimeline(message);else showMessageInChat(message);};
 function showMessageInChat(message){
   const id=message[0];activeChannel=id;lastChatPending=false;
+  window.repeaterAdmin?.close?.();
   if(live)rememberLastChat(localStorage,id,channelPreferenceIds.get(id)||contactPreferenceIds.get(id)||null);
   view('chat');
   const item=chatMessageArticle(message),log=$('messages');if(!item)return;
@@ -3337,6 +3362,7 @@ function revealSelectedClip(){
   if(right>left && (at.left<left || at.left>right-24))board.scrollLeft+=at.left-(left+Math.max(0,(right-left-at.width)/2));
 }
 messageActionRetry.onclick=()=>{const message=actionBubbleMessage;closeMessageActionsBubble();if(message)retryMessage(message);};
+messageActionBlock.onclick=()=>{const message=actionBubbleMessage;closeMessageActionsBubble();if(message)blockMessageSender(message);};
 messageActionFavorite.onclick=()=>{
   if(!actionBubbleMessage)return;
   const message=actionBubbleMessage;toggleFavoriteMessage(message);
@@ -4557,6 +4583,8 @@ function contactRow(c,heard){
     li.append(selectBox(heardSelection,c.key,c.name,li),main,actions);return li;
   }
   const star=contactButton(c.favourite?'★':'☆',()=>contactAction('contact-favourite',{key:c.key,favourite:!c.favourite},''),'Favourite: the radio keeps favourites when it replaces old contacts');
+  if(c.blocked)details.textContent+=' · blocked';
+  if(c.type==='repeater')actions.append(contactButton('Manage',()=>{$('radio').close();if(mode!=='chat')view('chat');window.repeaterAdmin?.open(c);},'Log in to this repeater and set it up'));
   star.className='contact-favourite';star.setAttribute('aria-pressed',String(c.favourite));star.setAttribute('aria-label',`Favourite ${c.name}`);
   if(Number.isInteger(c.id))actions.append(contactButton('Show on timeline',()=>{$('radio').close();if(mode!=='timeline')view('timeline');showConversationTrack(c.id);}));
   if(c.hops!==null)actions.append(contactButton('Reset route',()=>contactAction('contact-reset-path',{key:c.key},`Resetting the route to ${c.name}…`),'Forget the learned route; the next message floods to find a new one'));
@@ -4564,11 +4592,32 @@ function contactRow(c,heard){
     if(await confirmRemoval({title:`Delete the messages with ${c.name}?`,text:`The ${messageCount(c.messages)} stored for ${c.name} ${isOrAre(c.messages)} deleted from Farscape, for every browser. ${c.name} stays a contact. This cannot be undone.`,action:'Delete history'}))
       contactAction('clear-history',{key:c.key,confirm:'CLEAR'},`Deleting the messages with ${c.name}…`);
   },`Delete the ${messageCount(c.messages)} stored for this conversation`));
+  if(c.type==='companion')actions.append(c.blocked
+    ?contactButton('Unblock',()=>contactAction('block',{key:c.key,blocked:false},`Unblocking ${c.name}…`),'Show its messages again')
+    :contactButton('Block',async()=>{if(await confirmBlock({name:c.name,companion:true}))contactAction('block',{key:c.key,blocked:true},`Blocking ${c.name}…`);},'Hide and ignore its messages'));
   actions.append(contactButton('Remove',async()=>{
     const answer=await confirmRemoval({title:`Remove ${c.name}?`,text:`${c.name} is removed from the radio's contacts. It can be added again when it next advertises.`,history:c.messages?`Also delete the ${messageCount(c.messages)} stored for ${c.name}`:null});
     if(answer)contactAction('contact-delete',{key:c.key,confirm:'REMOVE',clearHistory:answer.clearHistory},`Removing ${c.name}…`);
   }));
   li.append(selectBox(contactSelection,c.key,c.name,li),star,main,actions);return li;
+}
+// Asks before blocking a companion (by its key and name) or a sender (by the name it posts under).
+function confirmBlock({name,companion}){
+  return confirmRemoval({title:`Block ${name}?`,action:'Block',
+    text:companion?`Direct messages from ${name}, and posts under that name in channels and rooms, are hidden and new ones ignored. Unblock it in Settings → Contacts.`
+      :`Posts under the name “${name}” in channels and rooms are hidden and new ones ignored, and a companion of that name is blocked too. Unblock it in Settings → Contacts.`});
+}
+// Settings → Contacts → Blocked: each blocked companion, then each name blocked by itself, to unblock.
+function blockedRows(blocked){
+  const keys=blocked?.keys||[],names=(blocked?.names||[]).filter(n=>!keys.some(k=>k.name===n));
+  const row=(label,detail,fields)=>{
+    const li=document.createElement('li'),main=document.createElement('div'),name=document.createElement('strong'),details=document.createElement('small'),actions=document.createElement('div');
+    li.className='contact-row';main.className='contact-main';actions.className='contact-actions';
+    name.textContent=label;details.textContent=detail;main.append(name,details);
+    actions.append(contactButton('Unblock',()=>contactAction('block',{...fields,blocked:false},`Unblocking ${label}…`),'Show these messages again'));
+    li.append(main,actions);return li;
+  };
+  return keys.map(k=>row(k.name||k.key.slice(0,8),`Companion · key ${k.key.slice(0,8)}`,{key:k.key})).concat(names.map(n=>row(n,'Sender name in channels and rooms',{name:n})));
 }
 // Contacts the radio no longer has. Farscape keeps a record of every contact the radio has had, so one the radio
 // dropped to make room (or you removed) can be added back with its name and type, messages or not.
@@ -4637,6 +4686,10 @@ function renderContacts(){
   $('contactsRemovedTitle').textContent=`Removed from the radio (${removed.length})`;
   $('contactsRemovedRestoreAll').hidden=removed.length<2;$('contactsRemovedRestoreAll').disabled=!data.connected;
   $('contactsRemovedList').replaceChildren(...removed.map(removedRow));
+  const blocked=blockedRows(data.blocked);
+  $('contactsBlocked').hidden=!blocked.length;
+  $('contactsBlockedTitle').textContent=`Blocked (${blocked.length})`;
+  $('contactsBlockedList').replaceChildren(...blocked);
   $('contactsHistories').hidden=!histories.length;
   $('contactsHistoriesTitle').textContent=`History of removed conversations (${histories.length})`;
   $('contactsHistoriesList').replaceChildren(...histories.map(historyRow));
@@ -4717,8 +4770,9 @@ const CHAT_SIDE_PANEL_MEDIA='(min-width:700px) and (min-height:501px)';
 const CHAT_SIDE_COLLAPSED_KEY='farscape.chat-side-collapsed.v1';
 const CHAT_SIDE_HIDDEN_STORAGE='farscape.chat-side-hidden.v1',CHAT_SIDE_SORT_STORAGE='farscape.chat-side-sort.v1';
 // The panel's sections, in order. The filter box turns each on or off.
-const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','DMs'],['rooms','Rooms']];
-// Repeaters and sensors cannot be chatted with, so Chat does not list them; Settings → Contacts does.
+const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','DMs'],['rooms','Rooms'],['repeaters','Repeaters']];
+// Repeaters come last: choosing one opens its admin panel (repeater-admin.js) in place of the conversation. Sensors
+// cannot be chatted with or managed here, so Chat does not list them; Settings → Contacts does.
 const CHAT_SIDE_SORTS=['activity','name','heard'];
 const chatSidePanelQuery=typeof window!=='undefined' && window.matchMedia ? window.matchMedia(CHAT_SIDE_PANEL_MEDIA) : null;
 let sideDevices=null,sideDevicesAt=0,sideDevicesLoading=false,chatSideSignature='';
@@ -4763,7 +4817,10 @@ function sideDeviceList(){
   return [...contacts.values()].map(c=>({key:'',name:c.name,type:c.kind==='room'?'room':'companion',id:c.id,hops:null,lastAdvert:0}));
 }
 // Which panel section a device belongs in.
-function sideDeviceSection(d){return d.type==='companion'?'companions':d.type==='room'?'rooms':'others';}
+function sideDeviceSection(d){return d.type==='companion'?'companions':d.type==='room'?'rooms':d.type==='repeater'?'repeaters':'others';}
+// The repeater whose admin panel is open, if one is.
+function repeaterAdminKey(){return window.repeaterAdmin?.key?.()||null;}
+function repeaterLoginText(login){return login==='admin'?'logged in':login==='guest'?'logged in as guest':login==='pending'?'logging in…':'';}
 function sideDeviceFreshness(seconds){
   if(!seconds)return 'never';
   const age=Date.now()/1000-seconds;
@@ -4896,7 +4953,7 @@ function renderChatSidePanel(){
   // Every chat, with its newest message, for the recent list, the groups and the sort.
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
   const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
-    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),emoji:trackChosenEmoji(kindOf(entry),entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel,
+    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),emoji:trackChosenEmoji(kindOf(entry),entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel && !repeaterAdminKey(),
     sub,onclick:()=>{openConversation(entry.id);closeChatPicker();},onhold:()=>openChatRowMenu({kind:kindOf(entry),id:entry.id,name:entry.name})});
   const sections=[];
   for(const [id,label] of CHAT_SIDE_SECTIONS){
@@ -4922,12 +4979,16 @@ function renderChatSidePanel(){
       const items=sortSideItems([...chats.values()].filter(item=>item.entry.kind==='channel' && match(item.entry.name)).map(item=>({...item,name:item.entry.name})),chatSideSort);
       sections.push(sideSection(id,label,items.map(item=>chatRow('channel',item,'')),query?'No channels match.':'No channels yet.'));
     } else {
-      const devices=sideDeviceList().filter(d=>sideDeviceSection(d)===id && match(d.name,CONTACT_TYPES[d.type]));
+      // Blocked companions are left out; Settings → Contacts lists them, to unblock.
+      const devices=sideDeviceList().filter(d=>!d.blocked && sideDeviceSection(d)===id && match(d.name,CONTACT_TYPES[d.type]));
       const items=sortSideItems(devices.map(d=>({device:d,name:d.name||d.key.slice(0,8),heard:d.lastAdvert||-Infinity,time:Number.isInteger(d.id)&&contacts.has(d.id)?newestTime(d.id):-Infinity})),chatSideSort);
       const rows=items.map(({device:d,name})=>{
+        if(d.type==='repeater' && d.key)return sideRow(`device:${d.key}`,{name,sub:[sideDeviceDetails(d),repeaterLoginText(d.login)].filter(Boolean).join(' · '),freshness:sideDeviceFreshness(d.lastAdvert),
+          pressed:d.key===repeaterAdminKey(),hint:`Log in to ${name} and manage it`,onclick:()=>{closeChatPicker();window.repeaterAdmin?.open(d);},
+          onhold:()=>{closeChatPicker();openDeviceInContacts(d);}});
         const chattable=Number.isInteger(d.id) && contacts.has(d.id),kind=contacts.get(d.id)?.kind||'dm';
         return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
-          color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel,unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),emoji:chattable?trackChosenEmoji(kind,d.id):'',
+          color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel && !repeaterAdminKey(),unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),emoji:chattable?trackChosenEmoji(kind,d.id):'',
           hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
           onclick:chattable?()=>{openConversation(d.id);closeChatPicker();}:()=>{closeChatPicker();openDeviceInContacts(d);},
           onhold:chattable?()=>openChatRowMenu({kind,id:d.id,name}):null});
@@ -4976,7 +5037,8 @@ renderChatSide=renderChatSidePanel;renderChatSidePanel();
 // The glows are fixed to the window and placed over that free space each time, so they never cover the chat itself.
 const CHAT_GLOW_MIN_WIDTH=24;
 function chatGlowArea(){
-  const chat=$('chat'),conversation=chat.querySelector('.conversation'),side=$('chatSidebar');
+  // The conversation, or the repeater admin panel in its place.
+  const chat=$('chat'),side=$('chatSidebar'),conversation=[chat.querySelector('.conversation'),$('repeaterAdmin')].find(el=>el && !el.hidden);
   if(chat.hidden || !conversation)return null;
   const first=side && side.getClientRects().length && getComputedStyle(side).display!=='none' ? side : conversation;
   const area=chat.getBoundingClientRect(),width=document.documentElement.clientWidth,gap=8;

@@ -383,6 +383,25 @@ impl Settings {
     pub fn get(&self, k: &str) -> Option<&str> {
         self.map.iter().find(|(a, _)| a == k).map(|(_, v)| v.as_str())
     }
+    /// Set a value, or remove it when empty. [`Settings::save`] keeps it.
+    pub fn set(&mut self, k: &str, v: &str) {
+        match self.map.iter_mut().find(|(a, _)| a == k) {
+            Some(entry) if !v.is_empty() => entry.1 = v.to_string(),
+            Some(_) => self.map.retain(|(a, _)| a != k),
+            None if !v.is_empty() => self.map.push((k.to_string(), v.to_string())),
+            None => {}
+        }
+    }
+    fn text(&self) -> String {
+        self.map.iter().map(|(k, v)| format!("{k}={}\n", esc(v))).collect()
+    }
+    /// Write the settings back to their file. Tests keep theirs in memory, so one test's settings never reach another.
+    pub fn save(&self) -> std::io::Result<()> {
+        if cfg!(test) {
+            return Ok(());
+        }
+        write_private(&Self::path(), self.text().as_bytes())
+    }
 }
 
 #[cfg(test)]
@@ -553,6 +572,17 @@ mod tests {
         assert_eq!(reopened.names.get(&b).map(String::as_str), Some("#kept"));
         assert!(!reopened.names.contains_key(&a));
         assert_eq!(h[&b].iter().map(|m| (m.id, m.status)).collect::<Vec<_>>(), vec![(2, Status::Delivered(6)), (3, Status::Sent)]);
+    }
+
+    #[test]
+    fn settings_are_written_as_they_are_read() {
+        let mut settings = Settings { map: vec![("theme".into(), "dark".into())] };
+        settings.set("blocked_names", "Bob\nAl\\ice");
+        settings.set("theme", "");
+        settings.set("unused", "");
+        assert_eq!(settings.text(), "blocked_names=Bob\\nAl\\\\ice\n");
+        let read: Vec<(String, String)> = settings.text().lines().filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), unesc(v)))).collect();
+        assert_eq!(read, settings.map);
     }
 
     #[test]

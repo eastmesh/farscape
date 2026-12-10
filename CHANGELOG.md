@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-10
 
+- Repeaters are listed at the bottom of Chat's side panel. Choosing one opens a panel to log in and look after it: its status, sensors, owner and clock; a five-step Setup for its name, location, passwords, radio and adverts, with buttons to copy your companion's location and radio settings; its neighbours and who has access; and a console to send any repeater command. Only the settings you change are sent, and each is read back to show whether it took. A banner warns while it still has the default admin password, and **Remember it on this Farscape** logs in by itself next time.
+- You can block a companion or a channel sender: double-click (or double-tap) one of their messages and choose **Block sender**, hold a DM in Chat's side panel and choose **Block**, or use **Block** in Settings → Contacts. Their messages are hidden and new ones ignored until you unblock them from the **Blocked** list in Settings → Contacts.
 - Pressing Scan starts a new Bluetooth scan whenever the last one has stopped. Before, it did nothing for 12 seconds after the previous press, even if that scan had already ended or failed.
 - On Linux, Farscape now gets your radio's Bluetooth messages through a channel of its own. Messages the radio sends twice in a row are no longer dropped as duplicates. Another program can't subscribe to the radio while Farscape is connected, so their replies can't get mixed up.
 - USB and Wi-Fi (TCP) connections now cope with text the radio prints as it starts up. Before, stray text could swallow the radio's first replies and delay the connection by several seconds.
