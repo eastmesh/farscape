@@ -2,7 +2,7 @@
 
 This project is a web-only MeshCore companion service. The browser is the UI; the host process connects to the radio and serves Chat, Timeline, and settings.
 
-See [README.md](README.md) for the project overview and [INSTALL.md](INSTALL.md) for setup. The source is based on [sblandford/meshcore-rust-client](https://github.com/sblandford/meshcore-rust-client), with upstream history and GPL-3.0-only licensing retained.
+See [README.md](README.md) for the project overview and [INSTALL.md](INSTALL.md) for setup. Farscape is licensed under GPL-3.0-only (see [LICENSE](LICENSE)).
 
 ```sh
 cargo test --locked
