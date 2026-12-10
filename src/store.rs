@@ -41,13 +41,13 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 fn contact_cache_path(dir: &Path, pubkey: &[u8; 32]) -> PathBuf {
     dir.join(format!("contacts-{}.json", hex(pubkey)))
 }
-fn load_contacts_at(dir: &Path, pubkey: &[u8; 32]) -> Vec<crate::proto::Contact> {
+fn load_contacts_at(dir: &Path, pubkey: &[u8; 32]) -> Vec<crate::radio::Contact> {
     let data = std::fs::read(contact_cache_path(dir, pubkey)).ok().filter(|b| b.len() <= 4_194_304);
     let Some(values) = data.and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok()) else { return Vec::new() };
-    values.iter().filter_map(|v| crate::proto::contact_from_record(&unhex(v)?)).collect()
+    values.iter().filter_map(|v| crate::radio::Contact::from_record(&unhex(v)?)).collect()
 }
-fn save_contacts_at(dir: &Path, pubkey: &[u8; 32], contacts: &[crate::proto::Contact]) -> std::io::Result<()> {
-    let records: Vec<String> = contacts.iter().map(|c| hex(&crate::proto::contact_record(c))).collect();
+fn save_contacts_at(dir: &Path, pubkey: &[u8; 32], contacts: &[crate::radio::Contact]) -> std::io::Result<()> {
+    let records: Vec<String> = contacts.iter().map(|c| hex(&c.to_record())).collect();
     write_private(&contact_cache_path(dir, pubkey), &serde_json::to_vec(&records)?)
 }
 // Every contact a radio has had, kept on the server so a contact the radio drops (to make room, say) can be added back,
@@ -84,8 +84,8 @@ pub fn save_known_contacts(pubkey: &[u8; 32], list: &[KnownContact]) -> std::io:
     std::fs::create_dir_all(&dir)?;
     save_known_contacts_at(&dir, pubkey, list)
 }
-pub fn load_contacts(pubkey: &[u8; 32]) -> Vec<crate::proto::Contact> { load_contacts_at(&crate::util::data_dir(), pubkey) }
-pub fn save_contacts(pubkey: &[u8; 32], contacts: &[crate::proto::Contact]) -> std::io::Result<()> { save_contacts_at(&crate::util::data_dir(), pubkey, contacts) }
+pub fn load_contacts(pubkey: &[u8; 32]) -> Vec<crate::radio::Contact> { load_contacts_at(&crate::util::data_dir(), pubkey) }
+pub fn save_contacts(pubkey: &[u8; 32], contacts: &[crate::radio::Contact]) -> std::io::Result<()> { save_contacts_at(&crate::util::data_dir(), pubkey, contacts) }
 
 // The number the web page knows each conversation by. Kept on disk so a conversation keeps its number when the service
 // restarts: the page stores track order, groups, hidden and added tracks by these numbers.
@@ -439,8 +439,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let list = vec![
-            KnownContact { pubkey: [5; 32], kind: crate::proto::ADV_ROOM, name: "Hut".into(), removed: Some((1700, "radio".into())) },
-            KnownContact { pubkey: [6; 32], kind: crate::proto::ADV_CHAT, name: "Ann 🚲".into(), removed: None },
+            KnownContact { pubkey: [5; 32], kind: crate::radio::kind::ROOM, name: "Hut".into(), removed: Some((1700, "radio".into())) },
+            KnownContact { pubkey: [6; 32], kind: crate::radio::kind::COMPANION, name: "Ann 🚲".into(), removed: None },
         ];
         save_known_contacts_at(&dir, &[1; 32], &list).unwrap();
         assert_eq!(load_known_contacts_at(&dir, &[1; 32]), list);
@@ -470,7 +470,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mc-contact-cache-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let c = crate::proto::Contact { pubkey: [5; 32], kind: crate::proto::ADV_CHAT, flags: 0, out_path_len: crate::proto::OUT_PATH_UNKNOWN, out_path: [0; 64], name: "Ann".into(), last_advert: 7, lat: 0.0, lon: 0.0, lastmod: 0 };
+        let c = crate::radio::Contact { last_advert: 7, ..crate::radio::Contact::new([5; 32], crate::radio::kind::COMPANION, "Ann") };
         save_contacts_at(&dir, &[1; 32], &[c]).unwrap();
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; assert_eq!(std::fs::metadata(contact_cache_path(&dir, &[1; 32])).unwrap().permissions().mode() & 0o777, 0o600); }
         let loaded = load_contacts_at(&dir, &[1; 32]);

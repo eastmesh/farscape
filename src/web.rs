@@ -1,4 +1,4 @@
-use crate::{app::{App, ChatKey, Conn}, link::{self, Target, Scanner}};
+use crate::{app::{App, ChatKey, Conn}, radio::{kind, protocol::{channel_text_limit, MAX_ROOM_POST_BYTES, MAX_TEXT_BYTES}, transport::{self, Target, Scanner}}};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io::Read, net::SocketAddr, sync::Arc, time::Duration};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -35,7 +35,7 @@ fn web_message(id: usize, m: &crate::app::Message) -> Value {
 }
 
 fn contact_kind(kind: u8) -> Option<&'static str> {
-    match kind { crate::proto::ADV_CHAT => Some("dm"), crate::proto::ADV_ROOM => Some("room"), _ => None }
+    match kind { kind::COMPANION => Some("dm"), kind::ROOM => Some("room"), _ => None }
 }
 
 /// Companions whose messages are kept but who are no longer on the radio's contact list (the radio dropped them, for
@@ -51,7 +51,7 @@ fn history_only_contacts(app: &App) -> Vec<[u8; 32]> {
 
 /// A conversation kept after the radio dropped its contact stays a room if it was one, so it keeps its place and look.
 fn history_kind(app: &App, pk: &[u8; 32]) -> &'static str {
-    if app.known_kind(pk) == Some(crate::proto::ADV_ROOM) { "room" } else { "dm" }
+    if app.known_kind(pk) == Some(kind::ROOM) { "room" } else { "dm" }
 }
 
 /// Everything the read-only e-reader page shows, using the same conversation ids as the main page.
@@ -81,18 +81,18 @@ fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate
 /// Validate an "add contact" request: 64 hex digit public key, optional name, and a companion, room, repeater or sensor.
 /// A business card sent with a new contact: `meshcore://` and the hex of its advert, read and checked here rather
 /// than trusting the page's reading of it. Any of MeshCore's four contact types can be added.
-fn parse_contact_card_link(v: &Value) -> Option<Result<(crate::proto::ContactCard, Vec<u8>), &'static str>> {
+fn parse_contact_card_link(v: &Value) -> Option<Result<(crate::radio::packet::ContactCard, Vec<u8>), &'static str>> {
     let link = v["card"].as_str()?.trim();
     let raw = link.strip_prefix("meshcore://").filter(|h| h.len() <= 512).and_then(crate::util::unhex);
-    let Some(card) = raw.as_deref().and_then(crate::proto::parse_contact_card) else { return Some(Err("That is not a valid MeshCore contact card")) };
-    if !matches!(card.kind, crate::proto::ADV_CHAT | crate::proto::ADV_REPEATER | crate::proto::ADV_ROOM | crate::proto::ADV_SENSOR) { return Some(Err("That kind of contact can’t be added")); }
+    let Some(card) = raw.as_deref().and_then(crate::radio::packet::read_contact_card) else { return Some(Err("That is not a valid MeshCore contact card")) };
+    if !matches!(card.kind, kind::COMPANION | kind::REPEATER | kind::ROOM | kind::SENSOR) { return Some(Err("That kind of contact can’t be added")); }
     Some(Ok((card, raw.unwrap_or_default())))
 }
 
 fn parse_new_contact(v: &Value) -> Result<([u8;32], String, u8), &'static str> {
     let pk: [u8;32] = v["key"].as_str().map(str::trim).filter(|k|k.len()==64).and_then(crate::util::unhex)
         .and_then(|b|b.try_into().ok()).filter(|k|*k!=[0u8;32]).ok_or("Enter the contact's public key: 64 hexadecimal digits")?;
-    let kind = match v["type"].as_str().unwrap_or("dm") { "dm" => crate::proto::ADV_CHAT, "room" => crate::proto::ADV_ROOM, "repeater" => crate::proto::ADV_REPEATER, "sensor" => crate::proto::ADV_SENSOR, _ => return Err("Choose companion, room server, repeater or sensor") };
+    let kind = match v["type"].as_str().unwrap_or("dm") { "dm" => kind::COMPANION, "room" => kind::ROOM, "repeater" => kind::REPEATER, "sensor" => kind::SENSOR, _ => return Err("Choose companion, room server, repeater or sensor") };
     let name = v["name"].as_str().unwrap_or("").trim();
     if name.len() > 31 || name.chars().any(char::is_control) { return Err("That name is too long for the radio, or has characters it can’t use"); }
     let name = if name.is_empty() { crate::util::hex(&pk[..4]) } else { name.to_string() };
@@ -115,7 +115,7 @@ fn contact_key(v: &Value) -> Option<[u8;32]> {
 }
 
 fn contact_type(kind: u8) -> &'static str {
-    match kind { crate::proto::ADV_CHAT=>"companion", crate::proto::ADV_REPEATER=>"repeater", crate::proto::ADV_ROOM=>"room", crate::proto::ADV_SENSOR=>"sensor", _=>"unknown" }
+    match kind { kind::COMPANION=>"companion", kind::REPEATER=>"repeater", kind::ROOM=>"room", kind::SENSOR=>"sensor", _=>"unknown" }
 }
 
 /// One change applied to many contacts (or heard nodes) at once from Settings → Contacts. Contacts the change
@@ -129,10 +129,10 @@ fn bulk_contact_change(app: &mut App, value: &Value) -> Result<usize, &'static s
     match value["change"].as_str().unwrap_or("") {
         change @ ("favourite" | "unfavourite") => {
             let on = change == "favourite";
-            for pk in keys { if app.contact(&pk).is_some_and(|c| (c.flags & 1 != 0) != on) && app.set_favourite(pk,on) {changed += 1;} }
+            for pk in keys { if app.contact(&pk).is_some_and(|c| (c.is_favourite()) != on) && app.set_favourite(pk,on) {changed += 1;} }
         }
         "reset-route" => for pk in keys {
-            if app.contact(&pk).is_some_and(|c| c.out_path_len != crate::proto::OUT_PATH_UNKNOWN) && app.reset_contact_path(pk) {changed += 1;}
+            if app.contact(&pk).is_some_and(|c| c.path.is_known()) && app.reset_contact_path(pk) {changed += 1;}
         },
         "remove" => {
             if !confirmed(value,"REMOVE") {return Err("Contact removal requires confirmation");}
@@ -157,11 +157,11 @@ fn bulk_contact_change(app: &mut App, value: &Value) -> Result<usize, &'static s
 /// Settings → Contacts: every contact on the radio (repeaters and sensors included), the nodes it heard advertising
 /// without adding, how full it is, and the rules it adds new contacts by.
 fn contacts_json(app: &App, ids: &mut HashMap<ChatKey, usize>) -> Value {
-    let mut entry = |c: &crate::proto::Contact, saved: bool| {
+    let mut entry = |c: &crate::radio::Contact, saved: bool| {
         let id = (saved && contact_kind(c.kind).is_some()).then(|| { let next=ids.len(); *ids.entry(ChatKey::Contact(c.pubkey)).or_insert(next) });
-        let hops = (c.out_path_len != crate::proto::OUT_PATH_UNKNOWN).then(|| crate::proto::path_dims(c.out_path_len).0);
+        let hops = c.path.hops();
         let messages = app.chats.get(&ChatKey::Contact(c.pubkey)).map_or(0, |h| h.msgs.len());
-        json!({"key":crate::util::hex(&c.pubkey),"name":c.name,"type":contact_type(c.kind),"favourite":c.flags & 1 != 0,"route":c.route_text(),"hops":hops,
+        json!({"key":crate::util::hex(&c.pubkey),"name":c.name,"type":contact_type(c.kind),"favourite":c.is_favourite(),"route":c.path.describe(),"hops":hops,
                "lastAdvert":c.last_advert,"lat":c.lat,"lon":c.lon,"id":id,"messages":messages})
     };
     // Message history kept for channels and contacts no longer on the radio, newest first, so it can be deleted.
@@ -269,8 +269,8 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
     }
     cache.messages.retain(|key, _| shown.contains(key));
     let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
-    let channel_limit = crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()));
-    let rest = json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radioRemovals":app.radio_removals.iter().map(|(at,name)|json!({"at":at,"name":name})).collect::<Vec<_>>(),"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":channel_limit,"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":channel_limit}});
+    let channel_limit = channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()));
+    let rest = json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radioRemovals":app.radio_removals.iter().map(|(at,name)|json!({"at":at,"name":name})).collect::<Vec<_>>(),"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":channel_limit,"limits":{"dm":MAX_TEXT_BYTES,"room":MAX_ROOM_POST_BYTES,"channel":channel_limit}});
     let body = with_raw_member(&rest, "channels", &format!("[{}]", channels.join(",")));
     with_raw_member_text(body, "contacts", &format!("[{}]", contacts.join(",")))
 }
@@ -306,7 +306,7 @@ fn describe_target(t: &Target) -> Value {
 /// companion this service reconnects to, and the connected radio's identity, hardware and battery.
 fn link_json(app: &App, saved: Option<&Target>, paused: bool) -> Value {
     let (status, detail) = match &app.conn { Conn::Connected => ("Connected", None), Conn::Connecting(s) => ("Connecting", Some(s.as_str())), Conn::Disconnected => ("Disconnected", None) };
-    let device = app.device.as_ref().map(|d| json!({"model":d.model,"version":d.version,"build":d.build_date,"protocol":d.fw_ver,"maxContacts":d.max_contacts,"maxChannels":d.max_channels}));
+    let device = app.device.as_ref().map(|d| json!({"model":d.model,"version":d.version,"build":d.build_date,"protocol":d.protocol,"maxContacts":d.max_contacts,"maxChannels":d.max_channels}));
     let battery = app.batt.filter(|_| app.connected()).map(|(mv, used, total)| json!({"mv":mv,"usedKb":used,"totalKb":total}));
     json!({"status":status,"detail":detail,"target":app.target.as_ref().map(describe_target),"since":app.connected_since,"lastError":app.last_error,
            "saved":saved.map(describe_target),"autoReconnect":saved.is_some() && !paused,
@@ -563,7 +563,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         if !app.connected() { room_pending.clear(); attempted.clear(); }
         else if let Some(me)=&app.me {
             let identity=crate::util::hex(&me.pubkey);
-            let rooms: Vec<_>=app.contacts.iter().filter(|c|c.kind==crate::proto::ADV_ROOM).map(|c|c.pubkey).collect();
+            let rooms: Vec<_>=app.contacts.iter().filter(|c|c.kind==kind::ROOM).map(|c|c.pubkey).collect();
             for pk in rooms {
                 let slot=format!("{identity}:{}",crate::util::hex(&pk));
                 if let Some((pending_slot, password))=room_pending.get(&pk) {
@@ -646,11 +646,11 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 }
                 "/api/settings" if app.connected() => {
                     let device = app.device.as_ref();
-                    json!({"model":device.map(|d| &d.model),"firmware":device.map(|d| &d.version),"console":device.is_some_and(|d|d.fw_ver>=14),"pathHash":device.and_then(|d|d.path_hash_mode),"scope":app.default_scope.as_ref().map(|s|s.as_ref().map(|c|c.0.as_str()).unwrap_or("")),"tuning":app.tuning,"autoadd":app.autoadd,"preferences":app.me.as_ref().map(|m|[m.manual_add_contacts,m.telemetry_modes,m.advert_loc_policy,m.multi_acks]),"channels":app.channels.iter().map(|c|json!([c.idx,c.name])).collect::<Vec<_>>(),"free":app.free_channel_slot(),"custom":app.custom_vars,"battery":app.batt})
+                    json!({"model":device.map(|d| &d.model),"firmware":device.map(|d| &d.version),"console":device.is_some_and(|d|d.protocol>=14),"pathHash":device.and_then(|d|d.path_hash_mode),"scope":app.default_scope.as_ref().map(|s|s.as_ref().map(|c|c.0.as_str()).unwrap_or("")),"tuning":app.tuning,"autoadd":app.autoadd,"preferences":app.me.as_ref().map(|m|[m.manual_add_contacts,m.telemetry_modes,m.advert_loc_policy,m.multi_acks]),"channels":app.channels.iter().map(|c|json!([c.idx,c.name])).collect::<Vec<_>>(),"free":app.free_channel_slot(),"custom":app.custom_vars,"battery":app.batt})
                 }
                 "/api/contacts" => contacts_json(&app, &mut ids),
                 "/api/log" => json!({"log":app.log.iter().map(|(at,text)|json!([at,text])).collect::<Vec<_>>()}),
-                "/api/devices" => json!({"serial":link::serial::list_ports(),"ble":scan.as_ref().map(|(s,_)| s.results.lock().unwrap().iter().map(|f| json!([f.id,f.name])).collect::<Vec<_>>()),"scanError":scan.as_ref().and_then(|(s,_)|s.error.lock().unwrap().clone())}),
+                "/api/devices" => json!({"serial":transport::serial::list_ports(),"ble":scan.as_ref().map(|(s,_)| s.found().iter().map(|f| json!([f.id,f.name])).collect::<Vec<_>>()),"scanError":scan.as_ref().and_then(|(s,_)|s.error())}),
                 _ => { reply(req,404,json!({"error":"Not found"})); continue; }
             };
             reply(req,200,value); continue;
@@ -715,7 +715,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         let text = |k: &str| value[k].as_str().unwrap_or("");
         let result = match text("op") {
             "check-update" | "install-update" => start_update(text("op")),
-            "scan" => { if scan.as_ref().is_none_or(|(_,t)|t.elapsed()>Duration::from_secs(12)) { scan = Some((Scanner::start(Arc::new(||{})),std::time::Instant::now())); } Ok(()) }
+            "scan" => { if scan.as_ref().is_none_or(|(_,t)|t.elapsed()>Duration::from_secs(12)) { scan = Some((Scanner::start(),std::time::Instant::now())); } Ok(()) }
             "connect" => {
                 let endpoint = text("endpoint");
                 // The saved or current companion was checked when it first connected, so it can be chosen again even
@@ -725,8 +725,8 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     .map(|t| match t { Target::Ble{id,name,pin} => Target::Ble{id,name,pin:value["pin"].as_u64().filter(|p|*p>0 && *p<=999999).map_or(pin,|p|p as u32)}, t => t });
                 let target = known.or_else(|| match text("transport") {
                     "tcp" => endpoint.parse::<SocketAddr>().ok().filter(|a| a.port()!=0 && !a.ip().is_unspecified()).map(Target::Tcp),
-                    "serial" => link::serial::list_ports().into_iter().find(|(p,_)| p==endpoint).map(|(p,_)|Target::Serial(p)),
-                    "ble" => scan.as_ref().and_then(|(s,_)|s.results.lock().unwrap().iter().find(|f|f.id==endpoint).cloned()).map(|f|Target::Ble{id:f.id,name:f.name,pin:value["pin"].as_u64().filter(|p|*p<=999999).unwrap_or(0) as u32}),
+                    "serial" => transport::serial::list_ports().into_iter().find(|(p,_)| p==endpoint).map(|(p,_)|Target::Serial(p)),
+                    "ble" => scan.as_ref().and_then(|(s,_)|s.found().into_iter().find(|f|f.id==endpoint)).map(|f|Target::Ble{id:f.id,name:f.name,pin:value["pin"].as_u64().filter(|p|*p<=999999).unwrap_or(0) as u32}),
                     _ => None,
                 });
                 if let Some(t)=target { pending=Some(t.clone()); paused=false; retry=std::time::Instant::now()+Duration::from_secs(10); app.me=None; app.remotes.clear(); room_pending.clear(); attempted.clear(); app.connect(t); Ok(()) } else { Err("Select a discovered device or enter a TCP IP:port") }
@@ -739,7 +739,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let key = ids.iter().find(|(_,i)| **i as u64==id).map(|(k,_)|*k).ok_or("Unknown destination")?;
                 let contact = match key { ChatKey::Contact(pk) => Some(app.contact(&pk).filter(|c|contact_kind(c.kind).is_some()).ok_or("This contact is no longer on the radio; add it again from Contacts to send")?), _=>None };
                 if !matches!(text("op"), "send" | "retry") {
-                    let pk=contact.filter(|c|c.kind==crate::proto::ADV_ROOM).ok_or("Select a room")?.pubkey;
+                    let pk=contact.filter(|c|c.kind==kind::ROOM).ok_or("Select a room")?.pubkey;
                     let pass=text("password");
                     let slot=format!("{}:{}",crate::util::hex(&app.me.as_ref().unwrap().pubkey),crate::util::hex(&pk));
                     if text("op")=="room-logout" {
@@ -764,16 +764,16 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     else { return Err("Invalid room password"); }
                     return Ok(());
                 }
-                let mut limit=crate::proto::MAX_TEXT_LEN;
+                let mut limit=MAX_TEXT_BYTES;
                 match key {
                     ChatKey::Channel(secret) => {
                         if !app.channels.iter().any(|c|c.secret==secret) {return Err("Channel unavailable");}
                         if !app.channel_confirmed(&secret) {return Err("Channel is cached but not confirmed by the radio; verification will retry automatically");}
-                        limit=crate::proto::channel_text_limit(&app.me.as_ref().unwrap().name);
+                        limit=channel_text_limit(&app.me.as_ref().unwrap().name);
                     }
-                    ChatKey::Contact(pk) if contact.is_some_and(|c|c.kind==crate::proto::ADV_ROOM) => {
+                    ChatKey::Contact(pk) if contact.is_some_and(|c|c.kind==kind::ROOM) => {
                         if app.remotes.get(&pk).and_then(|r|r.logged_in).is_none() {return Err("Log into the room first");}
-                        limit=crate::proto::MAX_ROOM_POST_LEN;
+                        limit=MAX_ROOM_POST_BYTES;
                     }
                     _=>{}
                 }
@@ -849,7 +849,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             })(),
             "telemetry" => {app.request_self_telemetry();Ok(())}
             "diagnostics" => {reply(req,200,json!({"telemetry":app.self_telemetry,"console":app.cli_log}));continue;}
-            "cli" if app.device.as_ref().is_some_and(|d|d.fw_ver>=14) && !text("command").trim().is_empty() && text("command").len()<=120 && !text("command").contains(['\0','\r','\n']) => {app.run_cli(text("command"));Ok(())}
+            "cli" if app.device.as_ref().is_some_and(|d|d.protocol>=14) && !text("command").trim().is_empty() && text("command").len()<=120 && !text("command").contains(['\0','\r','\n']) => {app.run_cli(text("command"));Ok(())}
             "rf" => (|| {
                 let int = |name: &str, min: i64, max: i64| value[name].as_i64().filter(|n| (min..=max).contains(n)).ok_or("Those radio settings aren’t valid");
                 let khz = int("frequency",150000,2500000)? as u32;
@@ -973,7 +973,7 @@ mod tests {
     fn contacts_off_the_radio_are_listed_as_removed_newest_first_with_their_type() {
         let mut app = crate::app::tests::test_app();
         let known = |pk: u8, kind: u8, name: &str, removed: Option<(u64, &str)>| crate::store::KnownContact { pubkey: [pk; 32], kind, name: name.into(), removed: removed.map(|(at, by)| (at, by.to_string())) };
-        app.known = vec![known(1, crate::proto::ADV_ROOM, "Hut", Some((100, "radio"))), known(2, crate::proto::ADV_CHAT, "Sam", Some((200, "you"))), known(3, crate::proto::ADV_REPEATER, "Hill", None)];
+        app.known = vec![known(1, kind::ROOM, "Hut", Some((100, "radio"))), known(2, kind::COMPANION, "Sam", Some((200, "you"))), known(3, kind::REPEATER, "Hill", None)];
         let body = contacts_json(&app, &mut HashMap::new());
         let removed: Vec<_> = body["removed"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["type"].as_str().unwrap().to_string(), r["removedBy"].as_str().unwrap().to_string())).collect();
         assert_eq!(removed, [("Sam".to_string(), "companion".to_string(), "you".to_string()), ("Hut".to_string(), "room".to_string(), "radio".to_string())]);
@@ -1007,7 +1007,7 @@ mod tests {
             json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&pk)),"kind":history_kind(app, &pk),"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":false,"busy":null,"login_error":null,"onRadio":false})
         }));
         let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
-        json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radioRemovals":app.radio_removals.iter().map(|(at,name)|json!({"at":at,"name":name})).collect::<Vec<_>>(),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
+        json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radioRemovals":app.radio_removals.iter().map(|(at,name)|json!({"at":at,"name":name})).collect::<Vec<_>>(),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":MAX_TEXT_BYTES,"room":MAX_ROOM_POST_BYTES,"channel":channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
     }
 
     #[test]
@@ -1101,7 +1101,7 @@ mod tests {
         assert_eq!(bulk(&mut app, json!({"change":"melt","keys":[hex(&ann)]})), Err("Unknown bulk change"));
         let removals = crate::app::tests::queued_commands(&app).len();
         assert_eq!(bulk(&mut app, json!({"change":"remove","confirm":"REMOVE","keys":[hex(&ann),hex(&ben)]})), Ok(2));
-        assert_eq!(crate::app::tests::queued_commands(&app)[removals..].iter().filter(|&&c| c == crate::proto::CMD_REMOVE_CONTACT).count(), 2);
+        assert_eq!(crate::app::tests::queued_commands(&app)[removals..].iter().filter(|r| matches!(r, crate::radio::Request::RemoveContact(_))).count(), 2);
     }
 
     #[test]
@@ -1187,13 +1187,13 @@ mod tests {
     #[test]
     fn new_contact_requests_are_validated() {
         let key = "ab".repeat(32);
-        assert_eq!(parse_new_contact(&json!({"key":key,"name":" Sam ","type":"room"})), Ok(([0xab;32],"Sam".into(),crate::proto::ADV_ROOM)));
-        assert_eq!(parse_new_contact(&json!({"key":key.to_uppercase()})), Ok(([0xab;32],"abababab".into(),crate::proto::ADV_CHAT)));
+        assert_eq!(parse_new_contact(&json!({"key":key,"name":" Sam ","type":"room"})), Ok(([0xab;32],"Sam".into(),kind::ROOM)));
+        assert_eq!(parse_new_contact(&json!({"key":key.to_uppercase()})), Ok(([0xab;32],"abababab".into(),kind::COMPANION)));
         assert!(parse_new_contact(&json!({"key":&key[2..]})).is_err());
         assert!(parse_new_contact(&json!({"key":"0".repeat(64)})).is_err());
         assert!(parse_new_contact(&json!({"key":"zz".repeat(32)})).is_err());
-        assert_eq!(parse_new_contact(&json!({"key":key,"type":"repeater"})).map(|c|c.2), Ok(crate::proto::ADV_REPEATER));
-        assert_eq!(parse_new_contact(&json!({"key":key,"type":"sensor"})).map(|c|c.2), Ok(crate::proto::ADV_SENSOR));
+        assert_eq!(parse_new_contact(&json!({"key":key,"type":"repeater"})).map(|c|c.2), Ok(kind::REPEATER));
+        assert_eq!(parse_new_contact(&json!({"key":key,"type":"sensor"})).map(|c|c.2), Ok(kind::SENSOR));
         assert!(parse_new_contact(&json!({"key":key,"type":"lamp"})).is_err());
         assert!(parse_new_contact(&json!({"key":key,"name":"x".repeat(32)})).is_err());
         assert!(parse_new_contact(&json!({"key":key,"name":"a\nb"})).is_err());

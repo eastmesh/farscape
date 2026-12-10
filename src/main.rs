@@ -6,9 +6,8 @@
 mod app;
 mod eink;
 mod kindle;
-mod link;
 mod lite;
-mod proto;
+mod radio;
 mod store;
 mod themes;
 mod util;
@@ -24,143 +23,168 @@ pub const SOURCE_URL: &str = "https://github.com/eastmesh/farscape";
 /// `--scan`: list serial ports and MeshCore BLE radios on the console (diagnostics).
 fn scan_cli() {
     println!("Serial ports:");
-    for (p, d) in link::serial::list_ports() {
+    for (p, d) in radio::transport::serial::list_ports() {
         println!("  {p}  {d}");
     }
     println!("Scanning for MeshCore BLE radios for 10 s…");
-    let s = link::Scanner::start(std::sync::Arc::new(|| {}));
+    let s = radio::transport::Scanner::start();
     std::thread::sleep(std::time::Duration::from_secs(10));
-    if let Some(e) = s.error.lock().unwrap().clone() {
+    if let Some(e) = s.error() {
         println!("  error: {e}");
     }
-    for f in s.results.lock().unwrap().iter() {
+    for f in s.found() {
         println!("  {}  {}  rssi={:?} paired={}", f.name, f.id, f.rssi, f.paired);
     }
     drop(s);
     std::thread::sleep(std::time::Duration::from_millis(800));
 }
 
-/// `--probe <serial-port | BLE id>`: connect and run read-only queries (no message sync,
-/// no settings changes), printing what the radio reports. For diagnostics.
+/// A session for `--probe`, with what the radio said and nobody has looked at yet.
+struct Probe {
+    session: radio::session::Session<()>,
+    pending: std::collections::VecDeque<radio::session::Event<()>>,
+}
+
+impl Probe {
+    /// The next thing that happens, waiting up to `wait` for it.
+    fn event(&mut self, wait: std::time::Duration) -> Option<radio::session::Event<()>> {
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Some(event);
+            }
+            if std::time::Instant::now() >= deadline {
+                return None;
+            }
+            self.pending.extend(self.session.poll());
+            if self.pending.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+    }
+
+    /// Ask the radio one thing and wait for the answer, showing anything else it says meanwhile.
+    fn ask(&mut self, request: radio::Request) -> Option<radio::session::Event<()>> {
+        use radio::session::Event;
+        use radio::Push;
+        self.session.enqueue(request, ());
+        let (request, ()) = self.session.next(|_, _| true)?;
+        self.session.send(request, ());
+        while let Some(event) = self.event(std::time::Duration::from_secs(20)) {
+            match event {
+                Event::Answer { .. } | Event::Contacts(_) | Event::Telemetry { .. } => return Some(event),
+                Event::NoAnswer { .. } => {
+                    println!("  no answer");
+                    return None;
+                }
+                Event::Down { error, .. } => {
+                    println!("[link] closed: {error:?}");
+                    return None;
+                }
+                Event::Push(Push::Heard { .. } | Push::MessagesWaiting | Push::Advert(_) | Push::NewNode(_)) => {}
+                other => println!("  (other) {other:?}"),
+            }
+        }
+        None
+    }
+
+    fn reply(&mut self, request: radio::Request) -> Option<radio::Reply> {
+        match self.ask(request)? {
+            radio::session::Event::Answer { reply, .. } => Some(reply),
+            _ => None,
+        }
+    }
+}
+
+/// `--probe <serial port | tcp:IP:port | BLE id>`: connect and run read-only queries (no message fetch, no settings
+/// changes), printing what the radio reports. For diagnostics.
 fn probe_cli(arg: &str, pin: u32) {
-    use link::{Link, LinkEvent, Target};
+    use radio::packet::{decrypt_channel_post, payload, Packet};
+    use radio::session::{Event, Session};
+    use radio::transport::Target;
+    use radio::{Push, Reply, Request};
     use std::time::{Duration, Instant};
     let target = if let Some(addr) = arg.strip_prefix("tcp:") {
         match addr.parse() {
             Ok(addr) => Target::Tcp(addr),
-            Err(_) => { eprintln!("Use tcp:<IP>:<port>"); return; }
+            Err(_) => {
+                eprintln!("Use tcp:<IP>:<port>");
+                return;
+            }
         }
     } else if arg.starts_with("/org/bluez") || arg.len() == 17 && arg.contains(':') || arg.starts_with('{') {
         Target::Ble { id: arg.into(), name: arg.into(), pin }
     } else {
         Target::Serial(arg.into())
     };
-    let (tx, rx) = std::sync::mpsc::channel();
-    let link = Link::open(target, std::sync::Arc::new(move |e| {
-        let _ = tx.send(e);
-    }));
-    let next = |want: &dyn Fn(&proto::Frame) -> bool| -> Option<proto::Frame> {
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(40) {
-            match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(LinkEvent::Status(s)) => println!("[link] {s}"),
-                Ok(LinkEvent::Connected) => println!("[link] connected"),
-                Ok(LinkEvent::Closed(e)) => {
-                    println!("[link] closed: {e:?}");
-                    return None;
-                }
-                Ok(LinkEvent::Frame(f)) => match proto::parse(&f) {
-                    Some(fr) if want(&fr) => return Some(fr),
-                    Some(fr) => println!("  (other) {fr:?}"),
-                    None => println!("  (unparsed) {}", util::hex(&f)),
-                },
-                Err(_) => {}
-            }
-        }
-        println!("timeout");
-        None
-    };
+    let mut probe = Probe { session: Session::new(std::sync::Arc::new(|| {})), pending: Default::default() };
+    probe.session.open(target);
     // Wait for the link to come up.
     let t = Instant::now();
     loop {
-        match rx.recv_timeout(Duration::from_secs(60)) {
-            Ok(LinkEvent::Connected) => break,
-            Ok(LinkEvent::Status(s)) => println!("[link] {s} ({:.1}s)", t.elapsed().as_secs_f32()),
-            Ok(LinkEvent::Closed(e)) => return println!("[link] closed: {e:?}"),
-            _ => return println!("timed out connecting"),
+        match probe.event(Duration::from_secs(60).saturating_sub(t.elapsed())) {
+            Some(Event::Up) => break,
+            Some(Event::Status(s)) => println!("[link] {s} ({:.1}s)", t.elapsed().as_secs_f32()),
+            Some(Event::Down { error, .. }) => return println!("[link] closed: {error:?}"),
+            Some(_) => {}
+            None => return println!("timed out connecting"),
         }
     }
     println!("connected in {:.1}s", t.elapsed().as_secs_f32());
-    link.send(proto::device_query());
-    if let Some(proto::Frame::DeviceInfo(d)) = next(&|f| matches!(f, proto::Frame::DeviceInfo(_))) {
+    if let Some(Reply::DeviceInfo(d)) = probe.reply(Request::DeviceQuery) {
         println!("DEVICE: {d:?}");
-        link.send(proto::app_start());
-        if let Some(proto::Frame::SelfInfo(s)) = next(&|f| matches!(f, proto::Frame::SelfInfo(_))) {
+        if let Some(Reply::SelfInfo(s)) = probe.reply(Request::AppStart) {
             println!("SELF: name={} key={} freq={} kHz bw={} Hz sf={} cr={} tx={} dBm", s.name, util::hex(&s.pubkey[..8]), s.freq_khz, s.bw_hz, s.sf, s.cr, s.tx_power);
         }
-        for (label, code) in [
-            ("AUTO-ADD", proto::CMD_GET_AUTOADD_CONFIG),
-            ("TUNING", proto::CMD_GET_TUNING_PARAMS),
-            ("REGION", proto::CMD_GET_DEFAULT_FLOOD_SCOPE),
-            ("SENSORS", proto::CMD_GET_CUSTOM_VARS),
-            ("REPEAT FREQS", proto::CMD_GET_ALLOWED_REPEAT_FREQ),
-            ("CLOCK", proto::CMD_GET_DEVICE_TIME),
+        for (label, request) in [
+            ("AUTO-ADD", Request::GetAutoAdd),
+            ("TUNING", Request::GetTuning),
+            ("REGION", Request::GetFloodScope),
+            ("SENSORS", Request::GetCustomVars),
+            ("REPEAT FREQS", Request::GetRepeatFrequencies),
+            ("CLOCK", Request::GetDeviceTime),
         ] {
-            link.send(proto::simple(code));
-            let r = next(&|f| !matches!(f, proto::Frame::LogRx { .. } | proto::Frame::MsgWaiting | proto::Frame::Advert(_) | proto::Frame::NewAdvert(_)));
-            println!("{label}: {r:?}");
+            println!("{label}: {:?}", probe.reply(request));
         }
-        link.send(proto::simple(proto::CMD_GET_BATT_AND_STORAGE));
-        println!("BATT: {:?}", next(&|f| matches!(f, proto::Frame::Batt { .. })));
+        println!("BATT: {:?}", probe.reply(Request::GetBattery));
         let mut channels = Vec::new();
         for i in 0..d.max_channels {
-            link.send(proto::get_channel(i));
-            if let Some(proto::Frame::ChannelInfo { idx, name, secret }) = next(&|f| matches!(f, proto::Frame::ChannelInfo { .. } | proto::Frame::Err(_))) {
+            if let Some(Reply::Channel { index, name, secret }) = probe.reply(Request::GetChannel(i)) {
                 if !name.is_empty() {
-                    println!("CHANNEL {idx}: {name}");
+                    println!("CHANNEL {index}: {name}");
                     channels.push((name, secret));
                 }
             }
         }
-        link.send(proto::get_contacts(0));
-        let mut n = 0;
-        while let Some(f) = next(&|f| matches!(f, proto::Frame::Contact(_) | proto::Frame::EndOfContacts)) {
-            match f {
-                proto::Frame::Contact(c) => {
-                    n += 1;
-                    if n <= 8 {
-                        println!("CONTACT: {:<24} {:<12} {}", c.name, proto::type_name(c.kind), c.route_text());
-                    }
-                }
-                _ => break,
+        if let Some(Event::Contacts(list)) = probe.ask(Request::GetContacts) {
+            for c in list.contacts.iter().take(8) {
+                println!("CONTACT: {:<24} {:<12} {}", c.name, radio::kind::name(c.kind), c.path.describe());
             }
+            println!("{} contacts{}", list.contacts.len(), if list.complete() { "" } else { " (some lost on the way)" });
         }
-        println!("{n} contacts");
         // Listen to overheard traffic and check channel packets decrypt (counts only, no content).
         let secs = std::env::var("MC_PROBE_LISTEN").ok().and_then(|v| v.parse().ok()).unwrap_or(0u64);
         if secs > 0 {
             println!("Listening for {secs} s…");
-            let (mut total, mut grp, mut ok) = (0, 0, 0);
+            let (mut total, mut posts, mut ok) = (0, 0, 0);
             let mut per: std::collections::BTreeMap<String, u32> = Default::default();
             let t = Instant::now();
             while t.elapsed() < Duration::from_secs(secs) {
-                if let Ok(LinkEvent::Frame(f)) = rx.recv_timeout(Duration::from_millis(500)) {
-                    if let Some(proto::Frame::LogRx { raw, .. }) = proto::parse(&f) {
-                        total += 1;
-                        if let Some(p) = proto::parse_raw(&raw).filter(|p| p.payload_type == proto::PAYLOAD_GRP_TXT) {
-                            grp += 1;
-                            if let Some((name, _)) = channels.iter().find(|(_, s)| proto::decrypt_group_text(p.payload, s).is_some()) {
-                                ok += 1;
-                                *per.entry(name.clone()).or_default() += 1;
-                            }
+                if let Some(Event::Push(Push::Heard { packet, .. })) = probe.event(Duration::from_millis(500)) {
+                    total += 1;
+                    if let Some(p) = Packet::parse(&packet).filter(|p| p.payload_type == payload::GROUP_TEXT) {
+                        posts += 1;
+                        if let Some((name, _)) = channels.iter().find(|(_, s)| decrypt_channel_post(p.payload, s).is_some()) {
+                            ok += 1;
+                            *per.entry(name.clone()).or_default() += 1;
                         }
                     }
                 }
             }
-            println!("Heard {total} packets: {grp} channel posts, {ok} decrypted with your channel keys {per:?}");
+            println!("Heard {total} packets: {posts} channel posts, {ok} decrypted with your channel keys {per:?}");
         }
     }
-    drop(link);
+    drop(probe);
     std::thread::sleep(Duration::from_secs(2));
 }
 
