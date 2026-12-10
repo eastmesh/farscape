@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Typing @ in a message box lists people to mention; choosing one writes @[name], as Reply does.
+- Chat's message box now grows until it fills the conversation, then makes its text smaller to fit before it scrolls.
 - Farscape now keeps a record of every contact your radio has had. Contacts the radio drops to make room for new ones (or that you remove) are listed in Settings → Contacts under **Removed from the radio**, where **Add back** returns them with their name and type, even ones you never messaged.
 - A notice says when the radio drops contacts by itself, with a button to review them.
 - If the radio's contact list arrives incomplete, Farscape keeps the contacts it had and reads the list again, instead of losing the missing ones.

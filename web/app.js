@@ -835,8 +835,8 @@ function showAllTracks() {
 
 const title = id => contacts.get(id)?.name || channels[id];
 const channel = () => activeChannel;
-// The chat last opened is reopened after a refresh. Conversation ids are numbered afresh each time the service
-// starts, so it is found again by its preference id when it has one, and by its number only when it has none.
+// The chat last opened is reopened after a refresh. It is found again by its preference id when it has one, which
+// stays the same if the conversation is removed and comes back, and by its number only when it has none.
 const LAST_CHAT_KEY='farscape.last-chat.v1';
 let lastChatPending=true;
 function rememberLastChat(storage,id,preferenceId){try{storage.setItem(LAST_CHAT_KEY,JSON.stringify(preferenceId?{id,preferenceId}:{id}));}catch{}}
@@ -2645,19 +2645,117 @@ async function confirmDeviceContact(key,existing){
 }
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; markMessageLength($('draft'),channel(),$('draft').value); fitDraft(); };
 // The message box is a text area so long messages wrap. Enter sends, as it did when it was one line; Shift+Enter starts
-// a new line. In Chat it grows with what is typed, up to two-fifths of the window, then scrolls; on the timeline it
-// stays one line tall.
+// a new line. In Chat it grows with what is typed until it fills the space above it (the messages make way), then its
+// text gets smaller to fit, down to a readable minimum, and only then does it scroll; on the timeline it stays one line tall.
 $('draft').addEventListener('keydown',e=>{
+  if(mentionKeydown(e))return;
   if(e.key!=='Enter' || e.shiftKey || e.isComposing || e.keyCode===229)return;
   e.preventDefault();$('demoMessageSend').click();
 });
-function fitDraft(){
-  const draft=$('draft');
-  if(mode!=='chat' || !draft.value){draft.style.height='';draft.style.overflowY='';return;}
-  draft.style.height='auto';
-  const borders=draft.offsetHeight-draft.clientHeight,limit=Math.max(44,Math.round((window.innerHeight||0)*.4)),height=draft.scrollHeight+borders;
-  draft.style.height=`${Math.min(height,limit)}px`;draft.style.overflowY=height>limit?'auto':'hidden';
+// The smallest the Chat message box's text gets as the box fills the column.
+const MIN_DRAFT_TEXT_PX=12;
+function draftSpace(draft){
+  // The box can take the messages' space (they shrink to nothing), less anything hidden under an on-screen keyboard.
+  const box=draft.getBoundingClientRect(),list=$('messages').getBoundingClientRect(),viewport=window.visualViewport;
+  const screenBottom=viewport?.height?viewport.offsetTop+viewport.height:(window.innerHeight||0);
+  return Math.max(44,Math.round(box.height+list.height-Math.max(0,box.bottom-screenBottom)-6));
 }
+function fitDraft(){
+  const draft=$('draft'),messages=$('messages');
+  if(mode!=='chat' || !draft.value){draft.style.height='';draft.style.overflowY='';draft.style.removeProperty('font-size');return;}
+  const limit=draftSpace(draft),atNewest=messages.scrollHeight-messages.scrollTop-messages.clientHeight<4;
+  draft.style.removeProperty('font-size');draft.style.height='auto';
+  const borders=draft.offsetHeight-draft.clientHeight,needed=()=>draft.scrollHeight+borders;
+  if(needed()>limit){
+    const base=Number.parseFloat(getComputedStyle(draft).fontSize)||16,fits=size=>{draft.style.fontSize=`${size}px`;return needed()<=limit;};
+    let low=Math.min(MIN_DRAFT_TEXT_PX,base),high=base;
+    if(fits(low)){while(high-low>.5){const mid=(low+high)/2;if(fits(mid))low=mid;else high=mid;}}
+    draft.style.fontSize=`${Math.floor(low*2)/2}px`;
+  }
+  const height=needed();
+  draft.style.height=`${Math.min(height,limit)}px`;draft.style.overflowY=height>limit?'auto':'hidden';
+  // The messages make way from the top, so the newest stays in sight while there is room for it.
+  if(atNewest)messages.scrollTop=messages.scrollHeight;
+}
+// Typing @ in a message box lists the people to mention: those who wrote in this conversation, newest first, then the
+// companions on the radio. Choosing one (tap, click, or arrow keys and Enter or Tab) writes @[name], as Reply does.
+const MENTION_LIMIT=8;
+let mentionState=null;
+function mentionQuery(input){
+  const caret=input.selectionStart;if(caret==null || caret!==input.selectionEnd)return null;
+  const before=input.value.slice(0,caret),at=before.lastIndexOf('@');
+  if(at<0 || (at>0 && !/\s/.test(before[at-1])))return null;
+  const query=before.slice(at+1);
+  if(query.startsWith('[') || /[\n@\]]/.test(query) || query.length>32)return null;
+  return {start:at,query};
+}
+function mentionCandidates(conversation,query){
+  const seen=new Set(),names=[],me=(lastState?.radio?.name||'').toLowerCase();
+  const add=name=>{name=String(name||'').trim();const key=name.toLowerCase();if(!name || name==='You' || key===me || seen.has(key))return;seen.add(key);names.push(name);};
+  for(let i=data.length-1;i>=0;i--)if(data[i][0]===conversation)add(data[i][2]);
+  [...contacts.values()].filter(c=>c.kind==='dm').map(c=>c.name).sort((a,b)=>String(a).localeCompare(String(b),undefined,{sensitivity:'base'})).forEach(add);
+  const q=query.trim().toLowerCase(),rank=name=>name.toLowerCase().startsWith(q)?0:1;
+  return names.map((name,i)=>({name,i})).filter(({name})=>name.toLowerCase().includes(q)).sort((a,b)=>rank(a.name)-rank(b.name)||a.i-b.i).slice(0,MENTION_LIMIT).map(x=>x.name);
+}
+function mentionConversation(input){
+  if(input===$('messageZoomReplyInput'))return Number($('messageZoomReply').dataset.destination);
+  if(input===$('timelineComposeInput'))return Number($('timelineComposeBubble').dataset.destination);
+  return channel();
+}
+function hideMentions(){mentionState=null;$('mentionPicker').hidden=true;$('mentionPicker').replaceChildren();}
+function updateMentions(input){
+  const found=mentionQuery(input),names=found?mentionCandidates(mentionConversation(input),found.query):[];
+  if(!names.length){hideMentions();return;}
+  const picker=$('mentionPicker'),previous=mentionState?.input===input?mentionState.names[mentionState.index]:null;
+  const index=Math.max(0,names.indexOf(previous));
+  mentionState={input,start:found.start,names,index};
+  // The list sits with the box it belongs to, so a box in a dialog keeps it in front, and the floating timeline box
+  // doesn't close when it is pressed.
+  const home=input===$('timelineComposeInput')?$('timelineComposeBubble'):input.closest('dialog')||document.body;
+  if(picker.parentElement!==home)home.append(picker);
+  picker.replaceChildren(...names.map((name,i)=>{
+    const option=document.createElement('li');option.id=`mentionOption${i}`;option.setAttribute('role','option');option.setAttribute('aria-selected',String(i===index));
+    option.textContent=name;
+    option.addEventListener('pointerdown',e=>e.preventDefault());
+    option.addEventListener('mousedown',e=>e.preventDefault());
+    option.onclick=()=>{if(mentionState){mentionState.index=i;insertMention();}};
+    return option;
+  }));
+  picker.hidden=false;input.setAttribute('aria-activedescendant',`mentionOption${index}`);
+  placeMentions(input);
+}
+function placeMentions(input){
+  const picker=$('mentionPicker'),box=input.getBoundingClientRect(),viewport=window.visualViewport;
+  const width=Math.min(Math.max(box.width,220),(window.innerWidth||360)-16),left=Math.max(8,Math.min(box.left,(window.innerWidth||360)-width-8));
+  picker.style.left=`${left}px`;picker.style.width=`${width}px`;
+  const height=picker.offsetHeight,screenTop=viewport?.offsetTop||0,screenBottom=viewport?.height?viewport.offsetTop+viewport.height:(window.innerHeight||0);
+  const above=box.top-height-4>=screenTop+4;
+  picker.style.top=`${above?box.top-height-4:Math.min(box.bottom+4,screenBottom-height-4)}px`;
+}
+function insertMention(){
+  const {input,start,names,index}=mentionState,caret=input.selectionStart,text=`@[${names[index]}] `;
+  input.value=input.value.slice(0,start)+text+input.value.slice(caret);
+  const position=start+text.length;input.setSelectionRange(position,position);
+  hideMentions();input.removeAttribute('aria-activedescendant');input.focus();
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+}
+function mentionKeydown(e){
+  if(!mentionState || mentionState.input!==e.target || e.isComposing)return false;
+  const count=mentionState.names.length;
+  if(e.key==='ArrowDown' || e.key==='ArrowUp'){mentionState.index=(mentionState.index+(e.key==='ArrowDown'?1:count-1))%count;e.preventDefault();updateMentions(e.target);return true;}
+  if((e.key==='Enter' && !e.shiftKey) || e.key==='Tab'){e.preventDefault();e.stopPropagation();insertMention();return true;}
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();hideMentions();e.target.removeAttribute('aria-activedescendant');return true;}
+  return false;
+}
+for(const id of ['draft','messageZoomReplyInput','timelineComposeInput']){
+  const input=$(id);
+  input.addEventListener('input',()=>updateMentions(input));
+  input.addEventListener('click',()=>updateMentions(input));
+  input.addEventListener('keyup',e=>{if(e.key==='ArrowLeft' || e.key==='ArrowRight' || e.key==='Home' || e.key==='End')updateMentions(input);});
+  input.addEventListener('blur',()=>setTimeout(()=>{if(mentionState?.input===input && document.activeElement!==input)hideMentions();},150));
+}
+window.addEventListener('resize',()=>{if(mentionState)placeMentions(mentionState.input);});
+window.visualViewport?.addEventListener('resize',()=>{if(mentionState)placeMentions(mentionState.input);});
 window.addEventListener('resize',()=>fitDraft());
 function syncByteNotice() {
   if(!live) return;
@@ -3475,7 +3573,7 @@ $('messageZoomReplyInput').addEventListener('input',e=>{
   const {drafts,key}=zoomDraftStore();if(key!==undefined)drafts.set(key,e.target.value);
   resizeMessageZoomReply();
 });
-$('messageZoomReplyInput').addEventListener('keydown',e=>{if(e.key!=='Escape' && window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendMessageZoomReply,()=>closeMessageZoomReply());});
+$('messageZoomReplyInput').addEventListener('keydown',e=>{if(mentionKeydown(e))return;if(e.key!=='Escape' && window.handleComposerShortcut)window.handleComposerShortcut(e,'reply',sendMessageZoomReply,()=>closeMessageZoomReply());});
 $('messageZoomPrevious').onclick=()=>navigateMessageZoom(-1);
 $('messageZoomNext').onclick=()=>navigateMessageZoom(1);
 // Escape is handled on keydown (so it can be rebound); `cancel` only covers what keydown did not, such as a mobile back gesture.
@@ -3704,7 +3802,7 @@ function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
   $('draft').focus();
 }
 $('timelineComposeInput').addEventListener('input',e=>{saveTimelineComposerDraft();e.target.setCustomValidity('');markTimelineComposerLength();resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
-$('timelineComposeInput').addEventListener('keydown',e=>{if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
+$('timelineComposeInput').addEventListener('keydown',e=>{if(mentionKeydown(e))return;if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
 // The floating actions, message and reply boxes close when the user presses anywhere else or scrolls.
 // Pointer-down (in the capture phase) is used rather than click: the timeline's own pointer
 // handling captures and re-renders lanes, so a click there never reaches the document.
