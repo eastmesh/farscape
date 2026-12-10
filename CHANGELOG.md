@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Pinching the timeline up and down resizes every track together, not just the one under your fingers.
 - Holding a message in Chat works as on the timeline on phones too: the phone's own long-press menu no longer opens the actions instead of enlarging the message. A right-click in Chat now shows the browser's menu, as on the timeline.
 - Chat's go-to-newest button is a round 44-pixel button everywhere; on phones it was stretched into an oval.
 - The large compose and reply bubble grows to fill the screen on phones as well (it stopped well short before), and once full its text gets smaller to fit instead of scrolling.

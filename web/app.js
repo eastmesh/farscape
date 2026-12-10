@@ -780,6 +780,18 @@ function changeAllTrackHeights(delta){
   try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));}catch{}
   persistTrackHeights();syncTrackHeightSlider();timeline();
 }
+// A vertical pinch changes every track and group bar by the same number of lines from where they were when it began,
+// keeping the differences between them; it is only saved when the fingers lift.
+function snapshotTrackHeights(){return {lines:trackHeightLines,overrides:{...trackHeightOverrides},groups:new Map(trackGroups.map(g=>[g.id,g.heightLines]))};}
+function applyTrackHeightDelta(snapshot,delta,persist){
+  trackHeightLines=stepTrackHeight(snapshot.lines,delta);
+  const overrides={};
+  for(const [key,lines] of Object.entries(snapshot.overrides)){const next=stepTrackHeight(lines,delta);if(next!==trackHeightLines)overrides[key]=next;}
+  trackHeightOverrides=overrides;
+  for(const g of trackGroups){const base=snapshot.groups.get(g.id)??null,next=base===null?null:stepTrackHeight(base,delta);g.heightLines=next===trackHeightLines?null:next;}
+  if(persist){try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));}catch{}persistTrackHeights();persistTrackGroups();}
+  syncTrackHeightSlider();timeline();
+}
 // The selected track (the one a click on the timeline chose, which the composer sends to) taller or shorter.
 function changeSelectedTrackHeight(delta){
   const group=selectedTrackGroup&&trackGroupById(selectedTrackGroup);
@@ -3804,8 +3816,11 @@ board.addEventListener('pointerdown',e=>{
   // The first finger may have started a message hold: cancel it like a lifted finger would.
   const rect=lane.getBoundingClientRect(),width=lane.clientWidth||rect.width,{distance,mid,midY,gapX,gapY}=timelinePinchGeometry();
   if(!width) {timelinePinch=null;return;}
-  // The row between the fingers is the one a vertical pinch resizes; the fingers may rest on the rows either side.
-  const rows='.row[data-track-key],.row[data-track-group-row]',height=pinchHeightTarget(document.elementFromPoint(mid,midY)?.closest?.(rows)||lane.closest(rows));
+  // A vertical pinch resizes every track. The row between the fingers sets the scale: its height follows the fingers
+  // and every other track changes by as many lines. The fingers may rest on the rows either side.
+  // Over the ruler, with no track between the fingers, a pinch only zooms time.
+  const rows='.row[data-track-key],.row[data-track-group-row]',row=document.elementFromPoint(mid,midY)?.closest?.(rows)||lane.closest(rows),target=pinchHeightTarget(row);
+  const height=row?{startLines:target?target.startLines:trackHeightLines,delta:0,snapshot:snapshotTrackHeights()}:null;
   timelinePinch={distance:Math.max(1,distance),span,laneLeft:rect.left,width,anchor:start+(mid-rect.left)/width*span,frame:0,moved:false,axis:null,mid,midY,gapX,gapY,height};
   board.setPointerCapture(e.pointerId);
   // The first finger may have started a message hold: cancel it like a lifted finger would.
@@ -3825,8 +3840,8 @@ board.addEventListener('pointermove',e=>{
   timelinePinch.moved=true;
   if(timelinePinch.axis==='height') {
     const state=timelinePinch.height,mobile=lastTrackMobile??window.matchMedia('(max-width:580px)').matches;
-    const lines=trackHeightFromDrag(state.startLines,geometry.gapY-timelinePinch.gapY,trackHeightForLines(1,mobile));
-    if(lines!==state.currentLines) previewTrackResize(state,lines);
+    const lines=trackHeightFromDrag(state.startLines,geometry.gapY-timelinePinch.gapY,trackHeightForLines(1,mobile)),delta=lines-state.startLines;
+    if(delta!==state.delta){state.delta=delta;applyTrackHeightDelta(state.snapshot,delta,false);}
     return;
   }
   const next=pinchTimeScale(timelinePinch,geometry.distance,geometry.mid);
@@ -3847,10 +3862,8 @@ function endTimelineTouch(e) {
   if(state.frame) cancelAnimationFrame(state.frame);
   if(state.axis==='height') {
     const resized=state.height;
-    if(resized.currentLines===resized.startLines) return;
-    if(e.type!=='pointerup') timeline();
-    else if(resized.kind==='group') setTrackGroupHeight(resized.groupId,resized.currentLines);
-    else setTrackHeight(resized.kind,resized.trackId,resized.currentLines);
+    if(!resized.delta) return;
+    applyTrackHeightDelta(resized.snapshot,e.type==='pointerup'?resized.delta:0,e.type==='pointerup');
     return;
   }
   if(state.moved) timeline();
