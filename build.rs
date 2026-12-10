@@ -38,9 +38,9 @@ BEGIN
       VALUE "CompanyName", "Simon Blandford"
       VALUE "FileDescription", "EastMesh MeshCore Web Client"
       VALUE "FileVersion", "{ver}"
-      VALUE "InternalName", "meshcore-rust-client"
+      VALUE "InternalName", "farscape"
       VALUE "LegalCopyright", "Copyright (C) Simon Blandford. GNU GPL v3."
-      VALUE "OriginalFilename", "meshcore-rust-client.exe"
+      VALUE "OriginalFilename", "farscape.exe"
       VALUE "ProductName", "EastMesh MeshCore Web Client"
       VALUE "ProductVersion", "{ver}"
     END

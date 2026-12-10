@@ -11,7 +11,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  BIN: meshcore-rust-client
+  BIN: farscape
   # Built into the program, so the updater knows which version it is.
   FARSCAPE_VERSION: ${{ github.ref_name }}
 
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-x86_64
-          path: "meshcore-rust-client-*-linux-x86_64.tar.gz"
+          path: "farscape-*-linux-x86_64.tar.gz"
           if-no-files-found: error
 
   windows:
@@ -59,12 +59,12 @@ jobs:
         run: |
           $d = "$env:BIN-$env:GITHUB_REF_NAME-windows-x86_64"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item target/x86_64-pc-windows-msvc/release/meshcore-rust-client.exe, LICENSE, THIRD-PARTY-NOTICES.txt, packaging/windows/install.ps1, packaging/windows/uninstall.ps1, packaging/windows/INSTALL.txt $d
+          Copy-Item target/x86_64-pc-windows-msvc/release/farscape.exe, LICENSE, THIRD-PARTY-NOTICES.txt, packaging/windows/install.ps1, packaging/windows/uninstall.ps1, packaging/windows/INSTALL.txt $d
           Compress-Archive -Path "$d/*" -DestinationPath "$d.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64
-          path: "meshcore-rust-client-*-windows-x86_64.zip"
+          path: "farscape-*-windows-x86_64.zip"
           if-no-files-found: error
 
   macos:
@@ -101,7 +101,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}
-          path: "meshcore-rust-client-*-macos-*.tar.gz"
+          path: "farscape-*-macos-*.tar.gz"
           if-no-files-found: error
 
   release:

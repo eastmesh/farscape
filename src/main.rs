@@ -20,7 +20,7 @@ pub const APP_NAME: &str = "Farscape";
 /// Shown wherever the app is presented, so it is never mistaken for the official app.
 pub const DISCLAIMER: &str = "Independent open-source software, compatible with MeshCore radios. \
 Not affiliated with or endorsed by the MeshCore project.";
-pub const SOURCE_URL: &str = "https://github.com/sblandford/meshcore-rust-client";
+pub const SOURCE_URL: &str = "https://github.com/eastmesh/farscape";
 
 /// `--scan`: list serial ports and MeshCore BLE radios on the console (diagnostics).
 fn scan_cli() {
@@ -173,7 +173,7 @@ fn web_bind(args: &[String], env: Option<&str>) -> Result<std::net::SocketAddr, 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a|a=="--help" || a=="-h") {
-        println!("MeshCore web client\nUsage: meshcore-rust-client [--web|--bind IPv4:PORT] [--scan | --probe DEVICE | --version]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876");
+        println!("MeshCore web client\nUsage: farscape [--web|--bind IPv4:PORT] [--scan | --probe DEVICE | --version]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876");
         return;
     }
     if args.iter().any(|a|a=="--version" || a=="-V") {

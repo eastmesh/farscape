@@ -66,7 +66,7 @@ pub fn platform_suffix() -> Option<&'static str> {
     else { None }
 }
 
-fn exe_name() -> &'static str { if cfg!(windows) { "meshcore-rust-client.exe" } else { "meshcore-rust-client" } }
+fn exe_name() -> &'static str { if cfg!(windows) { "farscape.exe" } else { "farscape" } }
 
 /// Where this platform's installer puts Farscape. Only a copy there replaces itself: one run from a build folder
 /// or a download is left alone.
@@ -462,13 +462,13 @@ mod tests {
     #[test]
     fn releases_give_this_platforms_archive_checksums_and_build() {
         let release = json!({"assets":[
-            {"name":"meshcore-rust-client-v0.9.6-linux-x86_64.tar.gz","browser_download_url":"https://x/l"},
-            {"name":"meshcore-rust-client-v0.9.6-windows-x86_64.zip","browser_download_url":"https://x/w"},
+            {"name":"farscape-v0.9.6-linux-x86_64.tar.gz","browser_download_url":"https://x/l"},
+            {"name":"farscape-v0.9.6-windows-x86_64.zip","browser_download_url":"https://x/w"},
             {"name":"SHA256SUMS.txt","browser_download_url":"https://x/s"},
             {"name":"build.json","browser_download_url":"https://x/b"},
             {"name":"CHANGELOG.md","browser_download_url":"https://x/c"}]});
         let (r, build, log) = parse_release(&release, "-windows-x86_64.zip").unwrap();
-        assert_eq!((r.archive_name.as_str(), r.archive_url.as_str(), r.sums_url.as_str()), ("meshcore-rust-client-v0.9.6-windows-x86_64.zip", "https://x/w", "https://x/s"));
+        assert_eq!((r.archive_name.as_str(), r.archive_url.as_str(), r.sums_url.as_str()), ("farscape-v0.9.6-windows-x86_64.zip", "https://x/w", "https://x/s"));
         assert_eq!((build.as_str(), log.as_deref()), ("https://x/b", Some("https://x/c")));
         assert!(parse_release(&release, "-macos-aarch64.tar.gz").is_err(), "no archive for this platform");
         let old = json!({"assets":[{"name":"meshcore-rust-client-v0.9.5-linux-x86_64.tar.gz","browser_download_url":"https://x/l"},{"name":"SHA256SUMS.txt","browser_download_url":"https://x/s"}]});
@@ -546,9 +546,9 @@ mod tests {
     #[test]
     fn the_program_is_found_inside_the_unpacked_folder() {
         let dir = temp("find");
-        std::fs::create_dir_all(dir.join("meshcore-rust-client-v0.9.6-linux-x86_64")).unwrap();
-        std::fs::write(dir.join("meshcore-rust-client-v0.9.6-linux-x86_64").join(exe_name()), "x").unwrap();
-        assert_eq!(find_file(&dir, exe_name(), 3), Some(dir.join("meshcore-rust-client-v0.9.6-linux-x86_64").join(exe_name())));
+        std::fs::create_dir_all(dir.join("farscape-v0.9.6-linux-x86_64")).unwrap();
+        std::fs::write(dir.join("farscape-v0.9.6-linux-x86_64").join(exe_name()), "x").unwrap();
+        assert_eq!(find_file(&dir, exe_name(), 3), Some(dir.join("farscape-v0.9.6-linux-x86_64").join(exe_name())));
         assert_eq!(find_file(&dir, "missing", 3), None);
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -2,7 +2,6 @@
 set -Eeuo pipefail
 
 REPO="eastmesh/farscape"
-BIN="meshcore-rust-client"
 VERSION="${1:-latest}"
 BIND="${FARSCAPE_BIND:-0.0.0.0:8876}"
 case "$VERSION" in
@@ -44,7 +43,11 @@ curl --fail --silent --show-error --location "$url" -o "$work/$archive"
 curl --fail --silent --show-error --location "$sums" -o "$work/SHA256SUMS.txt"
 (cd "$work" && sha256sum -c SHA256SUMS.txt --ignore-missing)
 tar -xzf "$work/$archive" -C "$work"
-package=$(dirname "$(find "$work" -mindepth 2 -maxdepth 2 -type f -name "$BIN" | head -n1)")
+# Releases before the binary was renamed to farscape used meshcore-rust-client.
+for BIN in farscape meshcore-rust-client; do
+  package="$work/$BIN-$tag-linux-x86_64"
+  [[ -x "$package/$BIN" ]] && break
+done
 [[ -x "$package/$BIN" ]] || { echo 'Archive is missing the executable.' >&2; exit 1; }
 step 'Installing verified binary and user service'
 config="${XDG_CONFIG_HOME:-$HOME/.config}/meshcore-timeline"

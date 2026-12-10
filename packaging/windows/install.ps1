@@ -2,13 +2,17 @@
 # Run in PowerShell from the extracted release folder.
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'Farscape'
+$taskName = 'Farscape MeshCore Service'
 New-Item -ItemType Directory -Force -Path $root | Out-Null
-Copy-Item (Join-Path $PSScriptRoot 'meshcore-rust-client.exe') (Join-Path $root 'meshcore-rust-client.exe') -Force
+# Stop a running copy first, so it frees the port and its program file.
+Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+Copy-Item (Join-Path $PSScriptRoot 'farscape.exe') (Join-Path $root 'farscape.exe') -Force
+# Versions before the rename installed the program as meshcore-rust-client.exe.
+Remove-Item -LiteralPath (Join-Path $root 'meshcore-rust-client.exe') -Force -ErrorAction SilentlyContinue
 foreach ($name in @('LICENSE', 'THIRD-PARTY-NOTICES.txt')) {
   if (Test-Path (Join-Path $PSScriptRoot $name)) { Copy-Item (Join-Path $PSScriptRoot $name) (Join-Path $root $name) -Force }
 }
-$taskName = 'Farscape MeshCore Service'
-$action = New-ScheduledTaskAction -Execute (Join-Path $root 'meshcore-rust-client.exe') -Argument '--web 127.0.0.1:8876'
+$action = New-ScheduledTaskAction -Execute (Join-Path $root 'farscape.exe') -Argument '--web 127.0.0.1:8876'
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Description 'Farscape local web service' -Force | Out-Null

@@ -2,7 +2,7 @@
 
 A **web-only** MeshCore companion client and host service. Run the service on the computer attached to your radio, then open it in any browser on that host or your trusted LAN. Chat and the DAW-inspired conversation timeline share one live companion backend and one composer. Supports USB serial, Bluetooth LE, and TCP companions, subject to host OS and firmware support.
 
-Based on [sblandford/meshcore-rust-client](https://github.com/sblandford/meshcore-rust-client). Upstream history and the [GPL-3.0-only license](LICENSE) are retained. This is independent software, not an official MeshCore app.
+This is independent software, not an official MeshCore app.
 
 ## Screenshots
 
@@ -137,4 +137,8 @@ The default listener is all IPv4 interfaces at port 8876. Set `MESHCORE_BIND` or
 
 The LAN client has no login or TLS. Anyone who can reach it may read conversations, operate the companion, transmit, install updates, and access settings. Keep it on trusted networks; do not expose it to the internet.
 
-See [INSTALL.md](INSTALL.md) for setup and [EASTMESH.md](EASTMESH.md) for service details. Upstream client notes are retained in [UPSTREAM.md](UPSTREAM.md).
+See [INSTALL.md](INSTALL.md) for setup and [EASTMESH.md](EASTMESH.md) for service details.
+
+## License
+
+Farscape is licensed under the [GNU General Public License v3.0 only](LICENSE). It includes modified code from meshcore-rust-client, also GPL-3.0.

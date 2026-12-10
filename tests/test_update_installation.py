@@ -67,7 +67,7 @@ class UpdateInstallationTests(unittest.TestCase):
         self.stub("systemctl", 'echo "systemctl $*" >> "$TEST_LOG"\nif [[ "$*" == *MainPID* ]]; then echo $$; fi\n')
         self.stub("curl", 'echo "curl $*" >> "$TEST_LOG"\necho \'{"connection":{}}\'\n')
         self.stub("cmp", 'echo "cmp $*" >> "$TEST_LOG"\nexit 0\n')
-        self.stub("cargo", 'echo "cargo $*" >> "$TEST_LOG"\nif [[ ${FAIL_BUILD:-0} == 1 ]]; then exit 42; fi\nmkdir -p target/release\nprintf "new binary\\n" > target/release/meshcore-rust-client\n')
+        self.stub("cargo", 'echo "cargo $*" >> "$TEST_LOG"\nif [[ ${FAIL_BUILD:-0} == 1 ]]; then exit 42; fi\nmkdir -p target/release\nprintf "new binary\\n" > target/release/farscape\n')
 
     def stub(self, name, body):
         path = self.bin / name
