@@ -115,6 +115,8 @@ def handle(f):
     elif c == 27:
         send(bytes([6, 0, 1, 2, 3, 4]) + struct.pack('<I', 3000))
         later(1.0, bytes([0x87, 0]) + f[1:7] + struct.pack('<HHhhIIIIIIIIHhHHII', 4105, 0, -112, -87, 5321, 1210, 3600, 86400 * 3 + 7200, 900, 310, 4000, 1300, 2, -22, 12, 340, 7200, 3))
+    elif c == 39 and len(f) == 4:  # own telemetry: no key, answered at once
+        send(bytes([0x8B, 0]) + ME[:6] + bytes([1, 116, 0x01, 0xA0, 1, 103, 0x00, 0xE6]))
     elif c == 39:
         send(bytes([6, 0, 5, 6, 7, 8]) + struct.pack('<I', 3000))
         later(1.0, bytes([0x8B, 0]) + f[4:10] + bytes([1, 116, 0x01, 0x9A, 1, 103, 0x00, 0xD2]))
@@ -141,8 +143,6 @@ def handle(f):
         send(bytes([9]) + struct.pack('<I', int(time.time()) - 42))
     elif c == 42:  # advert path for any contact: via 5a
         send(bytes([22]) + struct.pack('<I', now - 900) + bytes([1, 0x5A]))
-    elif c == 39 and len(f) == 4:  # own telemetry
-        send(bytes([0x8B, 0]) + ME[:6] + bytes([1, 116, 0x01, 0xA0, 1, 103, 0x00, 0xE6]))
     elif c == 50:  # binary request: neighbours (6) or owner info (7)
         tag = bytes([9, 8, 7, 6])
         send(bytes([6, 0]) + tag + struct.pack('<I', 3000))

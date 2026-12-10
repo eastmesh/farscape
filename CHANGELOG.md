@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-10
 
+- The code that talks to your radio (USB, TCP and Bluetooth, and the MeshCore companion protocol) has been rewritten from scratch for Farscape. Nothing should look or work differently; if your radio connects or behaves differently than before, please report it.
 - The program is now called `farscape` (`farscape.exe` on Windows) instead of `meshcore-rust-client`. Installing a new release replaces the old program, and your settings and history are kept.
 - Channel emojis on the timeline are no longer cut off at the top on Linux (Firefox and Chrome): each emoji now gets its font's full height in the label, at every emoji size, so the whole picture shows however a font draws it.
 - A channel, DM or room whose name has an emoji uses the first one as its track emoji, unless you choose another. The name beside it leaves that emoji out so it isn't shown twice, and **Fill missing emojis** leaves those tracks alone.
