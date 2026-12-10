@@ -1,11 +1,31 @@
 #!/usr/bin/env python3
-"""Simulated MeshCore companion radio on a pty, for testing the desktop client."""
-import os, struct, time, select, sys, tty
+"""Simulated MeshCore companion radio, for testing Farscape.
 
-master, slave = os.openpty()
-tty.setraw(slave)
-path = os.ttyname(slave)
-print('pty', path, flush=True)
+    python3 tools/radio_sim.py                  # on a pty (prints its path)
+    python3 tools/radio_sim.py --tcp 5055       # on 127.0.0.1:5055: connect Farscape over TCP
+    python3 tools/radio_sim.py --tcp 5055 --busy  # plus half an hour of chatter on more channels
+
+--busy is the sample traffic used for the README screenshots (see tools/readme_screenshots.js).
+"""
+import os, struct, time, select, sys, tty, random
+
+TCP_PORT = int(sys.argv[sys.argv.index('--tcp') + 1]) if '--tcp' in sys.argv else None
+BUSY = '--busy' in sys.argv
+if TCP_PORT:
+    import socket
+    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(('127.0.0.1', TCP_PORT)); srv.listen(1)
+    print('tcp 127.0.0.1:%d' % TCP_PORT, flush=True)
+    conn, _ = srv.accept(); master = conn.fileno()
+    def write_out(data): conn.sendall(data)
+    def read_in(): return conn.recv(4096)
+else:
+    master, slave = os.openpty()
+    tty.setraw(slave)
+    path = os.ttyname(slave)
+    print('pty', path, flush=True)
+    def write_out(data): os.write(master, data)
+    def read_in(): return os.read(master, 1024)
 
 ME = bytes(range(0xA0, 0xC0))
 def key(n): return bytes([n] * 32)
@@ -25,13 +45,33 @@ def dm(pk, text, txt=0, extra=b'', ts=None, hops=0xFF):
 queue += [chan_msg(0, b'Gary: Good morning mesh!', ts=now - 3600), chan_msg(0, b'Dave: Anyone on the hill today?', hops=4),
           dm(key(0x11), b'Hi there, are you receiving me?'), chan_msg(1, b'Tester: ping 1')]
 
+if BUSY:
+    CHANNELS.update({2: (b'#hiking', bytes(range(1, 17))), 3: (b'#weather', bytes(range(2, 18))), 4: (b'#emergency', bytes(range(3, 19)))})
+    random.seed(7)
+    LINES = {
+        0: [b'Priya: Loud and clear from the harbour', b'Tom: New repeater on the water tower is up', b'Gary: Nice, 3 hops to the valley now', b'Mei: Hearing you via Hilltop', b'Dave: Coffee at the market at 11?', b'Priya: Count me in', b'Sam: Testing from the bike, moving north', b'Tom: Signal report: -7 SNR at the bridge', b'Mei: Battery at 80%, solar working well', b'Gary: Anyone tried the new firmware?', b'Sam: Yes, adverts much quicker', b'Priya: Lunch break, back on at 2'],
+        1: [b'Tester: ping 2', b'Ana: pong', b'Tester: ping 3', b'Ana: pong from the attic node', b'Tester: route test via 5a'],
+        2: [b'Mei: Ridge path is clear this morning', b'Jon: Car park full by 9', b'Mei: Summit in 40 min', b'Jon: Fog lifting over the lake', b'Ana: Taking the long loop', b'Mei: Made it! Great view'],
+        3: [b'WxBot: 11C, wind SW 14 km/h', b'WxBot: Rain from 15:00', b'Tom: Gusty on the coast', b'WxBot: Pressure falling 1008 hPa', b'Priya: Sunny in town still'],
+        4: [b'Net: Weekly net check-in at 12:00', b'Gary: Check in, Gary, harbour', b'Mei: Check in, Mei, ridge', b'Net: Thanks all, 6 stations'],
+    }
+    for idx, lines in LINES.items():
+        for i, t in enumerate(lines):
+            ts = now - 1750 + int(1750 * (i + random.random() * 0.6) / len(lines))
+            queue.append(chan_msg(idx, t, snr=random.randint(-12, 8), hops=random.randint(0, 4), ts=ts))
+    for i, t in enumerate([b'Are you coming to the meetup?', b'I can bring the spare antenna', b'See you there!']):
+        queue.append(dm(key(0x11), t, ts=now - 1500 + i * 500))
+    queue.append(dm(key(0x44), b'On my way, 10 min', ts=now - 700))
+    queue[0] = chan_msg(0, b'Gary: Good morning mesh!', ts=now - 1700)  # keep the opening message inside the first half hour
+    queue.sort(key=lambda f: struct.unpack('<I', f[7:11] if f[0] == 17 else f[12:16])[0])
+
 def contact_frame(code, c):
     pk, typ, flags, plen, path, name = c
     return bytes([code]) + pk + bytes([typ, flags, plen]) + path.ljust(64, b'\0') + name.ljust(32, b'\0') + \
         struct.pack('<IiiI', now - 600, 51500000, -120000, now)
 
 def send(frame):
-    os.write(master, b'>' + struct.pack('<H', len(frame)) + frame)
+    write_out(b'>' + struct.pack('<H', len(frame)) + frame)
 
 buf = b''
 pending = []  # (time, frame)
@@ -121,7 +161,7 @@ while True:
     r, _, _ = select.select([master], [], [], 0.1)
     if r:
         try:
-            buf += os.read(master, 1024)
+            buf += read_in()
         except OSError:
             time.sleep(0.2); continue
         while True:
