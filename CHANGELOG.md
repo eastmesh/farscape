@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- The header clock can be shown on phones turned sideways without showing it when they are upright: Settings → Clocks has a switch for each. If you had it on for phones, both start on.
+- On phones, the button that opens the list of chats says **Chats** instead of Conversations.
 - Messages in Chat answer the same gestures as on the timeline: holding one enlarges it, and a double-click or double-tap brings up Copy, Reply and Favourite. **Swap click and hold with double click on messages** in Settings → Messages swaps them in Chat too.
 - Chat's messages sit in the middle of the column. Settings → Messages → **Centre messages in the chat column** turns this off, to put yours on the right and everyone else's on the left as before. It is saved in profiles.
 - Tracks can be dragged into and out of groups on the timeline: drag a track's handle among a group's tracks (or onto the lower half of its bar, which is outlined) to add it, or beside an ungrouped track to take it out.

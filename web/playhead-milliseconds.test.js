@@ -40,6 +40,8 @@ test('the day period is half height in every clock face, drawn in segments and L
 test('the header clock shows hours and minutes, and hides on phones',()=>{
  const body=app.slice(app.indexOf('function updateSystemClock('),app.indexOf('updateSystemClock();'));
  assert.match(body,/hour:'2-digit',minute:'2-digit'/);
- assert.match(html,/@media\(max-width:580px\),\(max-height:500px\) and \(orientation:landscape\)\{html:not\(\[data-header-clock-phones="on"\]\) body #systemClock\{display:none\}\}/,'unless Show the header clock on phones is on');
+ assert.match(html,/@media\(max-width:580px\) and \(orientation:portrait\)\{html:not\(\[data-header-clock-phones="on"\]\) body #systemClock\{display:none\}\}/,'upright, unless Show the header clock on phones held upright is on');
+ assert.match(html,/@media\(max-height:500px\) and \(orientation:landscape\),\(max-width:580px\) and \(orientation:landscape\)\{html:not\(\[data-header-clock-landscape="on"\]\) body #systemClock\{display:none\}\}/,'sideways, unless its own switch is on');
+ assert.match(app,/const landscape=localStorage\.getItem\('headerClockLandscape'\);headerClockLandscape=landscape\?landscape==='on':headerClockPhones;/,'the sideways switch starts as the phones one was');
  assert.match(body,/if\(headerClockSeconds\)options\.second='2-digit'/,'seconds only when chosen');
 });

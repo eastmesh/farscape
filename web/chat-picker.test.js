@@ -49,3 +49,8 @@ test('refresh keeps a pending timeline destination until submit', () => {
   vm.createContext(context);vm.runInContext(sidebar,context);context.sidebar();
   assert.equal(nodes.timelineChatTarget.value,'1');
 });
+
+test('the button that opens the full-screen list of chats on phones says Chats', () => {
+  assert.match(html, /aria-controls="chatPickerDialog">Chats<\/button>/);
+  assert.match(html, /<h1 id="chatPickerTitle">Chats<\/h1>/);
+});
