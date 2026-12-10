@@ -5,14 +5,13 @@
 //! by the identifier macOS gives them (a UUID, not the radio's address). macOS asks for the PIN itself when the radio
 //! wants one.
 
-use super::{looks_like_companion, stopping, uart, Found, Side, Sightings};
+use super::{looks_like_companion, uart, Found, ScanEnd, Side, Sightings};
 use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
 use objc2_core_bluetooth::*;
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSNumber, NSString, NSUUID};
-use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -171,10 +170,10 @@ impl Bluetooth {
     }
 
     /// Wait up to `seconds` for the event `pick` accepts, giving up if the link is closed or the radio goes.
-    fn until<T>(&self, seconds: u64, stop: &AtomicBool, what: &str, mut pick: impl FnMut(Event) -> Option<Result<T, String>>) -> Result<T, String> {
+    fn until<T>(&self, seconds: u64, side: &Side, what: &str, mut pick: impl FnMut(Event) -> Option<Result<T, String>>) -> Result<T, String> {
         let deadline = Instant::now() + Duration::from_secs(seconds);
         while Instant::now() < deadline {
-            if stopping(stop) {
+            if side.stopping() {
                 return Err("cancelled".into());
             }
             match self.events.recv_timeout(Duration::from_millis(100)) {
@@ -192,10 +191,10 @@ impl Bluetooth {
     }
 }
 
-pub(super) fn scan(sightings: &Sightings, stop: &AtomicBool) -> Result<(), String> {
+pub(super) fn scan(sightings: &Sightings, end: &ScanEnd) -> Result<(), String> {
     let bluetooth = Bluetooth::start()?;
     unsafe { bluetooth.manager.scanForPeripheralsWithServices_options(None, None) };
-    while !stopping(stop) {
+    while !end.reached() {
         if let Ok(Event::Seen(found, services)) = bluetooth.events.recv_timeout(Duration::from_millis(200)) {
             if looks_like_companion(&found.name, &services) {
                 sightings.saw(found);
@@ -224,13 +223,12 @@ pub(super) fn run(id: &str, _pin: u32, side: &Side) -> Result<(), String> {
 }
 
 fn talk(bluetooth: &Bluetooth, radio: &CBPeripheral, side: &Side) -> Result<(), String> {
-    let stop = &side.stop;
-    bluetooth.until(30, stop, "connecting", |event| matches!(event, Event::Connected).then_some(Ok(())))?;
+    bluetooth.until(30, side, "connecting", |event| matches!(event, Event::Connected).then_some(Ok(())))?;
 
     side.status("Discovering services…");
     let service_uuid = unsafe { CBUUID::UUIDWithString(&NSString::from_str(uart::SERVICE)) };
     unsafe { radio.discoverServices(Some(&NSArray::from_retained_slice(&[service_uuid]))) };
-    bluetooth.until(20, stop, "discovering services", |event| match event {
+    bluetooth.until(20, side, "discovering services", |event| match event {
         Event::Services(result) => Some(result),
         _ => None,
     })?;
@@ -238,7 +236,7 @@ fn talk(bluetooth: &Bluetooth, radio: &CBPeripheral, side: &Side) -> Result<(), 
         .and_then(|list| list.iter().find(|s| is(s, uart::SERVICE)))
         .ok_or("the device has no MeshCore (Nordic UART) service")?;
     unsafe { radio.discoverCharacteristics_forService(None, &service) };
-    bluetooth.until(20, stop, "discovering characteristics", |event| match event {
+    bluetooth.until(20, side, "discovering characteristics", |event| match event {
         Event::Characteristics(result) => Some(result),
         _ => None,
     })?;
@@ -249,7 +247,7 @@ fn talk(bluetooth: &Bluetooth, radio: &CBPeripheral, side: &Side) -> Result<(), 
 
     // Subscribing is what makes macOS ask for the PIN, if the radio wants one, so allow time to type it.
     unsafe { radio.setNotifyValue_forCharacteristic(true, &from_radio) };
-    bluetooth.until(60, stop, "subscribing", |event| match event {
+    bluetooth.until(60, side, "subscribing", |event| match event {
         Event::Subscribed(result) => Some(result.map_err(|e| format!("cannot subscribe to the radio: {e}"))),
         _ => None,
     })?;

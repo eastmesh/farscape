@@ -714,6 +714,8 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     "ble" => scan.as_ref().and_then(|(s,_)|s.found().into_iter().find(|f|f.id==endpoint)).map(|f|Target::Ble{id:f.id,name:f.name,pin:value["pin"].as_u64().filter(|p|*p<=999999).unwrap_or(0) as u32}),
                     _ => None,
                 });
+                // A scan still listening would compete with the new connection for the Bluetooth radio.
+                if let (Some((s,_)),Some(Target::Ble{..}))=(&scan,&target) { s.stop(); }
                 if let Some(t)=target { pending=Some(t.clone()); paused=false; retry=std::time::Instant::now()+Duration::from_secs(10); app.me=None; app.remotes.clear(); room_pending.clear(); attempted.clear(); app.connect(t); Ok(()) } else { Err("Select a discovered device or enter a TCP IP:port") }
             }
             "disconnect" => { paused=true;pending=None;app.disconnect(); Ok(()) }

@@ -5,9 +5,8 @@
 //! to the radio's notifications and write frames to it one at a time.
 
 use super::dbus::{Bus, Kind, Message, Value, AGENT_PATH};
-use super::{looks_like_companion, stopping, uart, Found, Side, Sightings};
+use super::{looks_like_companion, uart, Found, ScanEnd, Side, Sightings};
 use std::collections::VecDeque;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 const BLUEZ: &str = "org.bluez";
@@ -52,13 +51,13 @@ fn start_discovery(bus: &mut Bus, adapter: &str) -> Result<(), String> {
     }
 }
 
-pub(super) fn scan(sightings: &Sightings, stop: &AtomicBool) -> Result<(), String> {
+pub(super) fn scan(sightings: &Sightings, end: &ScanEnd) -> Result<(), String> {
     let mut bus = Bus::system()?;
     let adapter = adapter(&objects(&mut bus)?)?;
     start_discovery(&mut bus, &adapter)?;
     let mut result = Ok(());
     // BlueZ adds what it hears to its objects; look through them now and then.
-    while !stopping(stop) {
+    while !end.reached() {
         match objects(&mut bus) {
             Ok(all) => {
                 for (path, interfaces) in all.entries() {

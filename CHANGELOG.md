@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-10
 
+- A Bluetooth scan now stops after 30 seconds, or as soon as you connect, instead of running until Farscape is closed. It no longer competes with your radio's Bluetooth connection. Radios it found stay in the list.
+- If the radio gives an answer Farscape doesn't expect, nothing gets stuck any more. Before, new messages could stop arriving until you reconnected, or a message could stay on "Sending…" or a room on "Logging in…". Now the message shows as failed so you can retry it, and the room login can be tried again.
 - The code that talks to your radio (USB, TCP and Bluetooth, and the MeshCore companion protocol) has been rewritten from scratch for Farscape. Nothing should look or work differently; if your radio connects or behaves differently than before, please report it.
 - Farscape updates itself from ready-built downloads instead of a git checkout, so Settings → Updates now works for installs made with the Linux, Windows and macOS installers, with no git, Rust or building needed. Updates are new releases. Each update is checked against its SHA-256 and test-run before it replaces the program; the old one is kept as `.previous`, and Farscape restarts itself. Copies from 0.9.5 or older need one last update by hand.
 - The program is now called `farscape` (`farscape.exe` on Windows) instead of `meshcore-rust-client`. Installing a new release replaces the old program, and your settings and history are kept.

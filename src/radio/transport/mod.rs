@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 mod stream;
 pub mod serial;
@@ -193,7 +194,24 @@ impl Sightings {
     }
 }
 
-/// A Bluetooth LE scan running in the background until dropped.
+/// How long a scan listens before it stops by itself. Scanning shares the computer's Bluetooth radio with every
+/// connection it has, so it is not left running once nearby radios have had time to be heard.
+const SCAN_TIME: Duration = Duration::from_secs(30);
+
+/// When a scan ends: once its scanner is stopped or dropped, or its time is up.
+pub(crate) struct ScanEnd {
+    stop: Arc<AtomicBool>,
+    at: Instant,
+}
+
+impl ScanEnd {
+    pub fn reached(&self) -> bool {
+        self.stop.load(Ordering::Relaxed) || Instant::now() >= self.at
+    }
+}
+
+/// A Bluetooth LE scan running in the background for [`SCAN_TIME`], or until stopped or dropped. What it found stays
+/// listed after it stops.
 pub struct Scanner {
     sightings: Sightings,
     error: Arc<Mutex<Option<String>>>,
@@ -202,14 +220,20 @@ pub struct Scanner {
 
 impl Scanner {
     pub fn start() -> Scanner {
+        Scanner::start_for(SCAN_TIME, ble::scan)
+    }
+
+    /// Run `scan` on a thread of its own until `time` is up.
+    fn start_for(time: Duration, scan: impl FnOnce(&Sightings, &ScanEnd) -> Result<(), String> + Send + 'static) -> Scanner {
         let sightings = Sightings::default();
         let error = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
-        let (s, e, st) = (sightings.clone(), error.clone(), stop.clone());
+        let end = ScanEnd { stop: stop.clone(), at: Instant::now() + time };
+        let (s, e) = (sightings.clone(), error.clone());
         std::thread::Builder::new()
             .name("ble-scan".into())
             .spawn(move || {
-                if let Err(why) = ble::scan(&s, &st) {
+                if let Err(why) = scan(&s, &end) {
                     *e.lock().unwrap() = Some(why);
                 }
             })
@@ -226,16 +250,18 @@ impl Scanner {
     pub fn error(&self) -> Option<String> {
         self.error.lock().unwrap().clone()
     }
-}
 
-impl Drop for Scanner {
-    fn drop(&mut self) {
+    /// Stop listening, keeping what was found: before connecting, so the scan doesn't compete with the connection
+    /// for the Bluetooth radio.
+    pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
 
-fn stopping(flag: &AtomicBool) -> bool {
-    flag.load(Ordering::Relaxed)
+impl Drop for Scanner {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 #[cfg(test)]
@@ -252,6 +278,32 @@ mod tests {
             Found { id: "A".into(), name: "MeshCore-A".into(), rssi: Some(-60), paired: true },
             Found { id: "B".into(), name: String::new(), rssi: None, paired: true },
         ]);
+    }
+
+    #[test]
+    fn a_scan_ends_when_its_time_is_up_or_it_is_stopped_and_keeps_what_it_found() {
+        let (ended, scans_ended) = channel();
+        let scan = |time| {
+            let ended = ended.clone();
+            Scanner::start_for(time, move |sightings, end| {
+                sightings.saw(Found { id: "A".into(), name: "MeshCore-A".into(), rssi: None, paired: false });
+                while !end.reached() {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                ended.send(()).unwrap();
+                Ok(())
+            })
+        };
+        let wait = || scans_ended.recv_timeout(Duration::from_secs(5)).expect("the scan to end");
+        let timed = scan(Duration::from_millis(50));
+        wait();
+        assert_eq!(timed.found().len(), 1, "what was found stays listed");
+        let stopped = scan(Duration::from_secs(600));
+        stopped.stop();
+        wait();
+        assert_eq!(stopped.found().len(), 1);
+        drop(scan(Duration::from_secs(600)));
+        wait();
     }
 
     #[test]

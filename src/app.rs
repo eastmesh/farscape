@@ -514,14 +514,32 @@ impl App {
                     self.cli_log.pop_front();
                 }
             }
-            (request, _, reply) => {
+            (request, purpose, reply) => {
                 // Never a key in the log.
-                let reply = match reply {
+                let shown = match reply {
                     Reply::PrivateKey(_) => "PrivateKey(…)".to_string(),
                     other => format!("{other:?}"),
                 };
-                self.note(format!("Unexpected reply {reply} to {}", request.name()));
+                self.note(format!("Unexpected reply {shown} to {}", request.name()));
+                self.release(&request, purpose, "The companion gave an unexpected answer to the login command.");
             }
+        }
+    }
+
+    /// Let go of what was waiting on a request the radio answered without doing it, so nothing is left stuck: a
+    /// message fetch that would never finish, a message left "Sending…", a room login left "Logging in…".
+    fn release(&mut self, request: &Request, purpose: Purpose, login_error: &str) {
+        match (request, purpose) {
+            (_, Purpose::NewNode(c)) => self.heard_not_added(*c),
+            (Request::NextMessage, _) => self.syncing = false,
+            (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
+            (Request::Login { to, .. }, _) => {
+                let remote = self.remote(*to);
+                remote.busy = None;
+                remote.login_deadline = None;
+                remote.login_error = Some(login_error.into());
+            }
+            _ => {}
         }
     }
 
@@ -564,20 +582,12 @@ impl App {
 
     /// The radio's firmware has the feature a request needs switched off.
     fn on_disabled(&mut self, request: Request, purpose: Purpose) {
-        // Release whatever was waiting on the answer, as for an error, so it is not stuck.
-        match (&request, purpose) {
-            (_, Purpose::NewNode(c)) => return self.heard_not_added(*c),
-            (Request::NextMessage, _) => self.syncing = false,
-            (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
-            (Request::Login { to, .. }, _) => {
-                let remote = self.remote(*to);
-                remote.busy = None;
-                remote.login_deadline = None;
-                remote.login_error = Some("Room login is disabled in the radio firmware.".into());
-            }
-            _ => {}
+        // A node the radio can't be asked about is simply listed as heard.
+        let looking_up_node = matches!(purpose, Purpose::NewNode(_));
+        self.release(&request, purpose, "Room login is disabled in the radio firmware.");
+        if !looking_up_node {
+            self.toast("That feature is disabled in the radio firmware".into());
         }
-        self.toast("That feature is disabled in the radio firmware".into());
     }
 
     fn on_device_info(&mut self, d: DeviceInfo) {
@@ -1784,6 +1794,34 @@ pub(crate) mod tests {
         let remote = &app.remotes[&[3; 32]];
         assert_eq!(remote.busy, None);
         assert!(remote.login_error.is_some());
+    }
+
+    #[test]
+    fn an_unexpected_reply_leaves_nothing_stuck() {
+        let (mut app, _sent) = connected_app();
+        // A message fetch answered with a code this version doesn't know: fetching can start again later.
+        app.syncing = true;
+        app.sent(Request::NextMessage, Purpose::Plain);
+        app.receive(&[99]);
+        assert!(!app.syncing);
+        app.session.queue_mut().clear();
+        app.receive(&[0x83]);
+        assert!(queued_commands(&app).contains(&Request::NextMessage), "messages waiting are fetched again");
+        // A direct message answered with a plain OK instead of its delivery code: failed, so it can be sent again.
+        let key = ChatKey::Contact([4; 32]);
+        let id = outgoing(&mut app, key, 100, "hello");
+        app.chats.get_mut(&key).unwrap().msgs.last_mut().unwrap().status = Status::Pending;
+        app.sent(Request::SendText { kind: text::PLAIN, attempt: 0, timestamp: 100, to: [4; 32], text: "hello".into() }, Purpose::Send(key, id));
+        app.receive(&[0]);
+        assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Failed);
+        // A room login answered with a plain OK: no longer "Logging in…".
+        app.login([3; 32], "pw");
+        app.send_queued(|r| matches!(r, Request::Login { .. }));
+        app.receive(&[0]);
+        let remote = &app.remotes[&[3; 32]];
+        assert_eq!(remote.busy, None);
+        assert!(remote.login_error.as_deref().is_some_and(|e| e.contains("unexpected answer")));
+        assert!(app.log.iter().any(|(_, line)| line.starts_with("Unexpected reply Ok to Login")));
     }
 
     #[test]

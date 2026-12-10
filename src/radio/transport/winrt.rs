@@ -3,8 +3,7 @@
 //! Devices are known by their Bluetooth address. Windows pairs with the PIN when asked to, and calls back on its own
 //! threads with adverts and notifications.
 
-use super::{looks_like_companion, stopping, Found, LinkEvent, Side, Sightings};
-use std::sync::atomic::AtomicBool;
+use super::{looks_like_companion, Found, LinkEvent, ScanEnd, Side, Sightings};
 use std::time::Duration;
 use windows::core::{Ref, GUID, HSTRING};
 use windows::Devices::Bluetooth::Advertisement::{BluetoothLEAdvertisementReceivedEventArgs, BluetoothLEAdvertisementWatcher, BluetoothLEScanningMode};
@@ -39,7 +38,7 @@ fn address_value(text: &str) -> Option<u64> {
     (hex.len() == 12).then(|| u64::from_str_radix(&hex, 16).ok()).flatten()
 }
 
-pub(super) fn scan(sightings: &Sightings, stop: &AtomicBool) -> Result<(), String> {
+pub(super) fn scan(sightings: &Sightings, end: &ScanEnd) -> Result<(), String> {
     let watcher = BluetoothLEAdvertisementWatcher::new().map_err(why)?;
     // Active scanning asks for the scan response too, which is where many radios put their name.
     watcher.SetScanningMode(BluetoothLEScanningMode::Active).map_err(why)?;
@@ -58,7 +57,7 @@ pub(super) fn scan(sightings: &Sightings, stop: &AtomicBool) -> Result<(), Strin
     );
     let token = watcher.Received(&on_advert).map_err(why)?;
     watcher.Start().map_err(|e| format!("cannot start scanning (is Bluetooth on?): {}", why(e)))?;
-    while !stopping(stop) {
+    while !end.reached() {
         std::thread::sleep(Duration::from_millis(200));
     }
     let _ = watcher.Stop();
