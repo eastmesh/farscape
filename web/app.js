@@ -3123,24 +3123,37 @@ messageActionFavorite.onclick=()=>{
   // Re-showing the bubble also relabels the button from the message's new favourite state.
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
 };
-// Chat: holding a message (or right-clicking it) opens the same actions as on the timeline: copy, reply, favourite.
-// Moving the finger, as when scrolling, cancels the hold; links in the message keep their own taps.
+// Chat: a message answers the same gestures as on the timeline. Holding it enlarges it and a double click or double tap
+// opens its actions (copy, reply, favourite); Settings → Messages can swap the two. A right-click opens the actions.
+// Moving the finger, as when scrolling, cancels a hold; links in the message keep their own taps. Double taps are timed
+// here, since iOS does not count taps in click.detail.
 function chatMessageArticle(message){const key=stableMessageKey(message);return [...$('messages').querySelectorAll('article')].find(item=>item.dataset.key===key)||null;}
-let chatHold=null;
+const CHAT_DOUBLE_TAP_MS=300;
+let chatHold=null,chatHeld=false,chatLastTap=null;
 function cancelChatHold(){if(chatHold){clearTimeout(chatHold.timer);chatHold=null;}}
+const chatEnlarge=(item,byHold)=>{if(!$('messageZoomDialog').open){openMessageZoom(item.message);zoomOpenedByPress=byHold;}};
+const chatActions=item=>{window.getSelection?.()?.removeAllRanges();showMessageActionsBubble(item.message,item);};
+const chatHoldAction=item=>messageGestures==='swap'?chatActions(item):chatEnlarge(item,true);
+const chatDoubleAction=item=>messageGestures==='swap'?chatEnlarge(item,false):chatActions(item);
+const chatGestureItem=e=>{const item=e.target.closest?.('article');return item?.message && !e.target.closest('a,button')?item:null;};
 $('messages').addEventListener('pointerdown',e=>{
-  cancelChatHold();
-  const item=e.target.closest?.('article');
-  if(!item?.message || (e.button!==0 && e.pointerType==='mouse') || e.target.closest('a,button'))return;
-  const hold={x:e.clientX,y:e.clientY,item,timer:setTimeout(()=>{chatHold=null;window.getSelection?.()?.removeAllRanges();showMessageActionsBubble(item.message,item);},550)};
-  chatHold=hold;
+  cancelChatHold();chatHeld=false;
+  const item=chatGestureItem(e);
+  if(!item || (e.button!==0 && e.pointerType==='mouse'))return;
+  chatHold={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{chatHold=null;chatHeld=true;chatLastTap=null;window.getSelection?.()?.removeAllRanges();chatHoldAction(item);},550)};
 });
 $('messages').addEventListener('pointermove',e=>{if(chatHold && Math.hypot(e.clientX-chatHold.x,e.clientY-chatHold.y)>8)cancelChatHold();});
 for(const type of ['pointerup','pointercancel','scroll'])$('messages').addEventListener(type,cancelChatHold);
+$('messages').addEventListener('click',e=>{
+  if(chatHeld){chatHeld=false;return;}
+  const item=chatGestureItem(e);if(!item){chatLastTap=null;return;}
+  const now=performance.now(),last=chatLastTap;
+  if(last && last.item===item && now-last.at<=CHAT_DOUBLE_TAP_MS && Math.hypot(e.clientX-last.x,e.clientY-last.y)<=24){chatLastTap=null;chatDoubleAction(item);return;}
+  chatLastTap={item,at:now,x:e.clientX,y:e.clientY};
+});
 $('messages').addEventListener('contextmenu',e=>{
-  const item=e.target.closest?.('article');
-  if(!item?.message || e.target.closest('a,button'))return;
-  e.preventDefault();cancelChatHold();showMessageActionsBubble(item.message,item);
+  const item=chatGestureItem(e);if(!item)return;
+  e.preventDefault();cancelChatHold();chatActions(item);
 });
 // Reply in Chat starts the message box with the sender's mention (in channels and rooms) and puts the cursor after it.
 function replyInChat(message){
