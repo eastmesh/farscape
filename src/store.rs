@@ -50,6 +50,40 @@ fn save_contacts_at(dir: &Path, pubkey: &[u8; 32], contacts: &[crate::proto::Con
     let records: Vec<String> = contacts.iter().map(|c| hex(&crate::proto::contact_record(c))).collect();
     write_private(&contact_cache_path(dir, pubkey), &serde_json::to_vec(&records)?)
 }
+// Every contact a radio has had, kept on the server so a contact the radio drops (to make room, say) can be added back,
+// and is still known as a room or a companion. Per radio, alongside its contact list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnownContact {
+    pub pubkey: [u8; 32],
+    pub kind: u8,
+    pub name: String,
+    /// When it left the radio, and who removed it ("radio" or "you"); `None` while it is on the radio.
+    pub removed: Option<(u64, String)>,
+}
+fn known_contacts_path(dir: &Path, pubkey: &[u8; 32]) -> PathBuf { dir.join(format!("contacts-known-{}.json", hex(pubkey))) }
+fn load_known_contacts_at(dir: &Path, pubkey: &[u8; 32]) -> Vec<KnownContact> {
+    let data = std::fs::read(known_contacts_path(dir, pubkey)).ok().filter(|b| b.len() <= 16_777_216);
+    let Some(values) = data.and_then(|b| serde_json::from_slice::<Vec<serde_json::Value>>(&b).ok()) else { return Vec::new() };
+    values.iter().filter_map(|v| {
+        let pubkey: [u8; 32] = unhex(v["key"].as_str()?)?.try_into().ok()?;
+        let removed = v["removedAt"].as_u64().map(|at| (at, v["removedBy"].as_str().unwrap_or("radio").to_string()));
+        Some(KnownContact { pubkey, kind: u8::try_from(v["kind"].as_u64()?).ok()?, name: v["name"].as_str()?.to_string(), removed })
+    }).collect()
+}
+fn save_known_contacts_at(dir: &Path, pubkey: &[u8; 32], list: &[KnownContact]) -> std::io::Result<()> {
+    let records: Vec<_> = list.iter().map(|k| {
+        let mut v = serde_json::json!({"key":hex(&k.pubkey),"kind":k.kind,"name":k.name});
+        if let Some((at, by)) = &k.removed { v["removedAt"] = (*at).into(); v["removedBy"] = by.clone().into(); }
+        v
+    }).collect();
+    write_private(&known_contacts_path(dir, pubkey), &serde_json::to_vec(&records)?)
+}
+pub fn load_known_contacts(pubkey: &[u8; 32]) -> Vec<KnownContact> { load_known_contacts_at(&crate::util::data_dir(), pubkey) }
+pub fn save_known_contacts(pubkey: &[u8; 32], list: &[KnownContact]) -> std::io::Result<()> {
+    let dir = crate::util::data_dir();
+    std::fs::create_dir_all(&dir)?;
+    save_known_contacts_at(&dir, pubkey, list)
+}
 pub fn load_contacts(pubkey: &[u8; 32]) -> Vec<crate::proto::Contact> { load_contacts_at(&crate::util::data_dir(), pubkey) }
 pub fn save_contacts(pubkey: &[u8; 32], contacts: &[crate::proto::Contact]) -> std::io::Result<()> { save_contacts_at(&crate::util::data_dir(), pubkey, contacts) }
 
@@ -397,6 +431,23 @@ mod tests {
         // A channel post confirmed by the radio stays sent; one still queued at shutdown failed.
         assert_eq!(h[&b].iter().map(|m| (m.id, m.status)).collect::<Vec<_>>(), vec![(5, Status::Sent), (6, Status::Failed)]);
         assert_eq!(next, 7);
+    }
+
+    #[test]
+    fn the_record_of_contacts_survives_a_restart() {
+        let dir = std::env::temp_dir().join(format!("mc-known-contacts-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = vec![
+            KnownContact { pubkey: [5; 32], kind: crate::proto::ADV_ROOM, name: "Hut".into(), removed: Some((1700, "radio".into())) },
+            KnownContact { pubkey: [6; 32], kind: crate::proto::ADV_CHAT, name: "Ann 🚲".into(), removed: None },
+        ];
+        save_known_contacts_at(&dir, &[1; 32], &list).unwrap();
+        assert_eq!(load_known_contacts_at(&dir, &[1; 32]), list);
+        assert!(load_known_contacts_at(&dir, &[2; 32]).is_empty(), "kept per radio");
+        std::fs::write(known_contacts_path(&dir, &[3; 32]), b"not json").unwrap();
+        assert!(load_known_contacts_at(&dir, &[3; 32]).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

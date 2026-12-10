@@ -49,6 +49,11 @@ fn history_only_contacts(app: &App) -> Vec<[u8; 32]> {
     keys
 }
 
+/// A conversation kept after the radio dropped its contact stays a room if it was one, so it keeps its place and look.
+fn history_kind(app: &App, pk: &[u8; 32]) -> &'static str {
+    if app.known_kind(pk) == Some(crate::proto::ADV_ROOM) { "room" } else { "dm" }
+}
+
 /// Everything the read-only e-reader page shows, using the same conversation ids as the main page.
 fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate::kindle::Snapshot<'a> {
     use crate::app::Status;
@@ -171,7 +176,15 @@ fn contacts_json(app: &App, ids: &mut HashMap<ChatKey, usize>) -> Value {
     histories.sort_by_key(|h| std::cmp::Reverse(h["last"].as_u64()));
     let contacts: Vec<_> = app.contacts.iter().map(|c| entry(c, true)).collect();
     let heard: Vec<_> = app.discovered.iter().filter(|d| app.contact(&d.pubkey).is_none()).map(|c| entry(c, false)).collect();
-    json!({"connected":app.connected() && app.me.is_some(),"contacts":contacts,"heard":heard,"histories":histories,
+    // Contacts that left the radio, newest first: the server keeps every contact the radio has had, so these can be
+    // added back under the same name and type.
+    let mut removed: Vec<_> = app.known.iter().filter(|k| k.removed.is_some() && app.contact(&k.pubkey).is_none()).map(|k| {
+        let (at, by) = k.removed.clone().unwrap_or_default();
+        let messages = app.chats.get(&ChatKey::Contact(k.pubkey)).map_or(0, |h| h.msgs.len());
+        json!({"key":crate::util::hex(&k.pubkey),"name":k.name,"type":contact_type(k.kind),"removedAt":at,"removedBy":by,"messages":messages})
+    }).collect();
+    removed.sort_by_key(|r| std::cmp::Reverse(r["removedAt"].as_u64()));
+    json!({"connected":app.connected() && app.me.is_some(),"contacts":contacts,"heard":heard,"histories":histories,"removed":removed,
            "max":app.device.as_ref().map(|d|d.max_contacts),
            "manualAdd":app.me.as_ref().map(|m|m.manual_add_contacts != 0),
            "autoadd":app.autoadd.map(|(config,hops)|json!({"config":config,"hops":hops}))})
@@ -251,13 +264,13 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
         let key = ChatKey::Contact(pk);
         let (id, chat) = (id_of(key), app.chats.get(&key));
         shown.insert(key);
-        let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":"dm","name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"joined":false,"busy":null,"login_error":null,"onRadio":false});
+        let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":history_kind(app, &pk),"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"joined":false,"busy":null,"login_error":null,"onRadio":false});
         contacts.push(with_raw_member(&meta, "messages", cache.messages(key, id, chat)));
     }
     cache.messages.retain(|key, _| shown.contains(key));
     let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
     let channel_limit = crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()));
-    let rest = json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":channel_limit,"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":channel_limit}});
+    let rest = json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radioRemovals":app.radio_removals.iter().map(|(at,name)|json!({"at":at,"name":name})).collect::<Vec<_>>(),"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":channel_limit,"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":channel_limit}});
     let body = with_raw_member(&rest, "channels", &format!("[{}]", channels.join(",")));
     with_raw_member_text(body, "contacts", &format!("[{}]", contacts.join(",")))
 }
@@ -636,6 +649,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     json!({"model":device.map(|d| &d.model),"firmware":device.map(|d| &d.version),"console":device.is_some_and(|d|d.fw_ver>=14),"pathHash":device.and_then(|d|d.path_hash_mode),"scope":app.default_scope.as_ref().map(|s|s.as_ref().map(|c|c.0.as_str()).unwrap_or("")),"tuning":app.tuning,"autoadd":app.autoadd,"preferences":app.me.as_ref().map(|m|[m.manual_add_contacts,m.telemetry_modes,m.advert_loc_policy,m.multi_acks]),"channels":app.channels.iter().map(|c|json!([c.idx,c.name])).collect::<Vec<_>>(),"free":app.free_channel_slot(),"custom":app.custom_vars,"battery":app.batt})
                 }
                 "/api/contacts" => contacts_json(&app, &mut ids),
+                "/api/log" => json!({"log":app.log.iter().map(|(at,text)|json!([at,text])).collect::<Vec<_>>()}),
                 "/api/devices" => json!({"serial":link::serial::list_ports(),"ble":scan.as_ref().map(|(s,_)| s.results.lock().unwrap().iter().map(|f| json!([f.id,f.name])).collect::<Vec<_>>()),"scanError":scan.as_ref().and_then(|(s,_)|s.error.lock().unwrap().clone())}),
                 _ => { reply(req,404,json!({"error":"Not found"})); continue; }
             };
@@ -894,6 +908,8 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let keys: Vec<_> = app.discovered.iter().map(|d|d.pubkey).filter(|pk|app.contact(pk).is_none()).collect();
                 if keys.is_empty() {Err("No heard nodes to add")} else {for pk in keys {app.add_discovered(pk);} Ok(())}
             }
+            "contact-restore" => match contact_key(&value) { Some(pk) => app.restore_contact(pk), None => Err("Select a contact") },
+            "contact-forget" => match contact_key(&value) { Some(pk) => app.forget_known(pk), None => Err("Select a contact") },
             "contact-dismiss" => match contact_key(&value) { Some(pk) => {app.dismiss_discovered(pk);Ok(())}, None => Err("Select a node") },
             "contact-favourite" => match (contact_key(&value), value["favourite"].as_bool()) {
                 (Some(pk), Some(on)) => if app.set_favourite(pk,on) {Ok(())} else {Err("Contact unavailable")},
@@ -953,6 +969,18 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn contacts_off_the_radio_are_listed_as_removed_newest_first_with_their_type() {
+        let mut app = crate::app::tests::test_app();
+        let known = |pk: u8, kind: u8, name: &str, removed: Option<(u64, &str)>| crate::store::KnownContact { pubkey: [pk; 32], kind, name: name.into(), removed: removed.map(|(at, by)| (at, by.to_string())) };
+        app.known = vec![known(1, crate::proto::ADV_ROOM, "Hut", Some((100, "radio"))), known(2, crate::proto::ADV_CHAT, "Sam", Some((200, "you"))), known(3, crate::proto::ADV_REPEATER, "Hill", None)];
+        let body = contacts_json(&app, &mut HashMap::new());
+        let removed: Vec<_> = body["removed"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap().to_string(), r["type"].as_str().unwrap().to_string(), r["removedBy"].as_str().unwrap().to_string())).collect();
+        assert_eq!(removed, [("Sam".to_string(), "companion".to_string(), "you".to_string()), ("Hut".to_string(), "room".to_string(), "radio".to_string())]);
+        assert_eq!(history_kind(&app, &[1; 32]), "room", "a dropped room keeps its kind");
+        assert_eq!(history_kind(&app, &[9; 32]), "dm");
+    }
+
     /// /api/state as it was built before its messages were kept between polls.
     fn reference_state(app: &App, ids: &mut HashMap<ChatKey, usize>, seed: Option<&[u8;32]>, session: Option<&str>, saved: Option<&Target>, paused: bool) -> Value {
         let channels: Vec<_> = app.channels.iter().map(|ch| {
@@ -976,10 +1004,10 @@ mod tests {
             let next = ids.len(); let id = *ids.entry(key).or_insert(next);
             let chat = app.chats.get(&key);
             let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id,m)).collect();
-            json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&pk)),"kind":"dm","name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":false,"busy":null,"login_error":null,"onRadio":false})
+            json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&pk)),"kind":history_kind(app, &pk),"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":false,"busy":null,"login_error":null,"onRadio":false})
         }));
         let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
-        json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
+        json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radioRemovals":app.radio_removals.iter().map(|(at,name)|json!({"at":at,"name":name})).collect::<Vec<_>>(),"channels":channels,"contacts":contacts,"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str())),"limits":{"dm":crate::proto::MAX_TEXT_LEN,"room":crate::proto::MAX_ROOM_POST_LEN,"channel":crate::proto::channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()))}})
     }
 
     #[test]

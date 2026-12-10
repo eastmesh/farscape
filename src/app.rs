@@ -181,15 +181,22 @@ pub struct App {
     pub cli_log: VecDeque<String>,
     /// Nodes heard advertising that the radio did not add as contacts.
     pub discovered: Vec<Contact>,
-    /// A full contact list arriving from the radio; it replaces `contacts` once complete, so contacts the radio no
-    /// longer has disappear.
-    contact_stream: Option<Vec<Contact>>,
+    /// A full contact list arriving from the radio, with the count the radio announced; it replaces `contacts` once
+    /// complete, so contacts the radio no longer has disappear. One that arrives short is merged instead.
+    contact_stream: Option<(Vec<Contact>, Option<u32>)>,
+    /// Reloads asked for after a contact list arrived short, so a link that keeps losing frames does not loop.
+    contact_retries: u8,
+    /// Every contact this radio has had, on the server: see `store::KnownContact`.
+    pub known: Vec<crate::store::KnownContact>,
+    known_dirty: bool,
+    /// Contacts the radio removed by itself during this run (when, and the name), newest last, for the page's notice.
+    pub radio_removals: VecDeque<(u64, String)>,
     /// Set when a message arrives; the UI clears it after alerting the user.
     pub attention: bool,
 
     // log + notices
-    /// Recent diagnostic notes (most recent last).
-    pub log: VecDeque<String>,
+    /// Recent diagnostic notes with the time each was made (most recent last), for Settings → Advanced → Activity log.
+    pub log: VecDeque<(u64, String)>,
     pub toasts: VecDeque<(String, Instant)>,
     pub settings: Settings,
     /// Contacts whose direct messages are dropped.
@@ -254,6 +261,10 @@ impl App {
             cli_log: VecDeque::new(),
             discovered: Vec::new(),
             contact_stream: None,
+            contact_retries: 0,
+            known: Vec::new(),
+            known_dirty: false,
+            radio_removals: VecDeque::new(),
             attention: false,
             log: VecDeque::new(),
             toasts: VecDeque::new(),
@@ -316,6 +327,7 @@ impl App {
         self.connected_since = Some(now());
         self.last_error = None;
         self.note("Link up, querying device".into());
+        self.contact_retries = 0;
         // Contacts stay listed through a reconnect; the radio's list replaces them once it has arrived in full.
         self.channels.clear();
         self.channel_cache_identity = None;
@@ -481,13 +493,13 @@ impl App {
             *t = Instant::now();
             let c = c.clone();
             match &mut self.contact_stream {
-                Some(list) => list.push(c),
+                Some((list, _)) => list.push(c),
                 None => self.upsert_contact(c),
             }
             return;
         }
-        if let (Frame::ContactsStart, Some((Expect::Contacts, _))) = (&frame, &self.inflight) {
-            self.contact_stream = Some(Vec::new());
+        if let (Frame::ContactsStart(count), Some((Expect::Contacts, _))) = (&frame, &self.inflight) {
+            self.contact_stream = Some((Vec::new(), *count));
             return;
         }
         let expect = self.inflight.take().map(|e| e.0).unwrap_or(Expect::Quiet);
@@ -547,6 +559,10 @@ impl App {
                     // list arrives.
                     self.contacts = crate::store::load_contacts(&s.pubkey);
                     self.contacts_dirty = false;
+                    self.known = crate::store::load_known_contacts(&s.pubkey);
+                    self.known_dirty = false;
+                    self.radio_removals.clear();
+                    for c in self.contacts.clone() { self.remember_known(&c); }
                     let (store, hist, next) = Store::open(&s.pubkey);
                     self.store = Some(store);
                     self.chats = hist.into_iter().map(|(k, msgs)| (k, Chat { msgs, unread: 0 })).collect();
@@ -561,17 +577,29 @@ impl App {
             }
             (Expect::Label(l), Frame::Ok) | (Expect::ChannelWrite(_, l), Frame::Ok) => self.toast(format!("{l}: done")),
             (Expect::ContactRemoved(pk, name), Frame::Ok) => {
+                self.mark_removed(pk, "you");
                 self.contacts.retain(|c| c.pubkey != pk);
                 self.contacts_dirty = true;
                 self.toast(format!("{name} removed from the radio"));
             }
             (Expect::Contacts, Frame::EndOfContacts) => {
-                if let Some(list) = self.contact_stream.take() {
+                if let Some((list, announced)) = self.contact_stream.take() {
                     self.discovered.retain(|d| !list.iter().any(|c| c.pubkey == d.pubkey));
-                    let dropped: Vec<_> = self.contacts.iter().filter(|c| !list.iter().any(|n| n.pubkey == c.pubkey)).map(|c| (c.pubkey, c.name.clone())).collect();
-                    self.remember_dropped_names(dropped);
-                    self.contacts = list;
-                    self.contacts_dirty = true;
+                    if let Some(count) = announced.filter(|&n| (list.len() as u64) < u64::from(n)) {
+                        // Some of the list was lost on the way (a dropped or damaged frame): a contact missing from it
+                        // may well still be on the radio, so nothing is removed, and the list is read again.
+                        self.note(format!("The radio announced {count} contacts but {} arrived; keeping the rest and reading the list again", list.len()));
+                        for c in list { self.upsert_contact(c); }
+                        if self.contact_retries < 2 { self.contact_retries += 1; self.push(proto::get_contacts(0), Expect::Contacts); }
+                    } else {
+                        let dropped: Vec<_> = self.contacts.iter().filter(|c| !list.iter().any(|n| n.pubkey == c.pubkey)).map(|c| (c.pubkey, c.name.clone())).collect();
+                        for (pk, _) in &dropped { self.mark_removed(*pk, "radio"); }
+                        self.remember_dropped_names(dropped);
+                        for c in &list { self.remember_known(c); }
+                        self.contacts = list;
+                        self.contacts_dirty = true;
+                        self.contact_retries = 0;
+                    }
                 }
                 self.note(format!("{} contacts loaded", self.contacts.len()));
             }
@@ -734,6 +762,8 @@ impl App {
                 self.push(proto::with_key(proto::CMD_GET_CONTACT_BY_KEY, &pk), Expect::OneContact);
             }
             Frame::ContactDeleted(pk) => {
+                // The radio removed it by itself, usually to make room for a new contact when its list is full.
+                self.mark_removed(pk, "radio");
                 let dropped: Vec<_> = self.contacts.iter().filter(|c| c.pubkey == pk).map(|c| (c.pubkey, c.name.clone())).collect();
                 self.remember_dropped_names(dropped);
                 self.contacts.retain(|c| c.pubkey != pk); self.contacts_dirty = true;
@@ -1265,7 +1295,7 @@ impl App {
         if self.log.len() >= 300 {
             self.log.pop_front();
         }
-        self.log.push_back(text);
+        self.log.push_back((now(), text));
     }
 
     pub fn toast(&mut self, text: String) {
@@ -1312,6 +1342,7 @@ impl App {
         self.discovered.truncate(100);
     }
     fn upsert_contact(&mut self, c: Contact) {
+        self.remember_known(&c);
         self.discovered.retain(|d| d.pubkey != c.pubkey);
         match self.contacts.iter_mut().find(|x| x.pubkey == c.pubkey) {
             Some(x) => *x = c,
@@ -1326,8 +1357,56 @@ impl App {
             if self.chats.get(&key).is_some_and(|c| !c.msgs.is_empty()) { if let Some(s) = &mut self.store { s.remember_name(&key, &name); } }
         }
     }
+    /// Records a contact that is on the radio: its current name and type, and that it is no longer removed.
+    fn remember_known(&mut self, c: &Contact) {
+        match self.known.iter_mut().find(|k| k.pubkey == c.pubkey) {
+            Some(k) => {
+                if k.name != c.name || k.kind != c.kind || k.removed.is_some() { k.name = c.name.clone(); k.kind = c.kind; k.removed = None; self.known_dirty = true; }
+            }
+            None => { self.known.push(crate::store::KnownContact { pubkey: c.pubkey, kind: c.kind, name: c.name.clone(), removed: None }); self.known_dirty = true; }
+        }
+    }
+    /// Notes that a contact left the radio, and who removed it ("radio" or "you").
+    fn mark_removed(&mut self, pk: [u8; 32], by: &str) {
+        if let Some(c) = self.contact(&pk).cloned() { self.remember_known(&c); }
+        let Some(k) = self.known.iter_mut().find(|k| k.pubkey == pk) else { return };
+        if k.removed.is_some() { return; }
+        let at = now();
+        k.removed = Some((at, by.to_string()));
+        self.known_dirty = true;
+        if by == "radio" {
+            let (name, kind) = (k.name.clone(), k.kind);
+            self.note(format!("The radio removed {name} ({}) from its contacts", proto::type_name(kind)));
+            self.radio_removals.push_back((at, name));
+            while self.radio_removals.len() > 20 { self.radio_removals.pop_front(); }
+        }
+    }
+    /// The type a contact had, from the record of every contact the radio has had.
+    pub fn known_kind(&self, pk: &[u8; 32]) -> Option<u8> { self.known.iter().find(|k| &k.pubkey == pk).map(|k| k.kind) }
+    /// Adds a removed contact back to the radio, under its last name and type.
+    pub fn restore_contact(&mut self, pk: [u8; 32]) -> Result<(), &'static str> {
+        if self.contact(&pk).is_some() { return Err("That contact is already on the radio"); }
+        let k = self.known.iter().find(|k| k.pubkey == pk).ok_or("That contact is not known")?.clone();
+        self.add_contact(k.pubkey, &k.name, k.kind);
+        Ok(())
+    }
+    /// Forgets a contact that is no longer on the radio.
+    pub fn forget_known(&mut self, pk: [u8; 32]) -> Result<(), &'static str> {
+        if self.contact(&pk).is_some() { return Err("That contact is on the radio; remove it first"); }
+        let before = self.known.len();
+        self.known.retain(|k| k.pubkey != pk);
+        if self.known.len() == before { return Err("That contact is not known"); }
+        self.known_dirty = true;
+        Ok(())
+    }
     /// Writes the contact list to this radio's cache. Only once a radio's history is open, so tests never write.
     fn save_contact_cache(&mut self) {
+        if self.known_dirty && self.store.is_some() {
+            if let Some(pubkey) = self.me.as_ref().map(|m| m.pubkey) {
+                self.known_dirty = false;
+                if let Err(e) = crate::store::save_known_contacts(&pubkey, &self.known) { self.note(format!("Could not save the record of contacts: {e}")); }
+            }
+        }
         if !self.contacts_dirty || self.store.is_none() { return; }
         let Some(pubkey) = self.me.as_ref().map(|m| m.pubkey) else { return };
         self.contacts_dirty = false;
@@ -1551,6 +1630,65 @@ pub(crate) mod tests {
         assert_eq!(app.contacts.len(), 2, "the list is replaced only once complete");
         app.on_frame(&[4, 0, 0, 0, 0]);
         assert_eq!(app.contacts.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Alice"]);
+    }
+
+    #[test]
+    fn a_contact_list_that_arrives_short_removes_nothing_and_is_read_again() {
+        let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
+        for (pk, name) in [([0x11; 32], "Alice"), ([0x22; 32], "Bob")] { hear(&mut app, pk, proto::ADV_CHAT, name, &[], true); }
+        app.queue.clear();
+        app.inflight = Some((Expect::Contacts, Instant::now()));
+        app.on_frame(&[2, 3, 0, 0, 0]);
+        app.on_frame(&contact_bytes(3, [0x11; 32], proto::ADV_CHAT, "Alice", &[]));
+        app.on_frame(&contact_bytes(3, [0x33; 32], proto::ADV_ROOM, "Hut", &[]));
+        app.on_frame(&[4, 0, 0, 0, 0]);
+        let mut names: Vec<_> = app.contacts.iter().map(|c| c.name.as_str()).collect(); names.sort();
+        assert_eq!(names, ["Alice", "Bob", "Hut"], "two of three arrived: Bob is kept, Hut is added");
+        assert!(app.known.iter().all(|k| k.removed.is_none()), "nothing is marked removed");
+        assert_eq!(queued_commands(&app), [proto::CMD_GET_CONTACTS], "the list is read again");
+        // A link that keeps losing frames is not asked forever.
+        for _ in 0..3 {
+            app.queue.clear(); app.inflight = Some((Expect::Contacts, Instant::now()));
+            app.on_frame(&[2, 9, 0, 0, 0]); app.on_frame(&[4, 0, 0, 0, 0]);
+        }
+        assert!(queued_commands(&app).is_empty(), "two more tries at most");
+    }
+
+    #[test]
+    fn contacts_the_radio_drops_are_remembered_and_can_be_added_back_or_forgotten() {
+        let mut app = test_app();
+        let (link, _rx) = Link::fake(); app.link = Some(link); app.conn = Conn::Connected;
+        for (pk, kind, name) in [([0x11; 32], proto::ADV_CHAT, "Alice"), ([0x22; 32], proto::ADV_ROOM, "Hut"), ([0x33; 32], proto::ADV_REPEATER, "Hill")] { hear(&mut app, pk, kind, name, &[], true); }
+        // The radio overwrites the room to make room for a new contact.
+        app.on_frame(&{ let mut f = vec![proto::PUSH_CONTACT_DELETED]; f.extend([0x22; 32]); f });
+        assert!(app.contact(&[0x22; 32]).is_none());
+        let hut = app.known.iter().find(|k| k.pubkey == [0x22; 32]).unwrap();
+        assert_eq!((hut.kind, hut.removed.as_ref().map(|r| r.1.as_str())), (proto::ADV_ROOM, Some("radio")));
+        assert_eq!(app.radio_removals.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["Hut"], "the page is told");
+        assert_eq!(app.known_kind(&[0x22; 32]), Some(proto::ADV_ROOM), "still known as a room");
+        // A full reload without the repeater: removed by the radio too.
+        app.queue.clear(); app.inflight = Some((Expect::Contacts, Instant::now()));
+        app.on_frame(&[2, 1, 0, 0, 0]); app.on_frame(&contact_bytes(3, [0x11; 32], proto::ADV_CHAT, "Alice", &[])); app.on_frame(&[4, 0, 0, 0, 0]);
+        assert_eq!(app.radio_removals.len(), 2);
+        // Removing one yourself is recorded as yours, and does not count as the radio's doing.
+        app.inflight = Some((Expect::ContactRemoved([0x11; 32], "Alice".into()), Instant::now()));
+        app.on_frame(&[proto::RESP_OK]);
+        assert_eq!(app.known.iter().find(|k| k.pubkey == [0x11; 32]).unwrap().removed.as_ref().unwrap().1, "you");
+        assert_eq!(app.radio_removals.len(), 2);
+        // Adding the room back asks the radio for it under its old name and type; once it answers, it is not removed.
+        app.queue.clear();
+        assert!(app.restore_contact([0x22; 32]).is_ok());
+        let add = app.queue.iter().find(|c| c.frame[0] == proto::CMD_ADD_UPDATE_CONTACT).unwrap();
+        assert_eq!((&add.frame[1..33], add.frame[33]), (&[0x22u8; 32][..], proto::ADV_ROOM));
+        app.inflight = Some((Expect::OneContact, Instant::now()));
+        app.on_frame(&contact_bytes(proto::RESP_CONTACT, [0x22; 32], proto::ADV_ROOM, "Hut", &[]));
+        assert!(app.known.iter().find(|k| k.pubkey == [0x22; 32]).unwrap().removed.is_none());
+        assert!(app.restore_contact([0x22; 32]).is_err(), "already on the radio");
+        assert!(app.forget_known([0x22; 32]).is_err(), "on the radio: not forgotten");
+        assert!(app.forget_known([0x33; 32]).is_ok());
+        assert!(app.known.iter().all(|k| k.pubkey != [0x33; 32]));
+        assert!(app.forget_known([0x33; 32]).is_err());
     }
 
     #[test]

@@ -235,7 +235,8 @@ pub enum Frame {
     Ok,
     Err(u8),
     Disabled,
-    ContactsStart,
+    /// The start of the contact list, with how many contacts the radio says follow.
+    ContactsStart(Option<u32>),
     Contact(Contact),
     EndOfContacts,
     SelfInfo(SelfInfo),
@@ -365,7 +366,7 @@ pub fn parse(b: &[u8]) -> Option<Frame> {
         RESP_OK => Frame::Ok,
         RESP_ERR => Frame::Err(r.u8().unwrap_or(0)),
         RESP_DISABLED => Frame::Disabled,
-        RESP_CONTACTS_START => Frame::ContactsStart,
+        RESP_CONTACTS_START => Frame::ContactsStart(r.u32()),
         RESP_CONTACT => Frame::Contact(parse_contact(&mut r)?),
         RESP_END_OF_CONTACTS => Frame::EndOfContacts,
         RESP_SELF_INFO => Frame::SelfInfo(SelfInfo {

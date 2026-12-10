@@ -9,6 +9,11 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Farscape now keeps a record of every contact your radio has had. Contacts the radio drops to make room for new ones (or that you remove) are listed in Settings → Contacts under **Removed from the radio**, where **Add back** returns them with their name and type, even ones you never messaged.
+- A notice says when the radio drops contacts by itself, with a button to review them.
+- If the radio's contact list arrives incomplete, Farscape keeps the contacts it had and reads the list again, instead of losing the missing ones.
+- A room the radio no longer has stays a room on the timeline, keeping its track settings, instead of turning into a direct message track.
+- Settings → Connection has an **Activity log** showing what Farscape and the radio have done recently.
 - Pinching the timeline up and down resizes every track together, not just the one under your fingers.
 - Holding a message in Chat works as on the timeline on phones too: the phone's own long-press menu no longer opens the actions instead of enlarging the message. A right-click in Chat now shows the browser's menu, as on the timeline.
 - Chat's go-to-newest button is a round 44-pixel button everywhere; on phones it was stretched into an oval.

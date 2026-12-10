@@ -1059,7 +1059,7 @@ $('inviteCancel').onclick=()=>$('inviteDialog').close();
 $('inviteDialog').addEventListener('close',()=>{$('inviteOpen').removeAttribute('href');inviteDialogLink='';});
 // END MESHCORE INVITES
 // Each chat keeps its scroll position and the newest message read in it, across refreshes. A chat is keyed by its
-// preference id where it has one, since conversation numbers change when the service restarts.
+// preference id where it has one, which stays the same if the conversation is removed and comes back.
 const CHAT_POSITIONS_KEY='farscape.chat-positions.v1';
 function loadChatPositions(storage){try{const saved=JSON.parse(storage.getItem(CHAT_POSITIONS_KEY)||'{}');return saved&&typeof saved==='object'&&!Array.isArray(saved)?saved:{};}catch{return {};}}
 let chatPositions=loadChatPositions(localStorage),chatPositionsTimer=0;
@@ -2504,6 +2504,8 @@ function view(next) {
   if(mode in headerCollapsedIn)setHeaderCollapsed(headerCollapsedIn[mode]);
   if(mode==='chat' && $('roomControls').nextElementSibling!==$('messages')) $('messages').before($('roomControls'));
   if(mode==='timeline') $('timelineComposer').prepend($('roomControls'));
+  // The notice about contacts the radio dropped shows above the messages in either view.
+  if(mode==='chat') $('messages').before($('radioNotice')); else $('timelineNotice').before($('radioNotice'));
   for (const name of ['chat','timeline']) {
     $(name).hidden = name !== mode;
     $(`${name}Tab`).setAttribute('aria-pressed',String(name === mode));
@@ -4198,6 +4200,7 @@ async function refresh() {
     setConnectionIndicator(state.connection+channelNotice, state.connection==='Connected' && !channelNotice, channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : '');
     $('connectionDetail').textContent=state.connection+channelNotice;
     renderConnectionNow(state);
+    syncRadioNotice(state);
     $('forget').hidden=!state.remembered;
     radioReady=state.connection==='Connected' && !!state.radio;
     if(state.limits) byteLimits={...byteLimits,...state.limits}; else if(Number.isFinite(state.limit)) byteLimits.channel=state.limit;
@@ -4443,6 +4446,25 @@ function contactRow(c,heard){
   }));
   li.append(selectBox(contactSelection,c.key,c.name,li),star,main,actions);return li;
 }
+// Contacts the radio no longer has. Farscape keeps a record of every contact the radio has had, so one the radio
+// dropped to make room (or you removed) can be added back with its name and type, messages or not.
+function agoText(seconds){
+  const age=Math.max(0,Date.now()/1000-seconds);
+  return age<90?'just now':age<5400?`${Math.round(age/60)} min ago`:age<129600?`${Math.round(age/3600)} h ago`:`${Math.round(age/86400)} days ago`;
+}
+function removedRow(r){
+  const li=document.createElement('li'),main=document.createElement('div'),name=document.createElement('strong'),details=document.createElement('small'),actions=document.createElement('div');
+  li.className='contact-row';main.className='contact-main';actions.className='contact-actions';
+  name.textContent=r.name||r.key.slice(0,8);
+  details.textContent=[CONTACT_TYPES[r.type]||'Unknown',r.removedAt?`${r.removedBy==='you'?'removed by you':'removed by the radio'} ${agoText(r.removedAt)}`:'',r.messages?messageCount(r.messages):'',`key ${r.key.slice(0,8)}`].filter(Boolean).join(' · ');
+  main.append(name,details);
+  actions.append(contactButton('Add back',()=>contactAction('contact-restore',{key:r.key},`Adding ${name.textContent} back to the radio…`),'Put this contact back on the radio'),
+    contactButton('Forget',async()=>{
+      if(await confirmRemoval({title:`Forget ${name.textContent}?`,text:`Farscape stops listing ${name.textContent} here.${r.messages?` The ${messageCount(r.messages)} stored for it ${isOrAre(r.messages)} kept.`:''}`,action:'Forget'}))
+        contactAction('contact-forget',{key:r.key},'');
+    },'Stop listing this contact here'));
+  li.append(main,actions);return li;
+}
 function historyRow(h){
   const li=document.createElement('li'),main=document.createElement('div'),name=document.createElement('strong'),details=document.createElement('small'),preview=document.createElement('small'),actions=document.createElement('div');
   li.className='contact-row';main.className='contact-main';actions.className='contact-actions';preview.className='contact-preview';
@@ -4486,6 +4508,11 @@ function renderContacts(){
   $('contactsBulk').hidden=!count;
   $('contactsList').replaceChildren(...shown.map(c=>contactRow(c,false)));
   if(!shown.length){const li=document.createElement('li');li.className='contact-row muted';li.textContent=count?'No contacts match.':'No contacts on the radio yet.';$('contactsList').append(li);}
+  const removed=data.removed||[];
+  $('contactsRemoved').hidden=!removed.length;
+  $('contactsRemovedTitle').textContent=`Removed from the radio (${removed.length})`;
+  $('contactsRemovedRestoreAll').hidden=removed.length<2;$('contactsRemovedRestoreAll').disabled=!data.connected;
+  $('contactsRemovedList').replaceChildren(...removed.map(removedRow));
   $('contactsHistories').hidden=!histories.length;
   $('contactsHistoriesTitle').textContent=`History of removed conversations (${histories.length})`;
   $('contactsHistoriesList').replaceChildren(...histories.map(historyRow));
@@ -4507,7 +4534,58 @@ async function contactAction(op,fields,pending){
   loadContacts();setTimeout(loadContacts,800);setTimeout(loadContacts,2500);
 }
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='contacts')loadContacts();},5000);
+// When the radio drops contacts by itself (its list was full), say so once, per radio, until it is dismissed.
+const RADIO_REMOVALS_SEEN_KEY='farscape.radio-removals-seen.v1';
+function radioRemovalsSeen(){try{const v=JSON.parse(localStorage.getItem(RADIO_REMOVALS_SEEN_KEY)||'{}');return v && typeof v==='object'?v:{};}catch{return {};}}
+function unseenRadioRemovals(state){
+  if(!state?.radioIdentity || !Array.isArray(state.radioRemovals))return [];
+  const seen=Number(radioRemovalsSeen()[state.radioIdentity])||0;
+  return state.radioRemovals.filter(r=>Number(r.at)>seen);
+}
+function radioRemovalsText(list){
+  const names=list.map(r=>r.name);
+  const who=names.length===1?names[0]:names.length<=3?`${names.slice(0,-1).join(', ')} and ${names[names.length-1]}`:`${names.length} contacts (${names.slice(0,2).join(', ')} and ${names.length-2} more)`;
+  return `The radio removed ${who} from its contacts, usually to make room for new ones. You can add ${names.length===1?'it':'them'} back.`;
+}
+function syncRadioNotice(state){
+  const list=unseenRadioRemovals(state);
+  $('radioNotice').hidden=!list.length;
+  if(list.length)$('radioNoticeText').textContent=radioRemovalsText(list);
+}
+function dismissRadioNotice(){
+  const state=lastState,list=unseenRadioRemovals(state);
+  if(list.length){const seen=radioRemovalsSeen();seen[state.radioIdentity]=Math.max(...list.map(r=>Number(r.at)));try{localStorage.setItem(RADIO_REMOVALS_SEEN_KEY,JSON.stringify(seen));}catch{}}
+  $('radioNotice').hidden=true;
+}
+$('radioNoticeClose').onclick=dismissRadioNotice;
+$('radioNoticeReview').onclick=()=>{dismissRadioNotice();$('radioButton').click();selectSettingsPage('contacts');};
+// Settings → Connection → Activity log: what Farscape and the radio did recently, read while it is open.
+let activityLogLoading=false;
+async function loadActivityLog(){
+  if(activityLogLoading)return;activityLogLoading=true;
+  try{
+    const response=await fetch('/api/log',{cache:'no-store'});if(!response.ok)throw Error('Farscape isn’t answering');
+    const entries=((await response.json()).log||[]).slice().reverse();
+    $('activityLogList').replaceChildren(...entries.map(([at,text])=>{
+      const li=document.createElement('li'),time=document.createElement('time');
+      time.dateTime=new Date(at*1000).toISOString();time.textContent=new Date(at*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      li.append(time,document.createTextNode(text));return li;
+    }));
+    if(!entries.length){const li=document.createElement('li');li.className='muted';li.textContent='Nothing yet.';$('activityLogList').append(li);}
+  }catch(err){const li=document.createElement('li');li.className='muted';li.textContent=`Couldn’t read the activity log: ${err.message||err}`;$('activityLogList').replaceChildren(li);}
+  finally{activityLogLoading=false;}
+}
+$('activityLog').addEventListener('toggle',()=>{if($('activityLog').open)loadActivityLog();});
+setInterval(()=>{if($('radio').open && $('radio').dataset.page==='connection' && $('activityLog').open)loadActivityLog();},3000);
 for(const id of ['contactsSearch','contactsType','contactsSort'])$(id).addEventListener(id==='contactsSearch'?'input':'change',renderContacts);
+$('contactsRemovedRestoreAll').onclick=async()=>{
+  const removed=contactsData?.removed||[];if(!removed.length)return;
+  for(const [i,r] of removed.entries()){
+    $('contactsStatus').textContent=`Adding contacts back to the radio… (${i+1} of ${removed.length})`;
+    try{await action('contact-restore',{key:r.key});}catch(err){$('contactsStatus').textContent=err.message||String(err);loadContacts();return;}
+  }
+  $('contactsStatus').textContent='';loadContacts();setTimeout(loadContacts,800);setTimeout(loadContacts,2500);
+};
 $('contactsReload').onclick=()=>contactAction('refresh-contacts',{},'Reading the contacts from the radio…');
 // Chat side panel: on computers and tablets, recent chats, your groups, every channel and every device the radio knows
 // sit beside the conversation, so a chat is one click away. Narrow screens keep the Conversations picker instead.
