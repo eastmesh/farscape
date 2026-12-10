@@ -98,3 +98,21 @@ test('the actions bubble shows the message in the other view: Chat from the time
  assert.deepEqual(calls,['close','view:timeline','track:4','cue','inspect','reveal']);
  assert.equal(ctx.playbackIndex,-1);
 });
+
+test('the go-to-newest button shows once scrolled up, counts unread messages below and scrolls to the bottom',()=>{
+ assert.match(html,/<div class="chatlog" id="messages" aria-label="Messages"><\/div><div class="chat-jump-slot"><button id="chatJumpBottom" type="button"[^>]* hidden>/);
+ const el=()=>({hidden:true,textContent:'',title:'',attrs:{},setAttribute(k,v){this.attrs[k]=v}});
+ const log={clientHeight:400,scrollHeight:2000,scrollTop:1600},button=el(),badge=el(),saved=[];
+ const ids={messages:log,chatJumpBottom:button,chatJumpUnread:badge};
+ const msgs=[[1,1,'A','a'],[1,2,'B','b'],[1,3,'You','c',0,null,null,true],[1,4,'C','d']];
+ const ctx={$:id=>ids[id],mode:'chat',chatShown:1,trackMessages:()=>msgs,chatRecord:()=>({read:'k1'}),stableMessageKey:m=>`k${m[1]}`,
+  isOutgoingMessage:m=>m[7]===true,firstUnreadIndex:(ms,read,key)=>ms.findIndex(m=>key(m)===read)+1,
+  unreadFrom:(ms,i,out)=>ms.slice(i).filter(m=>!out(m)).length,saveChatScroll:id=>saved.push(id),markVisibleChatRead(){},addEventListener(){}};
+ vm.createContext(ctx);vm.runInContext(slice('function syncChatJumpBottom(','document.addEventListener(\'visibilitychange\''),ctx);
+ ctx.syncChatJumpBottom();assert.equal(button.hidden,true,'hidden at the bottom');
+ log.scrollTop=100;ctx.syncChatJumpBottom();
+ assert.equal(button.hidden,false);assert.equal(badge.hidden,false);assert.equal(badge.textContent,'2','your own messages are not counted');
+ assert.equal(button.attrs['aria-label'],'Go to the newest message (2 unread)');
+ ids.chatJumpBottom.onclick();assert.equal(log.scrollTop,2000);assert.deepEqual(saved,[1]);assert.equal(button.hidden,true);
+ ctx.mode='timeline';log.scrollTop=0;ctx.syncChatJumpBottom();assert.equal(button.hidden,true,'not outside Chat');
+});

@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Chat has a button to go to the newest message: it appears over the bottom of the conversation once you scroll up, with the number of unread messages below.
 - The message actions bubble (Copy, Reply, Favourite) has a new last button that shows the message in the other view: **Show in Chat** on the timeline opens its chat scrolled to it, and **Show on the timeline** in Chat opens the timeline at the message.
 - The header clock can be shown on phones turned sideways without showing it when they are upright: Settings → Clocks has a switch for each. If you had it on for phones, both start on.
 - On phones, the button that opens the list of chats says **Chats** instead of Conversations.

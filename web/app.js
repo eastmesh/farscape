@@ -1178,14 +1178,28 @@ function chat() {
   syncComposer();
   saveChatScroll(id);
   markVisibleChatRead(id);
+  syncChatJumpBottom();
   renderChatSide();
 }
 let chatScrollQueued=false;
 $('messages').addEventListener('scroll',()=>{
   if(chatScrollQueued||chatShown===null)return;
   chatScrollQueued=true;
-  requestAnimationFrame(()=>{chatScrollQueued=false;if(chatShown===null)return;saveChatScroll(chatShown);markVisibleChatRead(chatShown);});
+  requestAnimationFrame(()=>{chatScrollQueued=false;if(chatShown===null)return;saveChatScroll(chatShown);markVisibleChatRead(chatShown);syncChatJumpBottom();});
 },{passive:true});
+// The round arrow over the bottom of the chat appears once you scroll up from the newest message, with a count of the
+// unread messages below, and takes you back down.
+function syncChatJumpBottom(){
+  const log=$('messages'),button=$('chatJumpBottom'),away=mode==='chat'&&chatShown!==null&&log.clientHeight>0&&log.scrollHeight-log.scrollTop-log.clientHeight>80;
+  if(button.hidden===away)button.hidden=!away;
+  const messages=away?trackMessages(chatShown):[],count=away?unreadFrom(messages,firstUnreadIndex(messages,chatRecord(chatShown)?.read,stableMessageKey,isOutgoingMessage),isOutgoingMessage):0;
+  const badge=$('chatJumpUnread'),text=count>99?'99+':String(count);
+  badge.hidden=!count;if(badge.textContent!==(count?text:''))badge.textContent=count?text:'';
+  const label=count?`Go to the newest message (${count} unread)`:'Go to the newest message';
+  if(button.title!==label){button.title=label;button.setAttribute('aria-label',label);}
+}
+$('chatJumpBottom').onclick=()=>{const log=$('messages');log.scrollTop=log.scrollHeight;if(chatShown!==null){saveChatScroll(chatShown);markVisibleChatRead(chatShown);}syncChatJumpBottom();};
+addEventListener('resize',()=>{if(mode==='chat')syncChatJumpBottom();});
 document.addEventListener('visibilitychange',()=>{if(chatShown!==null)markVisibleChatRead(chatShown);});
 addEventListener('pagehide',()=>{if(chatShown!==null)saveChatScroll(chatShown);clearTimeout(chatPositionsTimer);try{localStorage.setItem(CHAT_POSITIONS_KEY,JSON.stringify(chatPositions));}catch{}});
 // A companion the radio dropped from its contact list keeps its conversation but cannot be sent to until added again.

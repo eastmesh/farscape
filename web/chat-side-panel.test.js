@@ -18,7 +18,7 @@ test('chat has a side panel for chats and devices that shows on computers and ta
 
 test('chat redraws the side panel, which is set up after the contacts code it uses', () => {
   assert.match(app, /renderChatSide=\(\)=>\{\};/);
-  assert.match(app, /markVisibleChatRead\(id\);\n  renderChatSide\(\);\n\}/);
+  assert.match(app, /markVisibleChatRead\(id\);\n  syncChatJumpBottom\(\);\n  renderChatSide\(\);\n\}/);
   assert.ok(app.indexOf('renderChatSide=renderChatSidePanel;') > app.indexOf('const CONTACT_TYPES='));
 });
 
