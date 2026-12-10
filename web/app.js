@@ -908,10 +908,20 @@ function parseContactCard(text) {
     return {key:keyBytes.map(x=>x.toString(16).padStart(2,'0')).join(''),name,typeCode:flags&15};
   } catch { return null; }
 }
+// MeshCore's contact types, by the number links and cards carry, and what Farscape calls each.
+const CONTACT_TYPE_CODES={1:['dm','Companion'],2:['repeater','Repeater'],3:['room','Room server'],4:['sensor','Sensor']};
+// Some MeshCore apps share a contact as <public key:type:name>, e.g. <cbba…e1:2:Hill repeater>. It is read as the
+// meshcore://contact/add link it stands for, so it is reviewed and added the same way.
+const SHARE_CODE_PATTERN=/^<([0-9a-f]{64}):([1-4]):([^<>\r\n]+)>$/i;
+function shareCodeInvite(text) {
+  const match=SHARE_CODE_PATTERN.exec(String(text??'').trim());if(!match)return null;
+  const name=match[3].trim();if(!name)return null;
+  return `meshcore://contact/add?${new URLSearchParams({name,public_key:match[1].toLowerCase(),type:match[2]})}`;
+}
 function parseMeshcoreInvite(invite) {
   try {
     const card=parseContactCard(invite);
-    if(card) return {name:card.name,type:`Contact card (type ${card.typeCode})`,contact:true};
+    if(card) return {name:card.name,type:`${CONTACT_TYPE_CODES[card.typeCode]?.[1]||'Contact'} (contact card)`,contact:true};
     if(invite.length>2048 || /%(?![0-9a-fA-F]{2})/.test(invite)) return null;
     const match=/^meshcore:\/\/(channel|contact)\/add\?([^#]+)$/.exec(invite);
     if(!match) return null;
@@ -921,22 +931,23 @@ function parseMeshcoreInvite(invite) {
     const name=params.get('name');
     if(!name.trim() || new TextEncoder().encode(name).length>31 || /[\u0000-\u001f\u007f-\u009f\ufffd]/.test(name)) return null;
     if(match[1]==='channel' ? !/^[a-f\d]{32}$/i.test(params.get('secret')) : !/^[a-f\d]{64}$/i.test(params.get('public_key')) || !/^[1-4]$/.test(params.get('type'))) return null;
-    return {name,type:match[1]==='channel'?'Channel':`Contact (type ${params.get('type')})`,contact:match[1]==='contact'};
+    return {name,type:match[1]==='channel'?'Channel':CONTACT_TYPE_CODES[params.get('type')][1],contact:match[1]==='contact'};
   } catch { return null; }
 }
-// Accepts a bare 64-hex public key (spaces and colons ignored), a meshcore://contact/add link or a business card.
+// Accepts a bare 64-hex public key (spaces and colons ignored), a meshcore://contact/add link, a business card or a
+// <public key:type:name> share code.
 function parseContactKeyInput(text) {
   text=String(text??'').trim();
+  text=shareCodeInvite(text)||text;
   if(/^meshcore:\/\//i.test(text)) {
     const card=parseContactCard(text);
     if(card) {
-      if(card.typeCode!==1 && card.typeCode!==3) return {link:true,error:'Only companion and room server contacts can be added here.'};
-      return {link:true,card:text,key:card.key,name:card.name,type:card.typeCode===3?'room':'dm'};
+      if(!CONTACT_TYPE_CODES[card.typeCode]) return {link:true,error:'That kind of contact can’t be added.'};
+      return {link:true,card:text,key:card.key,name:card.name,type:CONTACT_TYPE_CODES[card.typeCode][0]};
     }
     if(!text.startsWith('meshcore://contact/add?') || !parseMeshcoreInvite(text)) return {link:true,error:'That is not a valid MeshCore contact link.'};
-    const params=new URLSearchParams(text.slice(text.indexOf('?')+1)), type=params.get('type');
-    if(type!=='1' && type!=='3') return {link:true,error:'Only companion and room server contacts can be added here.'};
-    return {link:true,key:params.get('public_key').toLowerCase(),name:params.get('name').trim(),type:type==='3'?'room':'dm'};
+    const params=new URLSearchParams(text.slice(text.indexOf('?')+1));
+    return {link:true,key:params.get('public_key').toLowerCase(),name:params.get('name').trim(),type:CONTACT_TYPE_CODES[params.get('type')][0]};
   }
   const key=text.replace(/[\s:]+/g,'');
   if(!/^[0-9a-f]{64}$/i.test(key)) return {error:'Enter a public key of 64 hexadecimal characters.'};
@@ -951,7 +962,7 @@ function contactNameError(name) {
 // Message text with its links made live: web links open in a new tab, and MeshCore invitations and contact cards open
 // a dialog to review them. Taps and double-clicks on a link do not reach the message under it.
 // A #name starting with a letter is a hashtag channel: it opens that chat, or the radio's channel list to add it.
-const MESSAGE_LINK_PATTERN=/meshcore:\/\/(?:(?:channel|contact)\/add\?[^\s<>"']+|[0-9a-f]{200,512}(?![0-9a-z]))|https?:\/\/[^\s<>"']+|#[a-z][a-z0-9_-]*/gi;
+const MESSAGE_LINK_PATTERN=/<[0-9a-f]{64}:[1-4]:[^<>\r\n]{1,64}>|meshcore:\/\/(?:(?:channel|contact)\/add\?[^\s<>"']+|[0-9a-f]{200,512}(?![0-9a-z]))|https?:\/\/[^\s<>"']+|#[a-z][a-z0-9_-]*/gi;
 // A link ends before closing punctuation, keeping a closing bracket that has its opening one inside the link.
 function trimMessageLink(link) {
   for(;;) {
@@ -998,11 +1009,12 @@ function renderInviteText(target,text,inert=false) {
       if(!inert){button.type='button';button.addEventListener('click',()=>openChannelLink(link));}
       target.append(button);last=pattern.lastIndex;continue;
     }
-    const parsed=parseMeshcoreInvite(link);if(!parsed) continue;
+    // A <key:type:name> share code shows as written and opens the link it stands for.
+    const invite=link.startsWith('<')?shareCodeInvite(link):link,parsed=invite&&parseMeshcoreInvite(invite);if(!parsed) continue;
     pattern.lastIndex=match.index+link.length;
     target.append(document.createTextNode(text.slice(last,match.index)));
-    const button=messageLinkElement('button','meshcore-invite-link',link,()=>openInviteDialog(link,parsed),inert);
-    if(!inert){button.type='button';button.addEventListener('click',()=>openInviteDialog(link,parsed));}
+    const button=messageLinkElement('button','meshcore-invite-link',link,()=>openInviteDialog(invite,parsed),inert);
+    if(!inert){button.type='button';button.addEventListener('click',()=>openInviteDialog(invite,parsed));}
     target.append(button);last=pattern.lastIndex;
   }
   target.append(document.createTextNode(text.slice(last)));
@@ -2584,6 +2596,8 @@ $('addContactForm').onsubmit = async e => {
     const card=pendingContactCard && pendingContactCard.key===parsed.key ? pendingContactCard.card : null;
     const result=await action('add-contact',card?{card}:{key:parsed.key,name,type:parsed.link?parsed.type:$('addContactType').value});
     pendingContactCard=null;
+    const type=card?parsed.type:(parsed.link?parsed.type:$('addContactType').value);
+    if(type==='repeater' || type==='sensor') { await confirmDeviceContact(parsed.key,result.existing); return; }
     const id=Number(result.id), deadline=Date.now()+20000;
     while(!contacts.has(id) && Date.now()<deadline) { await new Promise(resolve=>setTimeout(resolve,1000)); await refresh(); }
     if(!contacts.has(id)) { setAddContactStatus("The companion didn't confirm the contact. Check the connection and try again.",true); return; }
@@ -2594,6 +2608,18 @@ $('addContactForm').onsubmit = async e => {
   } catch(err) { setAddContactStatus(err.message || 'Could not add the contact.',true); }
   finally { addingContact=false; $('addContactSubmit').disabled=false; }
 };
+// Repeaters and sensors are not chats: they are confirmed from the radio's full contact list and listed in Settings → Contacts.
+async function confirmDeviceContact(key,existing){
+  const deadline=Date.now()+20000;let found=null;
+  for(;;){
+    try{const response=await fetch('/api/contacts',{cache:'no-store'});if(response.ok)found=(await response.json()).contacts?.find(c=>c.key===key)||null;}catch{}
+    if(found || Date.now()>=deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+  if(!found){setAddContactStatus("The companion didn't confirm the contact. Check the connection and try again.",true);return;}
+  $('addContactKey').value='';$('addContactName').value='';pendingContactCard=null;
+  setAddContactStatus(`${existing?'Already in your contacts':'Added'}: ${found.name}. Repeaters and sensors are listed in Settings → Contacts.`);
+}
 $('draft').oninput = () => { drafts[channel()] = $('draft').value; markMessageLength($('draft'),channel(),$('draft').value); fitDraft(); };
 // The message box is a text area so long messages wrap. Enter sends, as it did when it was one line; Shift+Enter starts
 // a new line. In Chat it grows with what is typed, up to two-fifths of the window, then scrolls; on the timeline it

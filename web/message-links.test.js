@@ -33,7 +33,7 @@ test('a business card is read for its key, name and type, and offered as a conta
  assert.equal(ctx.parseContactCard('meshcore://abc'),null);
  const input=ctx.parseContactKeyInput(card('Base','\x03'.charCodeAt(0)));
  assert.deepEqual({...input},{link:true,card:card('Base',3),key:'ab'.repeat(32),name:'Base',type:'room'});
- assert.match(ctx.parseContactKeyInput(card('Rpt',2)).error,/companion and room/);
+ assert.equal(ctx.parseContactKeyInput(card('Rpt',2)).type,'repeater');
  const parts=render(ctx,'my card: '+card('Ann')),button=parts.find(p=>p.tag==='button');
  assert.ok(button);button.listeners.click();
  assert.equal(nodes.inviteDialog.open,true);assert.equal(nodes.inviteAdd.hidden,false,'contacts can be added here');assert.equal(nodes.inviteName.textContent,'Ann');
@@ -79,4 +79,14 @@ test('hovering a message in a group bar shows only the message tooltip',()=>{
  assert.equal(timers.length,0);assert.equal(tip.hidden,true);
  handlers.pointermove[0]({pointerType:'mouse',target:bar,clientX:80,clientY:5});
  assert.equal(timers.length,1,'off the message, the bar’s tooltip comes back');
+});
+test('a <public key:type:name> share code in a message opens the contact invitation',()=>{
+ const {ctx,nodes}=harness(),k='cbba1f78b16ebd33f85796aaadc533e7519582df7c77bdbc178a0ae5d323d4e1',code=`<${k}:2:3156_RPTR_NRW>`;
+ const parts=render(ctx,`add this one ${code} thanks`),button=parts.find(p=>p.tag==='button');
+ assert.ok(button);assert.equal(button.textContent,code,'shown as written');
+ button.listeners.click();
+ assert.equal(nodes.inviteDialog.open,true);assert.equal(nodes.inviteName.textContent,'3156_RPTR_NRW');assert.equal(nodes.inviteType.textContent,'Repeater');
+ assert.equal(nodes.inviteAdd.hidden,false);
+ const inert=render2(ctx,code).find(p=>p.tag==='span');assert.ok(inert?.linkAction,'timeline bubbles get a link too');
+ assert.ok(!render(ctx,`<${k}:9:Nope>`).some(p=>p.tag==='button'),'an unknown type stays text');
 });

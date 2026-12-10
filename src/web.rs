@@ -73,21 +73,21 @@ fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate
     snap
 }
 
-/// Validate an "add contact" request: 64 hex digit public key, optional name, companion or room.
+/// Validate an "add contact" request: 64 hex digit public key, optional name, and a companion, room, repeater or sensor.
 /// A business card sent with a new contact: `meshcore://` and the hex of its advert, read and checked here rather
-/// than trusting the page's reading of it. Only companions and room servers can be added.
+/// than trusting the page's reading of it. Any of MeshCore's four contact types can be added.
 fn parse_contact_card_link(v: &Value) -> Option<Result<(crate::proto::ContactCard, Vec<u8>), &'static str>> {
     let link = v["card"].as_str()?.trim();
     let raw = link.strip_prefix("meshcore://").filter(|h| h.len() <= 512).and_then(crate::util::unhex);
     let Some(card) = raw.as_deref().and_then(crate::proto::parse_contact_card) else { return Some(Err("That is not a valid MeshCore contact card")) };
-    if !matches!(card.kind, crate::proto::ADV_CHAT | crate::proto::ADV_ROOM) { return Some(Err("Only companion and room server contacts can be added here")); }
+    if !matches!(card.kind, crate::proto::ADV_CHAT | crate::proto::ADV_REPEATER | crate::proto::ADV_ROOM | crate::proto::ADV_SENSOR) { return Some(Err("That kind of contact can’t be added")); }
     Some(Ok((card, raw.unwrap_or_default())))
 }
 
 fn parse_new_contact(v: &Value) -> Result<([u8;32], String, u8), &'static str> {
     let pk: [u8;32] = v["key"].as_str().map(str::trim).filter(|k|k.len()==64).and_then(crate::util::unhex)
         .and_then(|b|b.try_into().ok()).filter(|k|*k!=[0u8;32]).ok_or("Enter the contact's public key: 64 hexadecimal digits")?;
-    let kind = match v["type"].as_str().unwrap_or("dm") { "dm" => crate::proto::ADV_CHAT, "room" => crate::proto::ADV_ROOM, _ => return Err("Choose companion or room server") };
+    let kind = match v["type"].as_str().unwrap_or("dm") { "dm" => crate::proto::ADV_CHAT, "room" => crate::proto::ADV_ROOM, "repeater" => crate::proto::ADV_REPEATER, "sensor" => crate::proto::ADV_SENSOR, _ => return Err("Choose companion, room server, repeater or sensor") };
     let name = v["name"].as_str().unwrap_or("").trim();
     if name.len() > 31 || name.chars().any(char::is_control) { return Err("That name is too long for the radio, or has characters it can’t use"); }
     let name = if name.is_empty() { crate::util::hex(&pk[..4]) } else { name.to_string() };
@@ -1164,7 +1164,9 @@ mod tests {
         assert!(parse_new_contact(&json!({"key":&key[2..]})).is_err());
         assert!(parse_new_contact(&json!({"key":"0".repeat(64)})).is_err());
         assert!(parse_new_contact(&json!({"key":"zz".repeat(32)})).is_err());
-        assert!(parse_new_contact(&json!({"key":key,"type":"repeater"})).is_err());
+        assert_eq!(parse_new_contact(&json!({"key":key,"type":"repeater"})).map(|c|c.2), Ok(crate::proto::ADV_REPEATER));
+        assert_eq!(parse_new_contact(&json!({"key":key,"type":"sensor"})).map(|c|c.2), Ok(crate::proto::ADV_SENSOR));
+        assert!(parse_new_contact(&json!({"key":key,"type":"lamp"})).is_err());
         assert!(parse_new_contact(&json!({"key":key,"name":"x".repeat(32)})).is_err());
         assert!(parse_new_contact(&json!({"key":key,"name":"a\nb"})).is_err());
     }
