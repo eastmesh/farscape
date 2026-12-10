@@ -676,8 +676,8 @@ function updatePlaybackMarkers() {
 function syncPlaybackControls() {
   if(!$('playToggle')) return;
   $('playToggle').setAttribute('aria-pressed',String(playbackRunning));
-  $('playToggle').setAttribute('aria-label',playbackRunning?'Pause message playback':'Play messages from cue');
-  $('playToggle').title=playbackRunning?'Pause message playback · Space / K':'Play messages from cue · Space / K';
+  $('playToggle').setAttribute('aria-label',playbackRunning?'Pause message playback':'Play messages from the playhead');
+  $('playToggle').title=playbackRunning?'Pause message playback · Space / K':'Play messages from the playhead · Space / K';
   $('playToggle').querySelector('.play-icon').hidden=playbackRunning;
   $('playToggle').querySelector('.pause-icon').hidden=!playbackRunning;
   $('stopPlayback').disabled=!Number.isFinite(cueTime) && !playbackRunning && playbackIndex<0;
@@ -944,7 +944,7 @@ function parseContactKeyInput(text) {
   return {key:key.toLowerCase()};
 }
 function contactNameError(name) {
-  if(new TextEncoder().encode(name).length>31) return 'Contact names are limited to 31 bytes.';
+  if(new TextEncoder().encode(name).length>31) return 'That contact name is too long for the radio.';
   if(/[\u0000-\u001f\u007f-\u009f]/.test(name)) return 'Contact names cannot contain control characters.';
   return '';
 }
@@ -1272,8 +1272,8 @@ function syncTrackingControls() {
   $('followToggle').setAttribute('aria-label',followLive?'Pause following latest':'Follow latest');
   $('followToggle').title=followLive?'Pause following latest · F':'Follow latest · F';
   $('liveToggle').setAttribute('aria-pressed',String(liveTrack));
-  $('liveToggle').setAttribute('aria-label',liveTrack?'Stop live edge tracking':'Start live edge tracking');
-  $('liveToggle').title=liveTrack?'Stop live edge tracking · T':'Live edge · T';
+  $('liveToggle').setAttribute('aria-label',liveTrack?'Stop following new messages':'Follow new messages');
+  $('liveToggle').title=liveTrack?'Stop following new messages · T':'Follow new messages · T';
   $('board').classList.toggle('live-tracking',liveTrack);
   updateTimeReadout();
   if(liveTrack) scheduleLiveFrame();
@@ -1482,19 +1482,19 @@ function togglePlayback() {
   if(!playbackQueue.length) playbackQueue=playbackMessagesFromCue(direction);
   else syncPlaybackDirection();
   if(!playbackQueue.length) {
-    $('timelineNotice').textContent=direction<0?'No visible messages at or before the cue point.':'No visible messages at or after the cue point.';$('timelineNotice').hidden=false;return;
+    $('timelineNotice').textContent=direction<0?'No messages shown before here.':'No messages shown from here on.';$('timelineNotice').hidden=false;return;
   }
   if(playbackSpeed==='jump') {
     if(playbackIndex<0 || playbackIndex>=playbackQueue.length-1) {
       playbackIndex=cueMessageKey?playbackQueue.findIndex(m=>messageKey(m)===cueMessageKey):-1;
       if(playbackIndex<0) playbackIndex=playbackQueue.findIndex(m=>m[1]>=cueTime);
     }
-    if(playbackIndex<0){$('timelineNotice').textContent='No visible messages at or after the cue point.';$('timelineNotice').hidden=false;return;}
+    if(playbackIndex<0){$('timelineNotice').textContent='No messages shown from here on.';$('timelineNotice').hidden=false;return;}
     showPlaybackMessage(playbackQueue[playbackIndex]);
   } else if(direction<0) {
     if(!Number.isFinite(playheadTime) || (playbackIndex<0 && playheadTime<=playbackQueue[0][1])) {
       playheadTime=cueTime;playbackQueue=playbackMessagesFromCue(-1);playbackIndex=playbackQueue.length-1;
-      if(!playbackQueue.length){$('timelineNotice').textContent='No visible messages at or before the cue point.';$('timelineNotice').hidden=false;return;}
+      if(!playbackQueue.length){$('timelineNotice').textContent='No messages shown before here.';$('timelineNotice').hidden=false;return;}
     }
   } else {
     if(!Number.isFinite(playheadTime) || (playbackIndex>=playbackQueue.length-1 && playheadTime>=playbackQueue.at(-1)[1])) {playheadTime=cueTime;playbackIndex=-1;}
@@ -1656,7 +1656,7 @@ function renderRulerTicks(lane,at=start) {
   }
   for(const tick of existing.values())tick.remove();
   const now=lane.querySelector('.now-marker');
-  if(liveTrack&&!now){const marker=element('time','NOW','tick now-marker');marker.setAttribute('aria-label','Live edge now');lane.append(marker);}
+  if(liveTrack&&!now){const marker=element('time','NOW','tick now-marker');marker.setAttribute('aria-label','Now');lane.append(marker);}
   else if(!liveTrack&&now)now.remove();
   positionRulerTicks(lane,at);
 }
@@ -2842,14 +2842,14 @@ function conversationMessageCount(kind,id){
 // only if proceed() still agrees once it is confirmed.
 async function deleteConversationHistory(target){
   const count=conversationMessageCount(target.kind,target.id);
-  if(!await confirmRemoval({title:`Delete the messages in ${target.name}?`,text:`${count?`Every message stored for ${target.name}`:'Any messages stored'} is deleted from this service, for every browser using it. The ${target.kind==='channel'?'channel':'contact'} stays on the radio. This cannot be undone.`,action:'Delete history'}))return false;
+  if(!await confirmRemoval({title:`Delete the messages in ${target.name}?`,text:`${count?`Every message stored for ${target.name}`:'Any messages stored'} is deleted from Farscape, for every browser. The ${target.kind==='channel'?'channel':'contact'} stays on the radio. This cannot be undone.`,action:'Delete history'}))return false;
   await action('clear-history',{destination:target.id,confirm:'CLEAR'});refresh();return true;
 }
 function conversationOnRadio(target){return target.kind==='channel'?channelSlots.has(target.id):contacts.get(target.id)?.kind===target.kind;}
 async function removeConversation(target,proceed=()=>true){
   if(!conversationOnRadio(target))return false;
   const isChannel=target.kind==='channel';
-  const answer=await confirmRemoval({title:`Remove ${target.name}?`,text:`${target.name} is removed from the radio${isChannel?'; you can add the channel again with its key or #name':' and can be added again when it next advertises'}.`,history:'Also delete its message history from this service'});
+  const answer=await confirmRemoval({title:`Remove ${target.name}?`,text:`${target.name} is removed from the radio${isChannel?'; you can add the channel again with its key or #name':' and can be added again when it next advertises'}.`,history:'Also delete its message history from Farscape'});
   if(!answer || !conversationOnRadio(target) || !proceed())return false;
   if(isChannel)await action('channel',{slot:channelSlots.get(target.id),remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});
   else await action('remove-contact',{destination:target.id,confirm:'REMOVE',clearHistory:answer.clearHistory});
@@ -4124,12 +4124,12 @@ async function refresh() {
       const response = await fetch('/api/state',{cache:'no-store',signal:abort.signal,...(stateETag && lastState ? {headers:{'If-None-Match':stateETag}} : {})});
       if (response.status===304 && lastState) { state=lastState; next=lastStateSignature; }
       else {
-        if (!response.ok) throw Error('Radio server unavailable');
+        if (!response.ok) throw Error('Farscape isn’t answering');
         state = await response.json();
         next=JSON.stringify([state.channels,state.contacts]);
         lastState=state; lastStateSignature=next; stateETag=response.headers?.get?.('ETag') || null;
       }
-    } catch(err) { throw abort.signal.aborted ? Error('Radio server not responding; retrying') : err; }
+    } catch(err) { throw abort.signal.aborted ? Error('Farscape isn’t answering; trying again') : err; }
     finally { clearTimeout(timer); }
     if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeMessageZoom(); drafts.fill(''); refreshServerProfiles(); }
     $('liveToggle').disabled=!live;
@@ -4219,7 +4219,7 @@ function linkDetails(link,radio,now=Date.now()/1000){
 function linkSummary(link){
   const target=link.target,saved=link.saved;
   if(link.status==='Connected')return {title:`Connected to ${link.node?.name||linkName(target)||'a companion'}`,route:linkRoute(target),
-    note:sameLink(target,saved)?'Saved: this service reconnects to it when it starts or the link drops.':'Not saved yet: it is saved once the companion has answered.'};
+    note:sameLink(target,saved)?'Saved: Farscape reconnects to it whenever it starts or the connection drops.':'Not saved yet: it is saved once the companion has answered.'};
   if(link.status==='Connecting')return {title:`Connecting to ${linkName(target)||'a companion'}…`,route:[linkRoute(target),link.detail].filter(Boolean).join(' · '),note:''};
   const why=link.lastError?`The last connection closed: ${link.lastError}.`:'';
   const next=saved?(link.autoReconnect?`Reconnecting to the saved companion (${linkName(saved)}) automatically every 10 seconds.`:`Saved companion: ${linkName(saved)}. Automatic reconnection is off until you press Connect.`):'No companion is saved. Choose one below and press Connect.';
@@ -4227,7 +4227,7 @@ function linkSummary(link){
 }
 function renderConnectionNow(state){
   const box=$('connectionNow');if(!box)return;
-  if(!state){box.dataset.status='Unavailable';$('connectionNowTitle').textContent='The Farscape service is not responding';$('connectionNowRoute').textContent='';$('connectionNowDetails').replaceChildren();$('connectionNowNote').textContent='Check that the service is running; this page retries every few seconds.';return;}
+  if(!state){box.dataset.status='Unavailable';$('connectionNowTitle').textContent='Farscape isn’t answering';$('connectionNowRoute').textContent='';$('connectionNowDetails').replaceChildren();$('connectionNowNote').textContent='Check that Farscape is running; this page tries again every few seconds.';return;}
   const link=state.link||{status:state.connection};const summary=linkSummary(link);
   box.dataset.status=link.status;$('connectionNowTitle').textContent=summary.title;$('connectionNowRoute').textContent=summary.route;$('connectionNowNote').textContent=summary.note;
   $('connectionNowDetails').replaceChildren(...linkDetails(link,state.radio).flatMap(([label,value,cls,title])=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;if(cls)dd.className=cls;if(title)dd.title=title;return [dt,dd];}));
@@ -4256,7 +4256,7 @@ async function updatePoll() {
   updateBusy=true;
   try {
     const response=await fetch('/api/update',{cache:'no-store'});
-    if(!response.ok)throw Error(response.status===404?'Updates are not supported by this service':`Update status unavailable (HTTP ${response.status})`);
+    if(!response.ok)throw Error(response.status===404?'This copy of Farscape can’t update itself':`error ${response.status}`);
     const data=await response.json();
     const busy=['checking','installing','updating','restarting'].includes(String(data.state).toLowerCase());
     const key=updateStatusKey(data);
@@ -4268,14 +4268,14 @@ async function updatePoll() {
     updateRestarting=busy && ['installing','updating','restarting'].includes(String(data.state).toLowerCase());
     $('updateInstalled').textContent=data.installed || 'Unknown';
     $('updateLatest').textContent=data.latest || 'Unknown';
-    $('updateStatus').textContent=[data.state,data.message].filter(Boolean).join(': ') || 'Update status unavailable';
+    $('updateStatus').textContent=[data.state,data.message].filter(Boolean).join(': ') || 'Couldn’t check for updates';
     $('updateCheck').disabled=busy;
     $('updateInstall').disabled=busy || !updateAvailable;
     renderUpdateChanges(data);
   } catch(error) {
     updateAvailable=false;
     $('updateCheck').disabled=!!updateStarting && Date.now()<updateStarting.deadline;$('updateInstall').disabled=true;
-    $('updateStatus').textContent=updateRestarting?'Service restarting or unavailable; reconnecting automatically…':`Update status unavailable: ${error.message || error}`;
+    $('updateStatus').textContent=updateRestarting?'Farscape is restarting; reconnecting by itself…':`Couldn’t check for updates: ${error.message || error}`;
   } finally { updateBusy=false; }
 }
 // The changelog entries the update worker found between the installed version and the newest one. Before installing
@@ -4295,10 +4295,10 @@ function renderUpdateChanges(data){
 }
 async function updateAction(op) {
   if(updateBusy)return;
-  if(op==='install-update' && (!updateAvailable || !confirm('Install this update? The service will restart and connections will be interrupted. Existing user data is preserved.')))return;
+  if(op==='install-update' && (!updateAvailable || !confirm('Install this update? Farscape will restart and the radio will disconnect for a moment. Your messages and settings are kept.')))return;
   updateBusy=true;$('updateCheck').disabled=true;$('updateInstall').disabled=true;
   if(op==='install-update')updateRestarting=true;
-  $('updateStatus').textContent=op==='install-update'?'Starting installation; the service may restart…':'Checking for updates…';
+  $('updateStatus').textContent=op==='install-update'?'Installing; Farscape may restart…':'Checking for updates…';
   try {
     const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op})});
     const result=await response.json();
@@ -4343,7 +4343,7 @@ function contactDetails(c){
 }
 // What the radio does with a node it hears advertising, in words.
 function autoAddText(data){
-  if(data.manualAdd===false)return {limited:false,text:'The radio saves every node it hears advertising as a contact.'};
+  if(data.manualAdd===false)return {limited:false,text:'The radio adds every radio it hears announcing itself to your contacts.'};
   if(data.manualAdd===null || data.manualAdd===undefined)return {limited:false,text:''};
   const config=data.autoadd?.config??0,hops=data.autoadd?.hops??0;
   const types=AUTO_ADD_TYPES.filter((_,i)=>config&(1<<(i+1)));
@@ -4373,7 +4373,7 @@ function contactRow(c,heard){
   if(Number.isInteger(c.id))actions.append(contactButton('Show on timeline',()=>{$('radio').close();if(mode!=='timeline')view('timeline');showConversationTrack(c.id);}));
   if(c.hops!==null)actions.append(contactButton('Reset route',()=>contactAction('contact-reset-path',{key:c.key},`Resetting the route to ${c.name}…`),'Forget the learned route; the next message floods to find a new one'));
   if(c.messages)actions.append(contactButton('Delete history',async()=>{
-    if(await confirmRemoval({title:`Delete the messages with ${c.name}?`,text:`The ${messageCount(c.messages)} stored for ${c.name} ${isOrAre(c.messages)} deleted from this service, for every browser using it. ${c.name} stays a contact. This cannot be undone.`,action:'Delete history'}))
+    if(await confirmRemoval({title:`Delete the messages with ${c.name}?`,text:`The ${messageCount(c.messages)} stored for ${c.name} ${isOrAre(c.messages)} deleted from Farscape, for every browser. ${c.name} stays a contact. This cannot be undone.`,action:'Delete history'}))
       contactAction('clear-history',{key:c.key,confirm:'CLEAR'},`Deleting the messages with ${c.name}…`);
   },`Delete the ${messageCount(c.messages)} stored for this conversation`));
   actions.append(contactButton('Remove',async()=>{
@@ -4389,7 +4389,7 @@ function historyRow(h){
   details.textContent=[h.kind==='channel'?'Removed channel':'Removed contact',messageCount(h.messages),h.last?`last ${new Date(h.last*1000).toLocaleString()}`:''].filter(Boolean).join(' · ');
   preview.textContent=h.preview||'';main.append(name,details,preview);
   actions.append(contactButton('Delete history',async()=>{
-    if(await confirmRemoval({title:`Delete the history of ${h.name}?`,text:`The ${messageCount(h.messages)} kept from ${h.name} ${isOrAre(h.messages)} deleted from this service, for every browser using it. This cannot be undone.`,action:'Delete history'}))
+    if(await confirmRemoval({title:`Delete the history of ${h.name}?`,text:`The ${messageCount(h.messages)} kept from ${h.name} ${isOrAre(h.messages)} deleted from Farscape, for every browser. This cannot be undone.`,action:'Delete history'}))
       contactAction('clear-history',{history:h.history,confirm:'CLEAR'},`Deleting the history of ${h.name}…`);
   }));
   li.append(selectBox(historySelection,h.history,h.name,li),main,actions);return li;
@@ -4849,7 +4849,7 @@ $('contactsBulkUnfavourite').onclick=()=>bulkContactChange('unfavourite',contact
 $('contactsBulkResetRoute').onclick=()=>bulkContactChange('reset-route',contactSelection,'Resetting the routes of the selected contacts…');
 $('contactsBulkClearHistory').onclick=async()=>{
   const picked=selectedContacts(),messages=picked.reduce((n,c)=>n+(c.messages||0),0);if(!picked.length)return;
-  if(await confirmRemoval({title:`Delete the messages of ${picked.length} contact${picked.length===1?'':'s'}?`,text:`${messages?`The ${messageCount(messages)}`:'Any messages'} stored for the selected contacts ${isOrAre(messages||2)} deleted from this service, for every browser using it. They stay contacts. This cannot be undone.`,action:'Delete history'}))
+  if(await confirmRemoval({title:`Delete the messages of ${picked.length} contact${picked.length===1?'':'s'}?`,text:`${messages?`The ${messageCount(messages)}`:'Any messages'} stored for the selected contacts ${isOrAre(messages||2)} deleted from Farscape, for every browser. They stay contacts. This cannot be undone.`,action:'Delete history'}))
     bulkContactChange('clear-history',contactSelection,'Deleting the selected contacts’ messages…',{confirm:'CLEAR'});
 };
 $('contactsBulkRemove').onclick=async()=>{
@@ -4863,13 +4863,13 @@ $('contactsHeardDismissSelected').onclick=()=>bulkContactChange('dismiss',heardS
 $('contactsHistoriesDeleteSelected').onclick=async()=>{
   const picked=(contactsData?.histories||[]).filter(h=>historySelection.has(h.history));if(!picked.length)return;
   const messages=picked.reduce((n,h)=>n+h.messages,0);
-  if(!await confirmRemoval({title:`Delete ${picked.length} conversation histor${picked.length===1?'y':'ies'}?`,text:`The ${messageCount(messages)} kept from ${picked.length===1?picked[0].name:'the selected removed conversations'} ${isOrAre(messages)} deleted from this service, for every browser using it. This cannot be undone.`,action:'Delete history'}))return;
+  if(!await confirmRemoval({title:`Delete ${picked.length} conversation histor${picked.length===1?'y':'ies'}?`,text:`The ${messageCount(messages)} kept from ${picked.length===1?picked[0].name:'the selected removed conversations'} ${isOrAre(messages)} deleted from Farscape, for every browser. This cannot be undone.`,action:'Delete history'}))return;
   $('contactsStatus').textContent='Deleting the selected histories…';
   try{for(const h of picked)await action('clear-history',{history:h.history,confirm:'CLEAR'});$('contactsStatus').textContent=`Deleted ${messageCount(messages)}.`;historySelection.clear();}
   catch(err){$('contactsStatus').textContent=err.message||String(err);}
   loadContacts();
 };
-$('contactsAddAll').onclick=()=>contactAction('contact-add-all-heard',{},'Adding every heard node…');
+$('contactsAddAll').onclick=()=>contactAction('contact-add-all-heard',{},'Adding every radio heard…');
 $('contactsAutoAddSettings').onclick=()=>selectSettingsPage('advanced');
 $('contactsAddKey').onclick=()=>{$('radio').close();$('timelineNewChat').click();$('addContactKey').focus();};
 function trackDisplayName(key) {
@@ -5218,7 +5218,7 @@ function sanitizeProfileConversations(value){
   return conversations;
 }
 function parseProfile(text){
-  let parsed;try{parsed=JSON.parse(text);}catch{throw new Error('The file is not valid JSON.');}
+  let parsed;try{parsed=JSON.parse(text);}catch{throw new Error('That file isn’t a Farscape profile.');}
   const layout=parsed?.format===TRACK_LAYOUT_FORMAT,profile=parsed?.format===PROFILE_FORMAT;
   if((!layout && !profile) || parsed.version!==1 || !parsed.settings || typeof parsed.settings!=='object' || Array.isArray(parsed.settings))
     throw new Error('The file is not a Farscape profile or track layout.');
@@ -5314,7 +5314,7 @@ async function refreshServerProfiles(select){
   serverProfiles=[];
   if(live)try{const response=await fetch('/api/profiles',{cache:'no-store'});if(response.ok)serverProfiles=await response.json();}catch{}
   const options=serverProfiles.map(p=>{const option=document.createElement('option');option.value=p.name;option.textContent=`${p.name} · ${new Date(p.saved*1000).toLocaleString()}`;return option;});
-  if(!options.length){const option=document.createElement('option');option.value='';option.textContent=live?'No profiles saved yet':'Needs a Farscape server';options.push(option);}
+  if(!options.length){const option=document.createElement('option');option.value='';option.textContent=live?'No profiles saved yet':'Not available in the demo';options.push(option);}
   list.replaceChildren(...options);
   if(serverProfiles.some(p=>p.name===wanted))list.value=wanted;
   for(const id of ['profileServerList','profileLoadServer','profileDeleteServer'])$(id).disabled=!serverProfiles.length;
@@ -5323,18 +5323,18 @@ async function refreshServerProfiles(select){
 $('profileServerList').onchange=()=>{$('profileServerName').value=$('profileServerList').value;};
 async function postServerProfile(body){
   const response=await fetch('/api/profile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(!response.ok)throw new Error(await serverProfileError(response,`the server answered ${response.status}`));
+  if(!response.ok)throw new Error(await serverProfileError(response,`Farscape answered with error ${response.status}`));
 }
 $('profileSaveServer').onclick=async()=>{
-  if(!live){$('profileStatus').textContent='Saving to the server needs a Farscape server; demo mode has none.';return;}
+  if(!live){$('profileStatus').textContent='Saving profiles in Farscape isn’t available in the demo.';return;}
   const name=$('profileServerName').value.trim();
   if(!name){$('profileStatus').textContent='Type a name for the profile first.';$('profileServerName').focus();return;}
   await refreshServerProfiles();
-  if(serverProfiles.some(p=>p.name===name) && !confirm(`Replace the profile “${name}” saved on the server with this browser’s settings?`))return;
+  if(serverProfiles.some(p=>p.name===name) && !confirm(`Replace the saved profile “${name}” with this browser’s settings?`))return;
   const profile=await currentProfile();if(!profile)return;
-  $('profileStatus').textContent=`Saving “${name}” to the server…`;
-  try{await postServerProfile({name,profile});$('profileStatus').textContent=`Saved “${name}” to the server.`;}
-  catch(err){$('profileStatus').textContent=`Save failed: ${err instanceof TypeError?'the server could not be reached':err.message}.`;}
+  $('profileStatus').textContent=`Saving “${name}”…`;
+  try{await postServerProfile({name,profile});$('profileStatus').textContent=`Saved “${name}”.`;}
+  catch(err){$('profileStatus').textContent=`Save failed: ${err instanceof TypeError?'Farscape couldn’t be reached':err.message}.`;}
   await refreshServerProfiles(name);
 };
 $('profileLoadServer').onclick=async()=>{
@@ -5342,17 +5342,17 @@ $('profileLoadServer').onclick=async()=>{
   let profile,saved;
   try{
     const response=await fetch(`/api/profile?name=${profileNameHex(name)}`,{cache:'no-store'});
-    if(!response.ok){$('profileStatus').textContent=`Load failed: ${await serverProfileError(response,`the server answered ${response.status}`)}.`;return;}
+    if(!response.ok){$('profileStatus').textContent=`Load failed: ${await serverProfileError(response,`Farscape answered with error ${response.status}`)}.`;return;}
     const text=await response.text();
     profile=parseProfile(text);saved=Date.parse(JSON.parse(text).exported);
-  }catch(err){$('profileStatus').textContent=`Load failed: ${err instanceof TypeError?'the server could not be reached':err.message}`;return;}
-  await applyLoadedProfile(profile,`the profile “${name}” saved on the server${Number.isFinite(saved)?` on ${new Date(saved).toLocaleString()}`:''}`);
+  }catch(err){$('profileStatus').textContent=`Load failed: ${err instanceof TypeError?'Farscape couldn’t be reached':err.message}`;return;}
+  await applyLoadedProfile(profile,`the profile “${name}” saved in Farscape${Number.isFinite(saved)?` on ${new Date(saved).toLocaleString()}`:''}`);
 };
 $('profileDeleteServer').onclick=async()=>{
   const name=$('profileServerList').value;if(!live || !name)return;
-  if(!confirm(`Delete the profile “${name}” from the server? Browsers that loaded it keep their settings.`))return;
-  try{await postServerProfile({name,delete:true});$('profileStatus').textContent=`Deleted “${name}” from the server.`;}
-  catch(err){$('profileStatus').textContent=`Delete failed: ${err instanceof TypeError?'the server could not be reached':err.message}.`;}
+  if(!confirm(`Delete the profile “${name}” from Farscape? Browsers that loaded it keep their settings.`))return;
+  try{await postServerProfile({name,delete:true});$('profileStatus').textContent=`Deleted “${name}”.`;}
+  catch(err){$('profileStatus').textContent=`Delete failed: ${err instanceof TypeError?'Farscape couldn’t be reached':err.message}.`;}
   await refreshServerProfiles();
 };
 $('profileReset').onclick=async()=>{
@@ -5494,14 +5494,14 @@ async function loadSettings() {
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
     run(row,name?'Save channel':'Add channel','channel',()=>({slot,name:n.value,key:key.value}));
     if(name){button(row,'Reveal key',async()=>{if(ask('REVEAL','Show this channel key over the LAN?')){const d=await action('channel-key',{slot,confirm:'REVEAL'}); key.value=d.key;key.type='text';}});
-      button(row,'Remove from radio',async()=>{const answer=await confirmRemoval({title:`Remove ${name}?`,text:`${name} is removed from the radio; you can add it again with its key or #name.`,history:'Also delete its message history from this service'});if(answer) await queue('channel',{slot,remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});});}
+      button(row,'Remove from radio',async()=>{const answer=await confirmRemoval({title:`Remove ${name}?`,text:`${name} is removed from the radio; you can add it again with its key or #name.`,history:'Also delete its message history from Farscape'});if(answer) await queue('channel',{slot,remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});});}
     // Keep a slot's buttons together beside its fields instead of wrapping under the name.
     const actions=element('div','','channel-slot-actions');actions.append(...row.querySelectorAll(':scope>button'));row.append(actions);
     if(channelLink&&!name&&slot===cfg.free){n.value=channelLink;n.dataset.edited='1';channelLinkButton=actions.querySelector('button');}
   }
   if(channelLink){const target=channelLinkButton||ch;setTimeout(()=>{target.scrollIntoView?.({block:'center'});channelLinkButton?.focus();},0);}
   if(cfg.custom.length){const custom=group('Sensor settings');for(const [name,value] of cfg.custom){const fieldValue=field(custom,name,value);run(custom,'Save '+name,'custom',()=>({name,value:fieldValue.value}));}}
-  const identity=group('Identity (private key)'); identity.append(element('p','Anyone who obtains this key can impersonate your node. This LAN connection is not encrypted.'));
+  const identity=group('Identity (private key)'); identity.append(element('p','Anyone who gets this key can pretend to be your radio. This connection is not encrypted, so only view it on a network you trust.'));
   const imported=field(identity,'Import key','','password');
   button(identity,'Replace identity',async()=>{if(ask('IMPORT','Replace this companion identity?')){await queue('key-import',{key:imported.value,confirm:'IMPORT'});imported.value='';delete imported.dataset.edited;}});
   const output=field(identity,'Exported key'); output.readOnly=true; output.classList.add('exported-key'); output.value=shownKey; output.hidden=!shownKey;

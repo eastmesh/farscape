@@ -44,7 +44,7 @@ test('unavailable status and rejected requests remain visible',async()=>{
  const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
  let reject=false;
  const ctx={$:id=>elements[id],confirm:()=>true,setInterval:()=>{},fetch:async()=>reject?{ok:false,json:async()=>({error:'permission denied'})}:{ok:false,status:404}};
- runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);assert.match(elements.updateStatus.textContent,/not supported/);assert.equal(elements.updateInstall.disabled,true);
+ runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);assert.match(elements.updateStatus.textContent,/can’t update itself/);assert.equal(elements.updateInstall.disabled,true);
  reject=true;await elements.updateCheck.onclick();assert.match(elements.updateStatus.textContent,/permission denied/);assert.equal(elements.updateCheck.disabled,false);
 });
 
@@ -56,7 +56,7 @@ test('accepted action ignores stale ready status until progress or a bounded rec
  const ctx={$:id=>elements[id],confirm:()=>true,Date:{now:()=>now},setInterval:()=>{},fetch:async(url)=>({ok:true,json:async()=>url==='/api/update'?status:{}})};
  runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);
  await elements.updateInstall.onclick();
- assert.match(elements.updateStatus.textContent,/Starting installation/);assert.equal(elements.updateCheck.disabled,true);assert.equal(elements.updateInstall.disabled,true);
+ assert.match(elements.updateStatus.textContent,/Installing; Farscape may restart/);assert.equal(elements.updateCheck.disabled,true);assert.equal(elements.updateInstall.disabled,true);
  status={...status,state:'installing',message:'Building'};await runInNewContext('updatePoll()',ctx);assert.match(elements.updateStatus.textContent,/Building/);
  status={...status,state:'idle',message:'Done',installed:'2',available:false};await runInNewContext('updatePoll()',ctx);assert.match(elements.updateStatus.textContent,/Done/);assert.equal(elements.updateCheck.disabled,false);
  status={state:'idle',message:'Ready',installed:'1',latest:'2',available:true};await runInNewContext('updatePoll()',ctx);await elements.updateCheck.onclick();

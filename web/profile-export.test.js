@@ -46,7 +46,7 @@ test('older track layout files still import, replacing only the layout',()=>{
 });
 test('imports reject other files and bad conversation entries',()=>{
  const api=load();
- assert.throws(()=>api.parseProfile('nope'),/not valid JSON/);
+ assert.throws(()=>api.parseProfile('nope'),/isn’t a Farscape profile/);
  assert.throws(()=>api.parseProfile('{"format":"other","version":1,"settings":{}}'),/not a Farscape profile/);
  assert.throws(()=>api.parseProfile('{"format":"farscape-profile","version":2,"settings":{}}'),/not a Farscape profile/);
  const clean=api.sanitizeProfileConversations({a:{mode:'custom'},b:{mode:'loud',emoji:'🐝'},c:{mode:'custom',sound:{type:'text/html',data:'AA'}},d:{mode:'custom',sound:{type:'audio/mp3',data:'<script>'}},e:{emoji:'x'.repeat(30)},'':{emoji:'🐝'}});

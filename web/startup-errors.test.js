@@ -12,8 +12,8 @@ function harness(fetchImpl,view) {
 }
 test('initial API failure replaces loading with an actionable status',async()=>{
  const {context,element}=harness(async()=>({ok:false}),()=>{});await context.refresh();
- assert.equal(element('connection')['aria-label'],'Radio server unavailable');assert.equal(element('connection').dataset.state,'disconnected');
- assert.equal(element('connectionDetail').textContent,'Radio server unavailable');
+ assert.equal(element('connection')['aria-label'],'Farscape isn’t answering');assert.equal(element('connection').dataset.state,'disconnected');
+ assert.equal(element('connectionDetail').textContent,'Farscape isn’t answering');
 });
 test('a refresh keeps the enlarged message current, closes it once removed, and leaves a reply being typed alone',async()=>{
  const kept=[0,100,'Maya','Edited',17],state={connection:'Connected',radio:null,remembered:false,limit:160,channels:[{id:0,name:'#test',messages:[kept]}],contacts:[]};
@@ -41,7 +41,7 @@ test('a stalled state request times out so later polls can leave demo mode',asyn
  const {context,element}=harness((url,{signal})=>{calls++;if(calls>1)return Promise.resolve({ok:true,json:async()=>state});return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(Error('aborted'))));},()=>{});
  context.setTimeout=(fn)=>setTimeout(fn,0);
  await context.refresh();
- assert.equal(element('connection')['aria-label'],'Radio server not responding; retrying');assert.equal(context.live,false);
+ assert.equal(element('connection')['aria-label'],'Farscape isn’t answering; trying again');assert.equal(context.live,false);
  await context.refresh();
  assert.equal(calls,2);assert.equal(context.live,true);
 });

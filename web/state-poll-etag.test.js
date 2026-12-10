@@ -29,7 +29,7 @@ test('a 304 after an error restores the connected status and retries a failed re
  let renders=0;const replies=[ok(state,'"a-1"'),{ok:false,status:503,headers:{get:()=>null}},notModified];
  const {context,element}=harness(async()=>replies.shift(),()=>{renders++;if(renders===1)throw Error('fixture render failed')});
  await context.refresh();assert.equal(element('connection')['aria-label'],'fixture render failed');
- await context.refresh();assert.equal(element('connectionDetail').textContent,'Radio server unavailable');
+ await context.refresh();assert.equal(element('connectionDetail').textContent,'Farscape isn’t answering');
  await context.refresh();assert.equal(element('connectionDetail').textContent,'Connected');assert.equal(renders,2);
 });
 test('changed state replaces the ETag and re-renders',async()=>{

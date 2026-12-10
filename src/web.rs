@@ -89,7 +89,7 @@ fn parse_new_contact(v: &Value) -> Result<([u8;32], String, u8), &'static str> {
         .and_then(|b|b.try_into().ok()).filter(|k|*k!=[0u8;32]).ok_or("Enter the contact's public key: 64 hexadecimal digits")?;
     let kind = match v["type"].as_str().unwrap_or("dm") { "dm" => crate::proto::ADV_CHAT, "room" => crate::proto::ADV_ROOM, _ => return Err("Choose companion or room server") };
     let name = v["name"].as_str().unwrap_or("").trim();
-    if name.len() > 31 || name.chars().any(char::is_control) { return Err("Name must be at most 31 bytes, without control characters"); }
+    if name.len() > 31 || name.chars().any(char::is_control) { return Err("That name is too long for the radio, or has characters it can’t use"); }
     let name = if name.is_empty() { crate::util::hex(&pk[..4]) } else { name.to_string() };
     Ok((pk, name, kind))
 }
@@ -358,16 +358,16 @@ fn list_profiles(dir:&std::path::Path) -> Vec<Value> {
 }
 /// Saves, or with `delete` removes, a named profile from the body {"name", "profile"} or {"name", "delete": true}.
 fn update_profile(dir:&std::path::Path, body:&[u8]) -> Result<(), &'static str> {
-    let mut value: Value = serde_json::from_slice(body).map_err(|_| "The profile is not valid JSON")?;
+    let mut value: Value = serde_json::from_slice(body).map_err(|_| "That file isn’t a Farscape profile")?;
     let name=value["name"].as_str().and_then(profile_name).ok_or("Give the profile a name of up to 40 characters")?;
     let path=profile_path(dir,&name);
     if value["delete"] == true {
-        return match std::fs::remove_file(&path) { Ok(()) => Ok(()), Err(e) if e.kind()==std::io::ErrorKind::NotFound => Err("No profile has that name"), Err(_) => Err("The server could not delete the profile") };
+        return match std::fs::remove_file(&path) { Ok(()) => Ok(()), Err(e) if e.kind()==std::io::ErrorKind::NotFound => Err("No profile has that name"), Err(_) => Err("Farscape couldn’t delete the profile") };
     }
     let profile=shared_profile(value["profile"].take())?;
-    if !path.exists() && list_profiles(dir).len()>=MAX_PROFILES { return Err("The server already keeps 100 profiles; delete one first"); }
-    std::fs::create_dir_all(dir).map_err(|_| "The server could not save the profile")?;
-    save_json(&path,&profile).map_err(|_| "The server could not save the profile")
+    if !path.exists() && list_profiles(dir).len()>=MAX_PROFILES { return Err("Farscape already keeps 100 profiles; delete one first"); }
+    std::fs::create_dir_all(dir).map_err(|_| "Farscape couldn’t save the profile")?;
+    save_json(&path,&profile).map_err(|_| "Farscape couldn’t save the profile")
 }
 
 fn load_target(path:&std::path::Path)->Option<Target>{
@@ -482,7 +482,7 @@ fn update_config() -> std::path::PathBuf {
     std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(".config/meshcore-timeline")
 }
 fn update_status_at(config: &std::path::Path) -> Value {
-    let unsupported=json!({"state":"unsupported","message":"Update requires an installation made with the service installer.","installed":null,"latest":null,"available":false});
+    let unsupported=json!({"state":"unsupported","message":"This copy of Farscape wasn’t set up with its installer, so it can’t update itself.","installed":null,"latest":null,"available":false});
     if !config.join("checkout").is_file() || !config.join("installed-commit").is_file() { return unsupported; }
     let installed=std::fs::read_to_string(config.join("installed-commit")).unwrap_or_default().trim().to_string();
     let mut status:Value=std::fs::read(config.join("update-status.json")).ok().and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or(json!({"state":"idle","message":"Check for updates.","latest":null}));
@@ -504,8 +504,8 @@ fn start_update(op:&str) -> Result<(), &'static str> {
     if update_status_at(&config)["state"] == "unsupported" {return Err("Updates are not supported by this installation");}
     let helper=std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default().join(".local/libexec/meshcore-update-worker.py");
     if !helper.is_file() {return Err("Update helper is not installed; rerun the installer");}
-    let output=std::process::Command::new("systemd-run").args(["--user","--collect","--unit=meshcore-web-update","--property=Type=exec","--"]).arg("/usr/bin/python3").arg(helper).arg(op).output().map_err(|_|"Could not start update service")?;
-    if !output.status.success() { return Err("Could not start update service (another update may be running)"); }
+    let output=std::process::Command::new("systemd-run").args(["--user","--collect","--unit=meshcore-web-update","--property=Type=exec","--"]).arg("/usr/bin/python3").arg(helper).arg(op).output().map_err(|_|"Couldn’t start the update")?;
+    if !output.status.success() { return Err("Couldn’t start the update (another update may be running)"); }
     Ok(())
 }
 
@@ -618,7 +618,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 let name=req.url().split_once("?name=").and_then(|(_,h)|crate::util::unhex(h)).and_then(|b|String::from_utf8(b).ok()).and_then(|n|profile_name(&n));
                 match name.and_then(|n|std::fs::read(profile_path(&profile_dir,&n)).ok()) {
                     Some(bytes) => respond(req, 200, "application/json", bytes),
-                    None => reply(req, 404, json!({"error":"No profile with that name is saved on the server"})),
+                    None => reply(req, 404, json!({"error":"No saved profile has that name"})),
                 }
                 continue;
             }
@@ -646,7 +646,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
             }
             if !matches!(req.body_length(), Some(1..=MAX_PROFILE_BYTES)) {
-                reply(req,413,json!({"error":"The profile is too large to save on the server"})); continue;
+                reply(req,413,json!({"error":"The profile is too big to save"})); continue;
             }
             let mut body = Vec::new();
             if req.as_reader().take(MAX_PROFILE_BYTES as u64).read_to_end(&mut body).is_err() {
@@ -837,7 +837,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             "diagnostics" => {reply(req,200,json!({"telemetry":app.self_telemetry,"console":app.cli_log}));continue;}
             "cli" if app.device.as_ref().is_some_and(|d|d.fw_ver>=14) && !text("command").trim().is_empty() && text("command").len()<=120 && !text("command").contains(['\0','\r','\n']) => {app.run_cli(text("command"));Ok(())}
             "rf" => (|| {
-                let int = |name: &str, min: i64, max: i64| value[name].as_i64().filter(|n| (min..=max).contains(n)).ok_or("Invalid RF parameters");
+                let int = |name: &str, min: i64, max: i64| value[name].as_i64().filter(|n| (min..=max).contains(n)).ok_or("Those radio settings aren’t valid");
                 let khz = int("frequency",150000,2500000)? as u32;
                 let bw = int("bandwidth",1000,500000)? as u32;
                 let sf = int("sf",5,12)? as u8;
@@ -853,7 +853,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 Ok(())
             })(),
             "location" => {
-                if let (Some(lat),Some(lon)) = (value["lat"].as_f64().filter(|n|(-90.0..=90.0).contains(n)),value["lon"].as_f64().filter(|n|(-180.0..=180.0).contains(n))) {app.save_location(lat,lon);Ok(())} else {Err("Invalid latitude or longitude")}
+                if let (Some(lat),Some(lon)) = (value["lat"].as_f64().filter(|n|(-90.0..=90.0).contains(n)),value["lon"].as_f64().filter(|n|(-180.0..=180.0).contains(n))) {app.save_location(lat,lon);Ok(())} else {Err("Enter a valid latitude and longitude")}
             }
             "pin" => {
                 if let Some(pin)=value["pin"].as_u64().filter(|p|*p==0 || (100000..=999999).contains(p)) {app.save_pin(pin as u32);Ok(())} else {Err("Use six digits or 0 to clear the PIN")}

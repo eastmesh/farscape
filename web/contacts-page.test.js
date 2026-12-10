@@ -14,7 +14,7 @@ test('the page is a settings tab that needs a radio',()=>{
 });
 test('auto-add rules are explained, including why heard nodes were not saved',()=>{
   const {autoAddText}=load();
-  assert.deepEqual({...autoAddText({manualAdd:false})},{limited:false,text:'The radio saves every node it hears advertising as a contact.'});
+  assert.deepEqual({...autoAddText({manualAdd:false})},{limited:false,text:'The radio adds every radio it hears announcing itself to your contacts.'});
   assert.match(autoAddText({manualAdd:true,autoadd:{config:0b00011,hops:3}}).text,/^The radio only saves companions heard within 3 hops; other nodes/);
   assert.match(autoAddText({manualAdd:true,autoadd:{config:0b10100,hops:0}}).text,/only saves repeaters, sensors;/);
   assert.match(autoAddText({manualAdd:true,autoadd:null}).text,/saves no new contacts by itself/);

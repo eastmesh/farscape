@@ -21,8 +21,8 @@ test('meshcore contact links fill in the name and type',()=>{
 test('contact names follow the companion limits',()=>{
  assert.equal(ctx.contactNameError(''),'');
  assert.equal(ctx.contactNameError('a'.repeat(31)),'');
- assert.match(ctx.contactNameError('a'.repeat(32)),/31 bytes/);
- assert.match(ctx.contactNameError('é'.repeat(16)),/31 bytes/);
+ assert.match(ctx.contactNameError('a'.repeat(32)),/too long for the radio/);
+ assert.match(ctx.contactNameError('é'.repeat(16)),/too long for the radio/);
  assert.match(ctx.contactNameError('a\tb'),/control/);
 });
 test('the add-contact form lives in the new chat dialog as its own form',()=>{

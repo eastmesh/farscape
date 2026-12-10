@@ -17,7 +17,7 @@ test('the page opens with a panel for the current connection',()=>{
 test('connected: names the companion, how it is reached, and whether it is saved',()=>{
   const {linkSummary,linkDetails}=load();
   const link={status:'Connected',target:usb,saved:usb,node:{name:'Desk Node',key:'d1'.repeat(32)},device:{model:'Heltec V3',version:'v1.9.1',build:'1 Dec 2026',protocol:9},battery:{mv:4012,usedKb:12,totalKb:256},since:1000};
-  assert.deepEqual({...linkSummary(link)},{title:'Connected to Desk Node',route:'USB serial · /dev/ttyACM0',note:'Saved: this service reconnects to it when it starts or the link drops.'});
+  assert.deepEqual({...linkSummary(link)},{title:'Connected to Desk Node',route:'USB serial · /dev/ttyACM0',note:'Saved: Farscape reconnects to it whenever it starts or the connection drops.'});
   const rows=JSON.parse(JSON.stringify(linkDetails(link,{frequency:869525,bandwidth:250000,sf:11,cr:5,power:22},1000+3725).map(r=>[r[0],r[1]])));
   assert.deepEqual(rows,[['Public key','d1d1d1d1d1d1d1d1…'],['Hardware','Heltec V3'],['Firmware','v1.9.1 · built 1 Dec 2026 · protocol 9'],['Radio','869.525 MHz · 250 kHz · SF11 · CR5 · 22 dBm'],['Battery','4.01 V · storage 12 of 256 KB used'],['Connected for','1 h 2 min']]);
   assert.match(linkSummary({...link,saved:null}).note,/^Not saved yet/);
