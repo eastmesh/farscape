@@ -14,22 +14,18 @@ class ReleaseInstallerContractTest(unittest.TestCase):
             with self.subTest(helper=helper):
                 self.assertIn(helper, workflow)
 
-    def test_every_push_to_main_publishes_what_the_updater_reads(self):
+    def test_releases_publish_what_the_updater_reads_and_only_tags_build(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
         updater = (ROOT / 'src/updater.rs').read_text()
-        self.assertIn('branches: [main]', workflow)
-        self.assertIn('pub const MAIN_TAG: &str = "latest-main";', updater)
-        self.assertIn('tag=latest-main', workflow)
+        self.assertNotIn('branches:', workflow, 'only tags build and publish')
+        self.assertIn('tags: ["v*"]', workflow)
+        self.assertIn('/releases/latest', updater)
         for name in ('build.json', 'CHANGELOG.md', 'SHA256SUMS.txt'):
             with self.subTest(name=name):
                 self.assertIn(name, workflow)
                 self.assertIn(name, updater)
-        # The checksums and build description replace the old ones only after the archives they describe.
-        self.assertLess(workflow.index('dist/*.tar.gz dist/*.zip dist/CHANGELOG.md --clobber'), workflow.index('dist/SHA256SUMS.txt dist/build.json --clobber'))
-        for name in ('FARSCAPE_VERSION', 'FARSCAPE_CHANNEL'):
-            with self.subTest(name=name):
-                self.assertIn(name + ':', workflow)
-                self.assertIn(name, (ROOT / 'build.rs').read_text())
+        self.assertIn('FARSCAPE_VERSION:', workflow)
+        self.assertIn('FARSCAPE_VERSION', (ROOT / 'build.rs').read_text())
 
     def test_platform_install_guides_cover_install_uninstall_and_preserve_data(self):
         guides = [ROOT / 'INSTALL.md', ROOT / 'packaging/linux/INSTALL.txt', ROOT / 'packaging/windows/INSTALL.txt', ROOT / 'packaging/macos/INSTALL.txt']

@@ -81,10 +81,10 @@ fn find_rc() -> Option<PathBuf> {
 }
 
 /// What this build is, for the updater: the commit it was built from, when that commit was made (seconds since
-/// 1970), a version to show, and which update channel it came from. GitHub's builds set FARSCAPE_VERSION and
-/// FARSCAPE_CHANNEL; a build from a checkout asks git, and one without git says so.
+/// 1970) and a version to show. GitHub's release builds set FARSCAPE_VERSION to the tag; a build from a checkout
+/// asks git for the commit, and one without git says so.
 fn build_identity() {
-    for name in ["FARSCAPE_VERSION", "FARSCAPE_CHANNEL", "GITHUB_SHA"] {
+    for name in ["FARSCAPE_VERSION", "GITHUB_SHA"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     println!("cargo:rerun-if-changed=.git/HEAD");
@@ -96,9 +96,7 @@ fn build_identity() {
     let commit = env::var("GITHUB_SHA").ok().filter(|s| !s.is_empty()).or_else(|| git(&["rev-parse", "HEAD"])).unwrap_or_else(|| "unknown".into());
     let time = git(&["show", "-s", "--format=%ct", &commit]).unwrap_or_else(|| "0".into());
     let version = env::var("FARSCAPE_VERSION").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "source build".into());
-    let channel = env::var("FARSCAPE_CHANNEL").ok().filter(|s| s == "stable" || s == "main").unwrap_or_else(|| "main".into());
     println!("cargo:rustc-env=FARSCAPE_COMMIT={commit}");
     println!("cargo:rustc-env=FARSCAPE_COMMIT_TIME={time}");
     println!("cargo:rustc-env=FARSCAPE_VERSION={version}");
-    println!("cargo:rustc-env=FARSCAPE_CHANNEL={channel}");
 }

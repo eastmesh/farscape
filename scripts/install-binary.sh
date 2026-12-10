@@ -7,9 +7,8 @@ VERSION="${1:-latest}"
 BIND="${FARSCAPE_BIND:-0.0.0.0:8876}"
 case "$VERSION" in
   latest) API="https://api.github.com/repos/$REPO/releases/latest" ;;
-  main) API="https://api.github.com/repos/$REPO/releases/tags/latest-main" ;;
   v*) API="https://api.github.com/repos/$REPO/releases/tags/$VERSION" ;;
-  *) echo 'Usage: install-binary.sh [vX.Y.Z | main]' >&2; exit 2 ;;
+  *) echo 'Usage: install-binary.sh [vX.Y.Z]' >&2; exit 2 ;;
 esac
 [[ $EUID -ne 0 ]] || { echo 'Run as your normal user, not with sudo.' >&2; exit 1; }
 for cmd in curl python3 systemctl install sha256sum; do command -v "$cmd" >/dev/null || { echo "Missing required command: $cmd" >&2; exit 1; }; done

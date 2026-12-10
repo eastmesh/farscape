@@ -4456,10 +4456,7 @@ async function updatePoll() {
     $('updateInstalled').textContent=data.installed || 'Unknown';
     $('updateLatest').textContent=data.latest || 'Not checked yet';
     $('updateStatus').textContent=data.message || 'Couldn’t check for updates';
-    const unsupported=data.state==='unsupported';
-    if(data.channel)$('updateChannel').value=data.channel;
-    $('updateChannel').disabled=busy||unsupported;
-    $('updateCheck').disabled=busy||unsupported;
+    $('updateCheck').disabled=busy||data.state==='unsupported';
     $('updateInstall').disabled=busy || !updateAvailable;
     renderUpdateChanges(data);
   } catch(error) {
@@ -4484,14 +4481,14 @@ function renderUpdateChanges(data){
     return [heading,list];
   }));
 }
-async function updateAction(op,fields={}) {
+async function updateAction(op) {
   if(updateBusy)return;
   if(op==='install-update' && (!updateAvailable || !confirm('Install this update? Farscape will restart and the radio will disconnect for a moment. Your messages and settings are kept.')))return;
   updateBusy=true;$('updateCheck').disabled=true;$('updateInstall').disabled=true;
   if(op==='install-update')updateRestarting=true;
   $('updateStatus').textContent=op==='install-update'?'Downloading the update…':'Checking for updates…';
   try {
-    const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields})});
+    const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op})});
     const result=await response.json();
     if(!response.ok)throw Error(result.error || result.message || `HTTP ${response.status}`);
   } catch(error) {
@@ -4504,7 +4501,6 @@ async function updateAction(op,fields={}) {
 }
 $('updateCheck').onclick=()=>updateAction('check-update');
 $('updateInstall').onclick=()=>updateAction('install-update');
-$('updateChannel').onchange=()=>updateAction('set-update-channel',{channel:$('updateChannel').value});
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='updates')updatePoll();},2000);
 // End updates controller
 function hardwareSettingsPage(page) { return ['radio','device','contacts','advanced'].includes(page); }

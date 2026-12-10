@@ -700,7 +700,6 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         let result = match text("op") {
             "check-update" => updater.check(),
             "install-update" => updater.install(),
-            "set-update-channel" => updater.set_channel(text("channel")),
             "scan" => { if scan.as_ref().is_none_or(|(_,t)|t.elapsed()>Duration::from_secs(12)) { scan = Some((Scanner::start(Arc::new(||{})),std::time::Instant::now())); } Ok(()) }
             "connect" => {
                 let endpoint = text("endpoint");

@@ -10,7 +10,7 @@ Install the latest release with one command (no Rust or source build required):
 curl -fsSL https://raw.githubusercontent.com/eastmesh/farscape/main/scripts/install-binary.sh | bash
 ```
 
-The script downloads the GitHub release archive, checks its SHA-256, installs a per-user systemd service, and enables it at login/boot. It needs `curl`, Python 3, `systemd`, and `sha256sum`; Bluetooth packages are handled by the host OS. To pin a version, download the script first and pass a tag, e.g. `bash install-binary.sh v0.9.5`, or `main` for the latest build of main. To bind to this computer only, set `FARSCAPE_BIND=127.0.0.1:8876` before running. Default `0.0.0.0:8876` allows trusted-LAN access.
+The script downloads the GitHub release archive, checks its SHA-256, installs a per-user systemd service, and enables it at login/boot. It needs `curl`, Python 3, `systemd`, and `sha256sum`; Bluetooth packages are handled by the host OS. To pin a version, download the script first and pass a tag, e.g. `bash install-binary.sh v0.9.5`. To bind to this computer only, set `FARSCAPE_BIND=127.0.0.1:8876` before running. Default `0.0.0.0:8876` allows trusted-LAN access.
 
 Open `http://127.0.0.1:8876/` locally. A LAN client can use `http://HOST_LAN_IP:8876/`.
 
@@ -20,7 +20,7 @@ Download the matching platform archive from [GitHub Releases](https://github.com
 
 ## Updates and uninstall
 
-Open **Settings → Updates** to check for and install updates on Linux, Windows and macOS. Choose **Stable releases** (tagged versions) or **Every change (latest main)**, built by GitHub from each change to main. Farscape downloads the ready-built program for your computer with the system's `curl` and `tar` (included in Windows 10 and later and in macOS), checks its SHA-256, makes sure it runs, puts it in place (keeping the old one as `.previous` beside it) and restarts; configuration and history are preserved. A copy installed before this updater existed (0.9.5 or older) needs one last update by hand: on Linux rerun the install command; on Windows and macOS install the new release over it with its `INSTALL.txt`. Uninstall helpers remove the program and its service registration but keep user data; delete the data directory separately only if you intentionally want to erase it.
+Open **Settings → Updates** to check for and install updates on Linux, Windows and macOS. Updates are new releases: Farscape downloads the ready-built program for your computer with the system's `curl` and `tar` (included in Windows 10 and later and in macOS), checks its SHA-256, makes sure it runs, puts it in place (keeping the old one as `.previous` beside it) and restarts; configuration and history are preserved. A copy installed before this updater existed (0.9.5 or older) needs one last update by hand: on Linux rerun the install command; on Windows and macOS install the new release over it with its `INSTALL.txt`. Uninstall helpers remove the program and its service registration but keep user data; delete the data directory separately only if you intentionally want to erase it.
 
 ## Connect a companion
 

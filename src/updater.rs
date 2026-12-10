@@ -1,9 +1,8 @@
 //! Updates Farscape from the ready-built downloads on GitHub, so a computer needs neither git nor Rust.
 //!
-//! GitHub builds every tagged release (the Stable channel) and every change pushed to main (the Latest main
-//! channel, kept in one pre-release that is replaced each time) for each platform. Each carries the platform
-//! archives, `SHA256SUMS.txt`, `build.json` (the commit, its time and a version to show) and `CHANGELOG.md`.
-//! Checking reads `build.json`; installing downloads this platform's archive with the `curl` and unpacks it with
+//! GitHub builds every tagged release for each platform. Each release carries the platform archives,
+//! `SHA256SUMS.txt`, `build.json` (the commit, its time and the version) and `CHANGELOG.md`. Checking reads the
+//! latest release's `build.json`; installing downloads this platform's archive with the `curl` and unpacks it with
 //! the `tar` that Linux, macOS and Windows 10 and later include, checks its SHA-256, puts the new program in place
 //! of the running one (keeping the old one beside it as `.previous`) and restarts.
 
@@ -14,8 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const REPO: &str = "eastmesh/farscape";
-/// The tag of the pre-release GitHub replaces with each build of main.
-pub const MAIN_TAG: &str = "latest-main";
 const MAX_CHANGES: usize = 300;
 /// The changelog this build was made with: a newer one's extra lines are what an update brings.
 const CHANGELOG: &str = include_str!("../CHANGELOG.md");
@@ -38,7 +35,7 @@ impl Build {
     pub fn display(&self) -> String {
         let short: String = self.commit.chars().take(7).collect();
         if self.version.starts_with('v') { return self.version.clone(); }
-        let name = if self.version == "main" { "Latest main".to_string() } else if self.version.is_empty() { "Build".into() } else { self.version.clone() };
+        let name = if self.version.is_empty() { "Build".to_string() } else { self.version.clone() };
         if self.time == 0 { return format!("{name} · {short}"); }
         let d = crate::util::local(self.time);
         format!("{name} · {short} ({}-{:02}-{:02})", d.y, d.mo, d.d)
@@ -58,20 +55,7 @@ pub fn installed() -> Build {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Channel { Stable, Main }
-
-impl Channel {
-    pub fn parse(s: &str) -> Option<Channel> { match s { "stable" => Some(Channel::Stable), "main" => Some(Channel::Main), _ => None } }
-    pub fn name(self) -> &'static str { match self { Channel::Stable => "stable", Channel::Main => "main" } }
-    fn label(self) -> &'static str { match self { Channel::Stable => "stable release", Channel::Main => "build of main" } }
-    fn release_url(self) -> String {
-        match self {
-            Channel::Stable => format!("https://api.github.com/repos/{REPO}/releases/latest"),
-            Channel::Main => format!("https://api.github.com/repos/{REPO}/releases/tags/{MAIN_TAG}"),
-        }
-    }
-}
+fn latest_release_url() -> String { format!("https://api.github.com/repos/{REPO}/releases/latest") }
 
 /// The end of the name of this platform's archive in a release, if GitHub builds one for it.
 pub fn platform_suffix() -> Option<&'static str> {
@@ -105,7 +89,6 @@ pub fn unsupported_reason(suffix: Option<&str>, exe: Option<&Path>, install: Opt
 }
 
 struct Inner {
-    channel: Channel,
     state: &'static str,
     message: String,
     latest: Option<Build>,
@@ -125,7 +108,7 @@ pub struct Updater {
 }
 
 impl Updater {
-    /// Picks up where the last run left off: the channel chosen, the last check and the changes it found.
+    /// Picks up where the last run left off: the last check and the changes it found.
     pub fn load(file: PathBuf) -> Arc<Updater> {
         let exe = std::env::current_exe().ok();
         let unsupported = unsupported_reason(platform_suffix(), exe.as_deref(), install_path().as_deref());
@@ -134,7 +117,6 @@ impl Updater {
 
     fn with(file: PathBuf, exe: Option<PathBuf>, unsupported: Option<String>, running: &Build) -> Updater {
         let saved: Value = std::fs::read(&file).ok().filter(|b| b.len() < 1 << 20).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-        let channel = saved["channel"].as_str().and_then(Channel::parse).or_else(|| Channel::parse(env!("FARSCAPE_CHANNEL"))).unwrap_or(Channel::Main);
         let latest = Build::from_json(&saved["latest"]);
         let changes = saved["changes"].as_array().cloned().unwrap_or_default();
         let changes_from = saved["changesFrom"].as_str().unwrap_or("").to_string();
@@ -145,13 +127,13 @@ impl Updater {
             (Some("ready"), Some(_)) => ("ready", saved["message"].as_str().unwrap_or("").to_string()),
             _ => ("idle", "Check for updates.".to_string()),
         };
-        let updater = Updater { inner: Mutex::new(Inner { channel, state, message, latest, changes, changes_from, busy: false, run: 0 }), file, exe, unsupported };
+        let updater = Updater { inner: Mutex::new(Inner { state, message, latest, changes, changes_from, busy: false, run: 0 }), file, exe, unsupported };
         updater.save(&updater.inner.lock().unwrap());
         updater
     }
 
     fn save(&self, inner: &Inner) {
-        let value = json!({"channel":inner.channel.name(),"state":inner.state,"message":inner.message,
+        let value = json!({"state":inner.state,"message":inner.message,
             "latest":inner.latest.as_ref().map(Build::to_json),"changes":inner.changes,"changesFrom":inner.changes_from});
         if let Some(dir) = self.file.parent() { let _ = std::fs::create_dir_all(dir); }
         let temp = self.file.with_extension("json.tmp");
@@ -167,16 +149,16 @@ impl Updater {
         let (state, message) = match &self.unsupported { Some(why) => ("unsupported", why.clone()), None => (inner.state, inner.message.clone()) };
         json!({"state":state,"message":message,"installed":running.display(),"installedCommit":running.commit,
             "latest":inner.latest.as_ref().map(Build::display),"latestCommit":inner.latest.as_ref().map(|l|l.commit.clone()),
-            "available":available,"channel":inner.channel.name(),"changes":inner.changes,"changesFrom":inner.changes_from,
+            "available":available,"changes":inner.changes,"changesFrom":inner.changes_from,
             "busy":inner.busy,"run":inner.run})
     }
 
-    fn begin(&self, state: &'static str, message: String) -> Result<Channel, &'static str> {
+    fn begin(&self, state: &'static str, message: String) -> Result<(), &'static str> {
         if self.unsupported.is_some() { return Err("This copy of Farscape can’t update itself"); }
         let mut inner = self.inner.lock().unwrap();
         if inner.busy { return Err("An update check or install is already running"); }
         inner.busy = true; inner.state = state; inner.message = message; inner.run += 1;
-        Ok(inner.channel)
+        Ok(())
     }
 
     fn finish(&self, state: &'static str, message: String, update: impl FnOnce(&mut Inner)) {
@@ -186,30 +168,17 @@ impl Updater {
         self.save(&inner);
     }
 
-    pub fn set_channel(self: &Arc<Self>, name: &str) -> Result<(), &'static str> {
-        let channel = Channel::parse(name).ok_or("Unknown update channel")?;
-        {
-            let mut inner = self.inner.lock().unwrap();
-            if inner.busy { return Err("Wait for the update check or install to finish"); }
-            if inner.channel == channel { return Ok(()); }
-            inner.channel = channel; inner.latest = None; inner.state = "idle"; inner.message = "Check for updates.".into();
-            self.save(&inner);
-        }
-        if self.unsupported.is_none() { self.check()?; }
-        Ok(())
-    }
-
     pub fn check(self: &Arc<Self>) -> Result<(), &'static str> {
-        let channel = self.begin("checking", "Checking for updates…".into())?;
+        self.begin("checking", "Checking for updates…".into())?;
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             let running = installed();
-            match find_release(channel) {
+            match find_release() {
                 Ok((_, build, changelog)) => {
                     let newer = build.newer_than(&running);
                     let message = if newer { format!("Update available: {}.", build.display()) }
                         else if build.commit == running.commit { "Farscape is up to date.".to_string() }
-                        else { format!("This copy is newer than the latest {} ({}).", channel.label(), build.display()) };
+                        else { format!("This copy is newer than the latest release ({}).", build.display()) };
                     let changes = if newer { changelog.map(|log| changes_since(&log, CHANGELOG)).unwrap_or_default() } else { Vec::new() };
                     this.finish("ready", message, |inner| {
                         inner.latest = Some(build);
@@ -228,12 +197,12 @@ impl Updater {
             let inner = self.inner.lock().unwrap();
             if !inner.latest.as_ref().is_some_and(|l| l.newer_than(&installed())) { return Err("There is no update to install; check for updates first"); }
         }
-        let channel = self.begin("downloading", "Downloading the update…".into())?;
+        self.begin("downloading", "Downloading the update…".into())?;
         let this = Arc::clone(self);
         std::thread::spawn(move || {
             let Some(exe) = this.exe.clone() else { return this.finish("error", "Couldn’t install the update: Farscape can’t find its own program file".into(), |_| {}); };
             let work = exe.with_file_name(".farscape-update");
-            let result = this.download_and_replace(channel, &exe, &work);
+            let result = this.download_and_replace(&exe, &work);
             let _ = std::fs::remove_dir_all(&work);
             match result {
                 Ok(build) => {
@@ -248,9 +217,9 @@ impl Updater {
         Ok(())
     }
 
-    fn download_and_replace(&self, channel: Channel, exe: &Path, work: &Path) -> Result<Build, String> {
+    fn download_and_replace(&self, exe: &Path, work: &Path) -> Result<Build, String> {
         let running = installed();
-        let (release, build, _) = find_release(channel)?;
+        let (release, build, _) = find_release()?;
         if !build.newer_than(&running) { return Err("the newest build is no longer an update for this one; check again".into()); }
         let _ = std::fs::remove_dir_all(work);
         std::fs::create_dir_all(work).map_err(|e| format!("can’t make a folder for the download ({e})"))?;
@@ -279,9 +248,9 @@ impl Updater {
 #[derive(Debug)]
 struct Release { archive_name: String, archive_url: String, sums_url: String }
 
-/// Reads a channel's release: the archive for this platform, its checksums, the build it holds and its changelog.
-fn find_release(channel: Channel) -> Result<(Release, Build, Option<String>), String> {
-    let text = curl_text(&channel.release_url()).map_err(|e| if e.contains("404") { format!("no {} has been published yet", channel.label()) } else { e })?;
+/// Reads the latest release: the archive for this platform, its checksums, the build it holds and its changelog.
+fn find_release() -> Result<(Release, Build, Option<String>), String> {
+    let text = curl_text(&latest_release_url()).map_err(|e| if e.contains("404") { "no release has been published yet".to_string() } else { e })?;
     let json: Value = serde_json::from_str(&text).map_err(|_| "GitHub’s answer couldn’t be read".to_string())?;
     let (release, build_url, changelog_url) = parse_release(&json, platform_suffix().unwrap_or("\u{0}"))?;
     let build: Value = serde_json::from_str(&curl_text(&build_url)?).map_err(|_| "the build description couldn’t be read".to_string())?;
@@ -475,9 +444,9 @@ mod tests {
 
     #[test]
     fn a_build_is_an_update_only_when_it_is_a_later_commit() {
-        let running = build('a', 100, "main");
-        assert!(build('b', 200, "main").newer_than(&running));
-        assert!(!build('a', 200, "main").newer_than(&running), "same commit");
+        let running = build('a', 100, "v0.9.5");
+        assert!(build('b', 200, "v0.9.6").newer_than(&running));
+        assert!(!build('a', 200, "v0.9.5").newer_than(&running), "same commit");
         assert!(!build('b', 50, "v0.9.5").newer_than(&running), "an older stable release is not offered");
         assert!(build('b', 50, "v0.9.5").newer_than(&build('a', 0, "source build")), "unknown age: any other commit");
     }
@@ -485,7 +454,7 @@ mod tests {
     #[test]
     fn builds_are_named_by_tag_or_by_commit_and_date() {
         assert_eq!(build('a', 1_700_000_000, "v0.9.6").display(), "v0.9.6");
-        assert!(build('a', 1_700_000_000, "main").display().starts_with("Latest main · aaaaaaa (2023-11-1"));
+        assert!(build('a', 1_700_000_000, "source build").display().starts_with("source build · aaaaaaa (2023-11-1"));
         assert_eq!(build('a', 0, "source build").display(), "source build · aaaaaaa");
         assert_eq!(Build::from_json(&json!({"commit":"x","version":"v1"})), None, "a commit must be 40 hex digits");
     }
@@ -493,13 +462,13 @@ mod tests {
     #[test]
     fn releases_give_this_platforms_archive_checksums_and_build() {
         let release = json!({"assets":[
-            {"name":"meshcore-rust-client-main-linux-x86_64.tar.gz","browser_download_url":"https://x/l"},
-            {"name":"meshcore-rust-client-main-windows-x86_64.zip","browser_download_url":"https://x/w"},
+            {"name":"meshcore-rust-client-v0.9.6-linux-x86_64.tar.gz","browser_download_url":"https://x/l"},
+            {"name":"meshcore-rust-client-v0.9.6-windows-x86_64.zip","browser_download_url":"https://x/w"},
             {"name":"SHA256SUMS.txt","browser_download_url":"https://x/s"},
             {"name":"build.json","browser_download_url":"https://x/b"},
             {"name":"CHANGELOG.md","browser_download_url":"https://x/c"}]});
         let (r, build, log) = parse_release(&release, "-windows-x86_64.zip").unwrap();
-        assert_eq!((r.archive_name.as_str(), r.archive_url.as_str(), r.sums_url.as_str()), ("meshcore-rust-client-main-windows-x86_64.zip", "https://x/w", "https://x/s"));
+        assert_eq!((r.archive_name.as_str(), r.archive_url.as_str(), r.sums_url.as_str()), ("meshcore-rust-client-v0.9.6-windows-x86_64.zip", "https://x/w", "https://x/s"));
         assert_eq!((build.as_str(), log.as_deref()), ("https://x/b", Some("https://x/c")));
         assert!(parse_release(&release, "-macos-aarch64.tar.gz").is_err(), "no archive for this platform");
         let old = json!({"assets":[{"name":"meshcore-rust-client-v0.9.5-linux-x86_64.tar.gz","browser_download_url":"https://x/l"},{"name":"SHA256SUMS.txt","browser_download_url":"https://x/s"}]});
@@ -531,19 +500,18 @@ mod tests {
     fn status_survives_a_restart_and_says_how_the_update_went() {
         let dir = temp("status");
         let file = dir.join("update.json");
-        let running = build('a', 100, "main");
+        let running = build('a', 100, "v0.9.5");
         let updater = Updater::with(file.clone(), None, None, &running);
         assert_eq!(updater.status_for(&running)["state"], "idle");
-        assert_eq!(updater.status_for(&running)["channel"], env!("FARSCAPE_CHANNEL"));
-        updater.finish("ready", "Update available: x.".into(), |i| { i.latest = Some(build('b', 200, "main")); i.channel = Channel::Stable; i.changes = vec![json!({"title":"t","items":["new"]})]; i.changes_from = running.commit.clone(); });
+        updater.finish("ready", "Update available: x.".into(), |i| { i.latest = Some(build('b', 200, "v0.9.6")); i.changes = vec![json!({"title":"t","items":["new"]})]; i.changes_from = running.commit.clone(); });
         let status = updater.status_for(&running);
-        assert_eq!((status["available"].clone(), status["channel"].clone(), status["changesFrom"].clone()), (json!(true), json!("stable"), json!(running.commit)));
+        assert_eq!((status["available"].clone(), status["changesFrom"].clone()), (json!(true), json!(running.commit)));
         assert_eq!(Updater::with(file.clone(), None, None, &running).status_for(&running)["changes"], json!([{"title":"t","items":["new"]}]), "kept between runs");
         // Restarting into the new build reports it, keeping what the update brought.
         updater.finish("restarting", "Restarting…".into(), |_| {});
-        let after = build('b', 200, "main");
+        let after = build('b', 200, "v0.9.6");
         let status = Updater::with(file.clone(), None, None, &after).status_for(&after);
-        assert_eq!(status["state"], "ready"); assert!(status["message"].as_str().unwrap().starts_with("Farscape was updated to Latest main · bbbbbbb"));
+        assert_eq!(status["state"], "ready"); assert!(status["message"].as_str().unwrap().starts_with("Farscape was updated to v0.9.6"));
         assert_eq!(status["available"], false); assert_eq!(status["changes"][0]["items"][0], "new");
         // Coming back as the old build means it didn't take.
         updater.finish("restarting", "Restarting…".into(), |_| {});
@@ -554,9 +522,9 @@ mod tests {
     #[test]
     fn an_unsupported_copy_never_offers_an_update() {
         let dir = temp("unsupported");
-        let running = build('a', 100, "main");
+        let running = build('a', 100, "v0.9.5");
         let updater = Arc::new(Updater::with(dir.join("update.json"), None, Some("not installed".into()), &running));
-        updater.finish("ready", "".into(), |i| i.latest = Some(build('b', 200, "main")));
+        updater.finish("ready", "".into(), |i| i.latest = Some(build('b', 200, "v0.9.6")));
         let status = updater.status_for(&running);
         assert_eq!((status["state"].clone(), status["message"].clone(), status["available"].clone()), (json!("unsupported"), json!("not installed"), json!(false)));
         assert!(updater.check().is_err() && updater.install().is_err());
@@ -578,9 +546,9 @@ mod tests {
     #[test]
     fn the_program_is_found_inside_the_unpacked_folder() {
         let dir = temp("find");
-        std::fs::create_dir_all(dir.join("meshcore-rust-client-main-linux-x86_64")).unwrap();
-        std::fs::write(dir.join("meshcore-rust-client-main-linux-x86_64").join(exe_name()), "x").unwrap();
-        assert_eq!(find_file(&dir, exe_name(), 3), Some(dir.join("meshcore-rust-client-main-linux-x86_64").join(exe_name())));
+        std::fs::create_dir_all(dir.join("meshcore-rust-client-v0.9.6-linux-x86_64")).unwrap();
+        std::fs::write(dir.join("meshcore-rust-client-v0.9.6-linux-x86_64").join(exe_name()), "x").unwrap();
+        assert_eq!(find_file(&dir, exe_name(), 3), Some(dir.join("meshcore-rust-client-v0.9.6-linux-x86_64").join(exe_name())));
         assert_eq!(find_file(&dir, "missing", 3), None);
         std::fs::remove_dir_all(dir).unwrap();
     }
