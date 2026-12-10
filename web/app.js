@@ -350,7 +350,9 @@ let data = [
   [1,470,'Lee','Heading up from the trailhead.'], [1,475,'Maya','I can see the southern track from here.'], [1,479,'Sam','Thanks, I’ll take the northern route.']
 ];
 const MIN_TIME_SPAN=60, MAX_TIME_SPAN=86400;
-let mode = 'timeline', start = 0, span = 600, latest = 600, selected = null, followLive = true, liveTrack = false, liveFrame = 0, liveLastSecond = -1, liveMarkerFraction = .5;
+// The timeline opens on the last 30 minutes.
+const OPENING_TIME_SPAN=1800;
+let mode = 'timeline', start = 0, span = OPENING_TIME_SPAN, latest = 600, selected = null, followLive = true, liveTrack = false, liveFrame = 0, liveLastSecond = -1, liveMarkerFraction = .5;
 let cueTime=null, cueMessageKey=null, playheadTime=null, playbackRunning=false, playbackQueue=[], playbackIndex=-1, playbackTimer=0;
 let playbackSpeed='1', playbackClockAt=0, playbackClockTime=0, playbackRulerFrame=0;
 let timedPlaybackLayout=null, timelinePanLayout=null;
@@ -1242,7 +1244,7 @@ function selectTrack(i, redraw=true) {
   activeChannel = i;
   lastChatPending=false;
   $('timelineNotice').hidden=true;
-  if(followLive){const newest=newestTime(i);if(Number.isFinite(newest))start=newest-span*.82;}
+  if(followLive){const next=followStart(i);if(next!==null)start=next;}
   syncComposer();
   for (const label of $('board').querySelectorAll('button.name')) {
     const active = Number(label.dataset.channel) === i;
@@ -1273,6 +1275,13 @@ function timelineRowMessages(row) {
   trackMessages(row.trackIds[0]);
   if(row.mergedIndex!==trackMessageIndex) {row.mergedMessages=row.trackIds.flatMap(id=>trackMessages(id)).sort(compareMessages);row.mergedIndex=trackMessageIndex;}
   return row.mergedMessages;
+}
+// Following the latest, the view ends at the present (the last half hour at the opening scale), or a little after the
+// newest message once one has just arrived. A track whose last message is days old no longer drags the view back to it.
+function followStart(id){
+  const newest=newestTime(id),byMessage=Number.isFinite(newest)?newest-span*.82:-Infinity;
+  const fromNow=live?Date.now()/1000-span:-Infinity,result=Math.max(byMessage,fromNow);
+  return Number.isFinite(result)?result:null;
 }
 function newestTime(id) {
   let time=-Infinity;
@@ -2057,7 +2066,7 @@ function timeline() {
   const previousStart=start, previousSpan=span, hadTimeline=!!board.querySelector('.row[data-track-key]');
   const animateFollow=followLive && !liveTrack;
   if(liveTrack) start=Date.now()/1000-span*liveMarkerFraction;
-  else if(followLive){const newest=newestTime(channel());if(Number.isFinite(newest))start=newest-span*.82;}
+  else if(followLive){const next=followStart(channel());if(next!==null)start=next;}
   const followTargets=[];
   const existingRuler=board.querySelector(':scope > .row:first-child');
   // Track rows stay on the board between redraws, so their bubbles keep their computed styles: styling every bubble
@@ -4157,7 +4166,7 @@ async function refresh() {
       }
     } catch(err) { throw abort.signal.aborted ? Error('Farscape isn’t answering; trying again') : err; }
     finally { clearTimeout(timer); }
-    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span*.82; selected=null; closeMessageZoom(); drafts.fill(''); refreshServerProfiles(); }
+    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span; selected=null; closeMessageZoom(); drafts.fill(''); refreshServerProfiles(); }
     $('liveToggle').disabled=!live;
     const channelNotice=state.connection==='Connected' && state.channelSyncReady===false ? ' · verifying channels; message sync paused' : '';
     setConnectionIndicator(state.connection+channelNotice, state.connection==='Connected' && !channelNotice, channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : '');

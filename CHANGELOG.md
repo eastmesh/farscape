@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- The timeline opens on the last 30 minutes, instead of jumping back to the selected track's last message, however long ago that was.
 - Contacts shared as `<public key:type:name>` can be added: paste one into the add contact box, or tap one in a message to review and add it. Repeaters and sensors can now be added too, from these, from contact links and cards, or by public key.
 - Plainer wording across the app: settings help, button hints, error messages and the connection, profile, shortcut and update pages no longer talk about servers, services, bytes, JSON or HTTP. The Advanced page keeps the radio's own setting names.
 - Settings → Messages → **Show the message box in Chat** can hide Chat's message box, to only read there. Reply then opens the large reply bubble.

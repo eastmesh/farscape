@@ -120,3 +120,15 @@ test('the go-to-newest button shows once scrolled up, counts unread messages bel
  ids.chatJumpBottom.onclick();assert.equal(log.scrollTop,2000);assert.deepEqual(saved,[1]);assert.equal(button.hidden,true);
  ctx.mode='timeline';log.scrollTop=0;ctx.syncChatJumpBottom();assert.equal(button.hidden,true,'not outside Chat');
 });
+
+test('the timeline opens on the last 30 minutes, and following a quiet track no longer goes back to its last message',()=>{
+ assert.match(app,/const OPENING_TIME_SPAN=1800;/);assert.match(app,/span = OPENING_TIME_SPAN,/);
+ assert.match(app,/if \(!live\) \{ live=true; latest=Math\.floor\(Date\.now\(\)\/1000\); start=latest-span;/);
+ const ctx={span:1800,live:true,Date:{now:()=>1e6*1000},newest:-Infinity,newestTime(){return ctx.newest;}};vm.createContext(ctx);
+ vm.runInContext(slice('function followStart(','function newestTime('),ctx);
+ ctx.newest=1e6-3*86400;assert.equal(ctx.followStart(0),1e6-1800,'a message days old: the last half hour');
+ ctx.newest=1e6-60;assert.equal(ctx.followStart(0),1e6-60-1800*.82,'one just arrived: it sits where following puts it');
+ ctx.newest=-Infinity;assert.equal(ctx.followStart(0),1e6-1800,'no messages');
+ ctx.live=false;ctx.newest=500;assert.equal(ctx.followStart(0),500-1800*.82,'the demo has no clock: its newest message');
+ ctx.newest=-Infinity;assert.equal(ctx.followStart(0),null);
+});
