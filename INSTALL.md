@@ -1,69 +1,37 @@
 # Install Farscape
 
-This is a **web-only** application. The companion service runs on the host connected to the radio; use a browser to access Chat, Timeline, and settings. There is no native desktop message window.
+Farscape is a **web service**, not a native desktop messaging app. Install it on the computer connected to your MeshCore radio; use a browser on that computer or a trusted LAN device to open Chat and Timeline.
 
-## Debian / Ubuntu / Linux Mint
+## Linux (Debian, Ubuntu, Linux Mint; x86_64)
 
-Run as the user who should own the service (do not run the installer with `sudo`):
-
-```sh
-git clone https://github.com/eastmesh/farscape.git
-cd farscape
-./scripts/install.sh
-```
-
-The installer installs Rust/build and Bluetooth packages, builds and tests the server, and enables a systemd user service at boot. A tray launcher is installed on graphical desktops with AppIndicator support.
-
-Fresh installs listen on **all IPv4 interfaces** at port `8876`. On the host, open `http://127.0.0.1:8876/`. On another trusted LAN device, open `http://HOST_LAN_IP:8876/`.
-
-To restrict access to this host only:
+Install the latest release with one command (no Rust or source build required):
 
 ```sh
-./scripts/install.sh --bind 127.0.0.1:8876
+curl -fsSL https://raw.githubusercontent.com/eastmesh/farscape/main/scripts/install-binary.sh | bash
 ```
 
-Options: `--bind IP:PORT`, `--no-tray` for headless systems, and `--skip-deps` when dependencies are already installed.
+The script downloads the GitHub release archive, checks its SHA-256, installs a per-user systemd service, and enables it at login/boot. It needs `curl`, Python 3, `systemd`, and `sha256sum`; Bluetooth packages are handled by the host OS. To pin a version, download the script first and pass a tag, e.g. `bash install-binary.sh v0.9.5`. To bind to this computer only, set `FARSCAPE_BIND=127.0.0.1:8876` before running. Default `0.0.0.0:8876` allows trusted-LAN access.
 
-Update a clean checkout with:
+Open `http://127.0.0.1:8876/` locally. A LAN client can use `http://HOST_LAN_IP:8876/`.
 
-```sh
-./scripts/update.sh
-```
+## Windows and macOS
 
-This fetches EastMesh `main`, builds and tests before replacing the service executable, and restarts the service. Companion configuration and message history are preserved. `./scripts/update.sh --local` deliberately updates from the current checkout without fetching. For installer-managed services, Settings → Updates can check and install updates without a connected companion; the app is unauthenticated, so anyone with LAN access can trigger an update.
+Download the matching platform archive from [GitHub Releases](https://github.com/eastmesh/farscape/releases), extract it, and follow the included `INSTALL.txt`. The archives contain the native executable, setup/uninstall helpers, license, and third-party notices. The service opens in your browser at `http://127.0.0.1:8876/`. macOS builds are provided for Apple Silicon and Intel; Windows is x86_64.
 
-### Moving from meshcore-timeline
+## Updates and uninstall
 
-The old repository has a separate Git history and cannot be fast-forwarded to Farscape. Keep your old checkout, back up your service data, then clone Farscape into a new directory and run `./scripts/install.sh` from that checkout as the same service user. The installer preserves the configured bind address and existing companion configuration and message history. It rebuilds and restarts the service; connections will briefly be interrupted. Future updates use `eastmesh/farscape`. Do not delete your old checkout until you have verified the new installation.
-
-## Run directly from source
-
-Install Rust and OS dependencies, then run:
-
-```sh
-cargo run --locked                          # all IPv4 interfaces, port 8876
-cargo run --locked -- --bind 127.0.0.1:8876 # loopback only
-cargo run --locked -- --help
-```
-
-The service also accepts `MESHCORE_BIND=IP:PORT`. Its optional diagnostic commands are `--scan` and `--probe DEVICE`.
+For Linux, rerun the install command to replace the binary; configuration and history are preserved. For Windows and macOS, stop the service, replace the application files with the new release, and start it again using that release's `INSTALL.txt`. Uninstall helpers remove the program and its service registration but keep user data; delete the data directory separately only if you intentionally want to erase it.
 
 ## Connect a companion
 
-In the browser, open **Settings → Connection** and choose USB serial, Bluetooth LE, or TCP. Connect once; the service saves the profile after the companion responds and retries it after a restart. Use **Forget saved companion** to remove the stored profile. USB and Bluetooth discovery require the corresponding device and OS permissions on the host running the service.
-
-Room passwords are saved only after room login succeeds and are stored in the service’s private data directory. **Log out** removes the saved room password.
+In the browser, open **Settings → Connection** and choose USB serial, Bluetooth LE, or TCP. USB/Bluetooth discovery and permissions depend on the host OS. Connect once; the service saves the profile after the companion responds.
 
 ## Security warning
 
-The browser UI has **no login or TLS**. Any device that can reach the service can read conversations, send through the companion, alter radio configuration, and access sensitive identity operations. Bind only to a trusted network; do not port-forward or expose it to the public internet.
+The web UI has **no login or TLS**. Any device that can reach it can read conversations, send through the companion, and alter radio configuration. Use a trusted network only; do not port-forward or expose it to the public internet.
 
-## Prebuilt downloads
+## Run from source
 
-[Releases](https://github.com/eastmesh/farscape/releases) include portable service builds for Linux x86_64 (`.tar.gz`), Windows x86_64 (`.zip`) and macOS Apple Silicon and Intel (`.tar.gz`). Unpack the archive and run `meshcore-rust-client` (`meshcore-rust-client.exe` on Windows); it accepts the same `--bind` option and `MESHCORE_BIND` variable as a source build. These builds run in the foreground: they are not installed as a service, don't start at boot, and don't use Settings → Updates.
+For development, install Rust and the OS dependencies, then use `cargo run --locked`. The source installer `scripts/install.sh` is for development/source installations and builds locally; end users should use the release installer above.
 
-### Verify downloads
-
-Check an archive's SHA-256 against the release's `SHA256SUMS.txt`, for example with `sha256sum -c SHA256SUMS.txt --ignore-missing` on Linux or `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` on macOS.
-
-The project is licensed under GPL-3.0-only. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+The project is GPL-3.0-only. See `LICENSE` and `THIRD-PARTY-NOTICES.txt`.

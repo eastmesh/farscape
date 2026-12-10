@@ -1,0 +1,7 @@
+# Farscape Linux x86_64
+
+This archive contains the prebuilt service. No Rust or source compilation is required.
+
+For a per-user systemd service installed from GitHub Releases, use the online installer command in the main `INSTALL.md`. If you already downloaded a release archive, extract it and run `./meshcore-rust-client --web 127.0.0.1:8876` from this directory. Then open `http://127.0.0.1:8876/` in a browser.
+
+The archive does not install OS Bluetooth packages or configure systemd. Farscape has no login or TLS; use only on a trusted network.
