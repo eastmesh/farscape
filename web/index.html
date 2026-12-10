@@ -520,7 +520,7 @@ body:not(.header-collapsed) #board .timeline-logo{display:none}
 #board>.timeline-logo-space{position:sticky;left:0;width:100%;min-width:0;overflow:hidden;z-index:0;pointer-events:none}
 .track-group-bar{position:relative;overflow:hidden;z-index:0}
 @media(forced-colors:active){#board .timeline-logo{display:none}}
-#board .track-emoji{display:inline-block;flex:none;font-size:var(--channel-emoji-size,1em);line-height:1;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;transform:translateY(var(--emoji-ink-shift,0))}#board .track-header .name.has-track-emoji{display:flex;align-items:center;gap:.35em}#board .track-header .name.has-track-emoji .track-type-icon{flex:none;margin-right:0}#board .track-header .name.has-track-emoji .track-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#board .track-emoji{display:inline-block;flex:none;font-size:var(--channel-emoji-size,1em);line-height:normal;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;transform:translateY(var(--emoji-ink-shift,0))}#board .track-header .name.has-track-emoji{display:flex;align-items:center;gap:.35em;overflow:visible}#board .track-header .name.has-track-emoji .track-type-icon{flex:none;margin-right:0}#board .track-header .name.has-track-emoji .track-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 html:is([data-channel-emoji-size="large"],[data-channel-emoji-size="xlarge"],[data-channel-emoji-size="huge"],[data-channel-emoji-size="auto"]) #board :is(.row[data-track-key],.row.track-group-row):not(.compact-track-row) .track-header .name.has-track-emoji{height:auto}
 #board .track-actions{padding:0 3px}
 #board .track-reorder,#board .track-hide,#board .track-color-button{min-height:32px}
@@ -632,7 +632,7 @@ html[data-theme="studio80"] :is(#controls .control-group--transport,.ruler-clock
 #board .row.track-group-row.compact-track-row .track-header{gap:0;padding:0;overflow:hidden}
 /* Like a one-line track, a one-line group shows only its name; taller groups show the action strip. */
 #board .row.track-group-row.compact-track-row :is(.track-actions,.track-height-controls){display:none}
-#board .row.track-group-row .track-header .name{flex:0 0 auto;height:32px;min-height:32px;padding:3px 8px;min-width:0;display:flex;align-items:center;gap:6px;text-align:left;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:transparent;color:inherit;border-top:0;border-right:0;border-bottom:0;cursor:pointer}
+#board .row.track-group-row .track-header .name{flex:0 0 auto;height:32px;min-height:32px;padding:3px 8px;min-width:0;display:flex;align-items:center;gap:6px;text-align:left;font-weight:700;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:transparent;color:inherit;border-top:0;border-right:0;border-bottom:0;cursor:pointer}#board .row.track-group-row .track-header .name.has-track-emoji{overflow:visible}
 #board .row.track-group-row .track-reorder{flex:0 0 28px;min-width:28px;min-height:28px}
 #board .row.track-group-row :is(.track-hide,.track-color-button){flex:0 0 28px;min-width:28px;min-height:28px;padding:2px}
 #board .row.track-group-row.compact-track-row .track-header .name{flex:1 1 auto;height:100%;min-height:0}

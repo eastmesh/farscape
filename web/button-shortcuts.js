@@ -174,11 +174,12 @@
     else return false;
     event.preventDefault();return true;
   };
-  // Chat has no toolbar, but its header can be hidden too: the header key works there as well.
+  // Chat has no toolbar, but its header can be hidden and the page made fullscreen: those two keys work there too.
   window.handleChatShortcut=function(event){
     if(!shortcutMayActivate(event)||document.querySelector('dialog[open]'))return false;
-    const chord=shortcutFromKey(event),button=document.getElementById('collapseHeader');
-    if(!chord || !button || chord!==effectiveBinding(toolbarBindings(),'id:collapseHeader'))return false;
+    const chord=shortcutFromKey(event),bindings=toolbarBindings();if(!chord)return false;
+    const key=['id:collapseHeader','id:fullscreenToggle'].find(key=>chord===effectiveBinding(bindings,key)),button=key&&document.getElementById(key.slice(3));
+    if(!button)return false;
     button.click();event.preventDefault();return true;
   };
   // The 'reader:*' keys (kept so saved bindings carry over) now drive the enlarged message view.

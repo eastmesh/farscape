@@ -19,6 +19,16 @@ def write_status(config, state, message, latest=None, changes=None, changes_from
     if changes:
         status['changes'] = changes
         status['changesFrom'] = changes_from
+    else:
+        # Nothing new (or still checking, or the check failed): keep showing the changes found last, so what the
+        # last update brought stays readable until a newer update replaces it.
+        try:
+            previous = json.loads(path.read_text())
+        except (OSError, ValueError):
+            previous = {}
+        if isinstance(previous, dict) and isinstance(previous.get('changes'), list) and previous['changes']:
+            status['changes'] = previous['changes']
+            status['changesFrom'] = previous.get('changesFrom')
     with temporary.open('w') as stream:
         os.chmod(temporary, 0o600)
         json.dump(status, stream)

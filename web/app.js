@@ -1147,8 +1147,8 @@ function chat() {
   sidebar();
   const id=channel(),log=$('messages'),same=chatShown===id;
   if(same)saveChatScroll(id);
-  const titleEmoji=title(id)?trackChosenEmoji(contacts.has(id)?contacts.get(id).kind||'dm':'channel',id):'';
-  $('chatTitle').textContent = title(id) ? `${titleEmoji?`${titleEmoji} `:''}${title(id)}` : 'No conversation';
+  const titleKind=contacts.has(id)?contacts.get(id).kind||'dm':'channel',titleEmoji=title(id)?trackChosenEmoji(titleKind,id):'';
+  $('chatTitle').textContent = title(id) ? `${titleEmoji?`${titleEmoji} `:''}${nameBesideTrackEmoji(titleKind,id,title(id),titleEmoji)}` : 'No conversation';
   renderChatMute();
   const messages=trackMessages(id),record=chatRecord(id);
   // The conversation's track colour and kind, for the track-coloured background and the timeline's bubble colours.
@@ -1805,7 +1805,7 @@ function fillTrackGroupLabel(toggle,group,collapsed) {
 function channelTrackLabel(kind,id,name) {
   const emoji=channelTrackEmoji(kind,id);
   if(!emoji)return name;
-  return channelLabelMode==='emoji-name'?`${emoji} ${name}`:emoji;
+  return channelLabelMode==='emoji-name'?`${emoji} ${nameBesideTrackEmoji(kind,id,name,emoji)}`:emoji;
 }
 function channelTrackEmoji(kind,id) {
   if(channelLabelMode==='name')return '';
@@ -1825,7 +1825,21 @@ function companionIdsByName() {
   return ids;
 }
 // The emoji chosen for a track with its palette button, whatever the timeline's label setting. Chat shows it too.
+// A track with none chosen uses the first emoji in its name, if it has one.
 function trackChosenEmoji(kind,id) {
+  return trackStoredEmoji(kind,id)||firstNameEmoji(trackNameOf(kind,id));
+}
+function trackNameOf(kind,id){return kind==='channel'?channels[id]:contacts.get(id)?.name;}
+// One emoji as people see it: a flag (two regional letters), or a picture emoji with any skin tone, tag letters
+// (subdivision flags) and zero-width-joined parts. Symbols that are text unless asked (©, ™, ↔) need U+FE0F to count.
+const NAME_EMOJI=/\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)\p{Emoji_Modifier}?[\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*/u;
+function firstNameEmoji(name){const match=typeof name==='string'?name.match(NAME_EMOJI):null;return match?match[0]:'';}
+// The name to show beside a track's emoji: when the emoji was taken from the name, without it, so it isn't shown twice.
+function nameBesideTrackEmoji(kind,id,name,emoji){
+  if(!emoji || typeof name!=='string' || emoji!==firstNameEmoji(name) || emoji===trackStoredEmoji(kind,id))return name;
+  return name.replace(emoji,' ').replace(/\s+/g,' ').trim()||name;
+}
+function trackStoredEmoji(kind,id){
   const stable=kind==='channel'?channelPreferenceIds.get(id):contactPreferenceIds.get(id);
   const key=stable?(kind==='channel'?stable:`${kind}:${stable}`):null,emoji=key && channelEmojis[key];
   return typeof emoji==='string' && emoji.trim()?emoji:'';
@@ -1833,6 +1847,7 @@ function trackChosenEmoji(kind,id) {
 function fillChannelTrackLabel(title,kind,id,name) {
   const emoji=channelTrackEmoji(kind,id);
   if(!emoji){title.textContent=name;return;}
+  name=nameBesideTrackEmoji(kind,id,name,emoji);
   const mark=trackEmojiMark(emoji);
   // A class rather than :has(), which older Firefox, Safari and Chrome ignore along with the whole rule.
   title.classList?.add('has-track-emoji');
@@ -1851,10 +1866,12 @@ function emojiInkShift(emoji,measure){
   try{
     const m=measure(emoji),fontA=m.fontBoundingBoxAscent,fontD=m.fontBoundingBoxDescent,inkA=m.actualBoundingBoxAscent,inkD=m.actualBoundingBoxDescent;
     if([fontA,fontD,inkA,inkD].every(Number.isFinite)&&inkA+inkD>0){
-      // With line-height:1 the box is 1em tall and the baseline sits (1em + ascent - descent) / 2 below its top.
-      const baseline=(100+fontA-fontD)/2,inkCentre=baseline+(inkD-inkA)/2;
-      shift=(50-inkCentre)/100;
+      // The emoji's box is the font's own height (line-height:normal), so it always holds the whole glyph however a
+      // font draws it; this moves the drawn shape from where the font puts it to the middle of that box.
+      shift=((fontD-fontA)-(inkD-inkA))/200;
+      // A large shift means the measurement went wrong; a moderate one is capped so the glyph stays inside its box.
       if(Math.abs(shift)>.3)shift=0;
+      shift=Math.max(-.15,Math.min(.15,shift));
       shift=Math.round(shift*1000)/1000;
     }
   }catch{}
@@ -2924,6 +2941,12 @@ async function refreshAtomicConversationPreferences(){
 }
 refreshAtomicConversationPreferences();
 window.addEventListener('storage',event=>{if(event.key==='farscape.conversation-records.changed.v1')refreshAtomicConversationPreferences();});
+// Every track's emoji as stored, so filling missing emojis also sees ones another tab has just chosen.
+async function currentTrackEmojis(){
+  const current={...channelEmojis};
+  for(const [key,record] of await channelAudioStore.getAllRecords())if(typeof record?.emoji==='string')current[key]=record.emoji;
+  return current;
+}
 async function readConversationRecord(key){
   const reference=channelSoundKeys[key],legacyKey=reference?window.ChannelAudio.soundKey(key,reference):null;
   const {record,blob}=await channelAudioStore.readRecord(key,legacyKey);if(record)return record;
@@ -2944,6 +2967,8 @@ async function openChannelSettings(id,name,kind='channel'){
   $('channelSettingsClearHistory').hidden=!conversationMessageCount(kind,id);
   $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance and sound':'Direct message appearance and sound';
   $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=false);channelSoundRemovePending=false;
+  const nameEmoji=firstNameEmoji(name);
+  $('channelSettingsEmoji').placeholder=nameEmoji?`Leave blank to use ${nameEmoji} from the name`:'Leave blank to show name';
   $('channelSettingsName').textContent=name;$('channelSettingsEmoji').value='';$('channelSettingsColor').value=trackColor(kind,id);$('channelSettingsColor').disabled=kind!=='channel'&&!identity;
   $('channelSettingsAudio').value='';$('channelSettingsSoundMode').value='default';
   $('channelSettingsSave').disabled=true;
@@ -4441,7 +4466,8 @@ async function updatePoll() {
   } finally { updateBusy=false; }
 }
 // The changelog entries the update worker found between the installed version and the newest one. Before installing
-// they are what the update brings; after, what it brought, until the next check finds nothing new.
+// they are what the update brings; after, what it brought. A check that finds nothing new keeps them, until a newer
+// update replaces them.
 function renderUpdateChanges(data){
   const sections=Array.isArray(data.changes)?data.changes.filter(s=>s && typeof s.title==='string' && Array.isArray(s.items) && s.items.length):[];
   $('updateChanges').hidden=!sections.length;
@@ -5357,6 +5383,13 @@ function autoAssignChannelEmojis(keys,current,family) {
   }
   return assigned;
 }
+// The name of the channel or contact a track key belongs to.
+function trackNameForKey(key){
+  for(const [id,stable] of channelPreferenceIds)if(stable===key)return channels[id];
+  const split=key.indexOf(':'),kind=key.slice(0,split),stable=key.slice(split+1);
+  for(const [id,value] of contactPreferenceIds)if(value===stable&&(contacts.get(id)?.kind||'dm')===kind)return contacts.get(id).name;
+  return '';
+}
 // Channels, then rooms and DMs that have a timeline track (messages, or added by hand), in a stable order.
 function autofillConversationKeys() {
   const keys=[...channelPreferenceIds.entries()].sort((a,b)=>a[0]-b[0]).map(([,key])=>key).filter(Boolean);
@@ -5378,6 +5411,8 @@ $('channelEmojiAutofill').onclick=async()=>{
   button.disabled=true;
   try{
     const current=await currentTrackEmojis().catch(()=>({...channelEmojis}));
+    // A track whose name has an emoji already shows it, so it keeps it and no other track is given the same one.
+    for(const key of keys)if(!(typeof current[key]==='string'&&current[key].trim())){const emoji=firstNameEmoji(trackNameForKey(key));if(emoji)current[key]=emoji;}
     const assigned=autoAssignChannelEmojis(keys,current,channelEmojiFamily);
     const entries=Object.entries(assigned);
     if(!entries.length){status.textContent='Every channel, room and DM already has an emoji.';return;}

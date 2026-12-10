@@ -94,9 +94,31 @@ class UpdateWorkerTest(unittest.TestCase):
                 {'title': '2026-12-06', 'items': ['Second thing.']},
                 {'title': '2026-12-05 · 0.9-beta', 'items': ['Late addition to 0.9.']},
             ])
-            # Up to date: nothing to list.
+            # Up to date: nothing new, so the changes found last stay, still marked as since the old revision.
+            first = status['changes']
             (config / 'installed-commit').write_text(latest)
             subprocess.run(['git', '-C', str(repo), 'checkout', '-q', latest], check=True)
+            worker.run('check-update', config, str(repo))
+            status = json.loads((config / 'update-status.json').read_text())
+            self.assertEqual(status['message'], 'Already up to date')
+            self.assertEqual(status['changes'], first)
+            self.assertEqual(status['changesFrom'], installed)
+            # A failed check keeps them too.
+            (repo / 'a').write_text('dirty')
+            with self.assertRaises(ValueError):
+                worker.run('check-update', config, str(repo))
+            status = json.loads((config / 'update-status.json').read_text())
+            self.assertEqual(status['state'], 'error')
+            self.assertEqual(status['changes'], first)
+
+    def test_a_fresh_install_with_nothing_new_lists_no_changes(self):
+        worker = self._worker()
+        log = '# Changelog\n\n## 2026-12-07\n\n- Only.\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            repo, (latest,) = self._repo_with_commits(root, [('2026-12-07', log)])
+            config = root / 'config'; config.mkdir()
+            (config / 'checkout').write_text(str(repo)); (config / 'installed-commit').write_text(latest)
             worker.run('check-update', config, str(repo))
             self.assertNotIn('changes', json.loads((config / 'update-status.json').read_text()))
 

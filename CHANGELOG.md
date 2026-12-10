@@ -7,6 +7,14 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-10
+
+- Channel emojis on the timeline are no longer cut off at the top on Linux (Firefox and Chrome): each emoji now gets its font's full height in the label, at every emoji size, so the whole picture shows however a font draws it.
+- A channel, DM or room whose name has an emoji uses the first one as its track emoji, unless you choose another. The name beside it leaves that emoji out so it isn't shown twice, and **Fill missing emojis** leaves those tracks alone.
+- **Fill missing emojis** (Settings → Timeline) works again; it stopped with an error instead of filling anything.
+- **E** makes the page fullscreen in Chat too, as on the timeline.
+- Settings → Updates keeps showing what the last update brought after a later check finds nothing new, until a newer update replaces it.
+
 ## 2026-12-09
 
 - Typing @ in a message box lists people to mention; choosing one writes @[name], as Reply does.
