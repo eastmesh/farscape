@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- The message actions bubble (Copy, Reply, Favourite) has a new last button that shows the message in the other view: **Show in Chat** on the timeline opens its chat scrolled to it, and **Show on the timeline** in Chat opens the timeline at the message.
 - The header clock can be shown on phones turned sideways without showing it when they are upright: Settings → Clocks has a switch for each. If you had it on for phones, both start on.
 - On phones, the button that opens the list of chats says **Chats** instead of Conversations.
 - Messages in Chat answer the same gestures as on the timeline: holding one enlarges it, and a double-click or double-tap brings up Copy, Reply and Favourite. **Swap click and hold with double click on messages** in Settings → Messages swaps them in Chat too.

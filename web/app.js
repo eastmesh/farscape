@@ -3022,7 +3022,7 @@ window.addEventListener('resize',()=>positionRulerClock());
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>positionRulerClock()).observe($('board'));
 let actionBubbleMessage=null,actionBubbleAnchor=null;
 function setConnectionIndicator(label,connected,detail=''){const el=$('connection');if(!el)return;el.dataset.state=connected?'connected':'disconnected';el.setAttribute('aria-label',label);el.title=detail||label;}
-const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionRetry=$('messageActionRetry');
+const messageActionCopy=$('messageActionCopy'),messageActionReply=$('messageActionReply'),messageActionFavorite=$('messageActionFavorite'),messageActionRetry=$('messageActionRetry'),messageActionOpen=$('messageActionOpen');
 const timelineReplyDrafts=new Map(),messageActionsHome=$('messageActionsBubble').parentElement;
 // A failed outgoing message (direct, room or channel) can be sent again. The radio server sends it afresh and drops
 // the failed copy, so it moves to the present instead of appearing twice.
@@ -3099,7 +3099,7 @@ function showMessageActionsBubble(message,clip){
   if(bubble.parentElement!==host)host.append(bubble);
   bubble.style.cssText='';
   const invite=/meshcore:\/\/(?:channel|contact)\/add\?/.test(String(message[3]??''));
-  const buttons=[...(canRetryMessage(message)?[messageActionRetry]:[]),messageActionCopy,messageActionReply,messageActionFavorite];
+  const buttons=[...(canRetryMessage(message)?[messageActionRetry]:[]),messageActionCopy,messageActionReply,messageActionFavorite,...(title(message[0])?[messageActionOpen]:[])];
   bubble.classList.toggle('has-invite',invite); // a class rather than :has(), which Safari before 15.4 drops
   if(invite){
     const body=element('div','','invite-action-body'),actions=element('div','','invite-action-buttons');
@@ -3107,6 +3107,7 @@ function showMessageActionsBubble(message,clip){
   }else bubble.replaceChildren(...buttons);
   const favourite=isFavoriteMessage(message);messageActionFavorite.setAttribute('aria-label',favourite?'Unfavourite':'Favourite');messageActionFavorite.title=favourite?'Unfavourite':'Favourite';
   messageActionFavorite.setAttribute('aria-pressed',String(favourite));
+  const openLabel=mode==='chat'?'Show on the timeline':'Show in Chat';messageActionOpen.setAttribute('aria-label',openLabel);messageActionOpen.title=openLabel;
   styleMessageActionsForTrack(message,bubble);
   bubble.hidden=false;
   inkMessageActionsByBackground(bubble);
@@ -3114,6 +3115,37 @@ function showMessageActionsBubble(message,clip){
   const scrollX=inZoom?0:window.scrollX,scrollY=inZoom?0:window.scrollY;
   bubble.style.left=`${scrollX+Math.max(8,Math.min(window.innerWidth-bubble.offsetWidth-8,rect.left+4))}px`;
   bubble.style.top=`${scrollY+Math.max(8,Math.min(window.innerHeight-bubble.offsetHeight-8,rect.bottom+6))}px`;
+}
+// The last action shows the message in the other view: from the timeline it opens its chat scrolled to it, and from
+// Chat it opens the timeline at the message, with its track shown and the message selected.
+messageActionOpen.onclick=()=>{const message=actionBubbleMessage;closeMessageActionsBubble();if(!message)return;if(mode==='chat')showMessageOnTimeline(message);else showMessageInChat(message);};
+function showMessageInChat(message){
+  const id=message[0];activeChannel=id;lastChatPending=false;
+  if(live)rememberLastChat(localStorage,id,channelPreferenceIds.get(id)||contactPreferenceIds.get(id)||null);
+  view('chat');
+  const item=chatMessageArticle(message),log=$('messages');if(!item)return;
+  const box=log.getBoundingClientRect(),at=item.getBoundingClientRect();
+  log.scrollTop+=at.top-box.top-Math.max(0,(log.clientHeight-at.height)/2);
+  saveChatScroll(id);
+  for(const old of log.querySelectorAll('article.located'))old.classList.remove('located');
+  item.classList.add('located');setTimeout(()=>item.classList.remove('located'),2000);
+}
+function showMessageOnTimeline(message){
+  view('timeline');
+  if(playbackRunning)pausePlayback();
+  showConversationTrack(message[0]);
+  moveCueToMessage(message);playbackQueue=[];playbackIndex=-1;
+  inspect([message],message);syncPlaybackControls();
+  revealSelectedClip();
+}
+// On phones the lanes are wider than the screen and scroll sideways: bring the selected message into view, right of
+// the track names.
+function revealSelectedClip(){
+  const board=$('board'),clip=board.querySelector('.clip[aria-current="true"]');if(!clip)return;
+  const viewport=board.getBoundingClientRect(),header=clip.closest('.row')?.querySelector('.name')?.getBoundingClientRect();
+  const left=Math.max(viewport.left+board.clientLeft,header?.right ?? -Infinity),right=viewport.left+board.clientLeft+board.clientWidth;
+  const at=clip.getBoundingClientRect();
+  if(right>left && (at.left<left || at.left>right-24))board.scrollLeft+=at.left-(left+Math.max(0,(right-left-at.width)/2));
 }
 messageActionRetry.onclick=()=>{const message=actionBubbleMessage;closeMessageActionsBubble();if(message)retryMessage(message);};
 messageActionFavorite.onclick=()=>{

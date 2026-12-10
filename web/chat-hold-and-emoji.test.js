@@ -79,3 +79,22 @@ test('Chat centres its messages by default, as a saved option that turns off',()
  assert.match(app,/\['chatCentredBubbles','chatCentredBubbles'\]/,'the checkbox saves it');
  assert.match(app,/'chatSideGlow','chatCentredBubbles',/,'profiles carry it');
 });
+
+test('the actions bubble shows the message in the other view: Chat from the timeline, the timeline from Chat',()=>{
+ assert.match(html,/id="messageActionOpen" type="button" aria-label="Show in Chat" title="Show in Chat"/);
+ const show=slice('function showMessageActionsBubble(','messageActionRetry.onclick=');
+ assert.match(show,/messageActionFavorite,\.\.\.\(title\(message\[0\]\)\?\[messageActionOpen\]:\[\]\)\]/,'only for a chat the radio has');
+ assert.match(show,/const openLabel=mode==='chat'\?'Show on the timeline':'Show in Chat'/);
+ const calls=[],message=[4,100,'Ann','hi'];
+ const ctx={calls,message,actionBubbleMessage:message,mode:'timeline',live:false,playbackRunning:false,playbackQueue:[1],playbackIndex:3,
+  closeMessageActionsBubble(){calls.push('close')},view(m){calls.push(`view:${m}`);ctx.mode=m},chatMessageArticle:()=>null,
+  showConversationTrack(id){calls.push(`track:${id}`)},moveCueToMessage(m){calls.push(m===message?'cue':'?')},
+  inspect(g,m){calls.push(g[0]===message&&m===message?'inspect':'?')},syncPlaybackControls(){},pausePlayback(){calls.push('pause')},
+  messageActionOpen:{},$:()=>({})};
+ vm.createContext(ctx);vm.runInContext(slice('messageActionOpen.onclick=','messageActionRetry.onclick='),ctx);ctx.revealSelectedClip=()=>calls.push('reveal');
+ ctx.messageActionOpen.onclick();
+ assert.deepEqual(calls,['close','view:chat']);assert.equal(ctx.activeChannel,4);
+ calls.length=0;ctx.actionBubbleMessage=message;ctx.messageActionOpen.onclick();
+ assert.deepEqual(calls,['close','view:timeline','track:4','cue','inspect','reveal']);
+ assert.equal(ctx.playbackIndex,-1);
+});
