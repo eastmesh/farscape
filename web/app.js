@@ -3210,7 +3210,7 @@ messageActionFavorite.onclick=()=>{
   showMessageActionsBubble(message,freshAnchor||{getBoundingClientRect:()=>({left:8,bottom:window.innerHeight/3}),visibleMessages:[message]});
 };
 // Chat: a message answers the same gestures as on the timeline. Holding it enlarges it and a double click or double tap
-// opens its actions (copy, reply, favourite); Settings → Messages can swap the two. A right-click opens the actions.
+// opens its actions (copy, reply, favourite); Settings → Messages can swap the two.
 // Moving the finger, as when scrolling, cancels a hold; links in the message keep their own taps. Double taps are timed
 // here, since iOS does not count taps in click.detail.
 function chatMessageArticle(message){const key=stableMessageKey(message);return [...$('messages').querySelectorAll('article')].find(item=>item.dataset.key===key)||null;}
@@ -3229,7 +3229,7 @@ $('messages').addEventListener('pointerdown',e=>{
   chatHold={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{chatHold=null;chatHeld=true;chatLastTap=null;window.getSelection?.()?.removeAllRanges();chatHoldAction(item);},550)};
 });
 $('messages').addEventListener('pointermove',e=>{if(chatHold && Math.hypot(e.clientX-chatHold.x,e.clientY-chatHold.y)>8)cancelChatHold();});
-for(const type of ['pointerup','pointercancel','scroll'])$('messages').addEventListener(type,cancelChatHold);
+for(const type of ['pointerup','pointercancel','pointerleave','scroll'])$('messages').addEventListener(type,cancelChatHold);
 $('messages').addEventListener('click',e=>{
   if(chatHeld){chatHeld=false;return;}
   const item=chatGestureItem(e);if(!item){chatLastTap=null;return;}
@@ -3237,10 +3237,12 @@ $('messages').addEventListener('click',e=>{
   if(last && last.item===item && now-last.at<=CHAT_DOUBLE_TAP_MS && Math.hypot(e.clientX-last.x,e.clientY-last.y)<=24){chatLastTap=null;chatDoubleAction(item);return;}
   chatLastTap={item,at:now,x:e.clientX,y:e.clientY};
 });
-$('messages').addEventListener('contextmenu',e=>{
-  const item=chatGestureItem(e);if(!item)return;
-  e.preventDefault();cancelChatHold();chatActions(item);
-});
+// As on the timeline, a touch hold is only a hold: the menu (and on Android the actions-like long-press menu) and text
+// selection a touch browser starts for it are stopped. A mouse right-click keeps the browser's own menu, for copying.
+let chatPointerType='mouse';
+$('messages').addEventListener('pointerdown',e=>{chatPointerType=e.pointerType;},true);
+$('messages').addEventListener('contextmenu',e=>{if(chatPointerType!=='mouse' && chatGestureItem(e))e.preventDefault();});
+$('messages').addEventListener('selectstart',e=>{const node=e.target?.nodeType===3?e.target.parentElement:e.target;if(chatPointerType!=='mouse' && node?.closest?.('article'))e.preventDefault();});
 // Reply in Chat starts the message box with the sender's mention (in channels and rooms) and puts the cursor after it.
 // Settings → Messages → Show the message box in Chat can leave Chat for reading only.
 function syncChatComposerShown(){const hidden=!chatShowComposer;if($('chatComposer').hidden!==hidden)$('chatComposer').hidden=hidden;}
@@ -3402,11 +3404,22 @@ function closeMessageZoomReply(restore=true){
   if(restore && composing)closeMessageZoom();
   else if(restore && zoomMessage){renderMessageZoom();$('messageZoomBubble').focus({preventScroll:true});}
 }
+// The smallest the large reply bubble's text gets as it fills the screen.
+const MIN_ZOOM_TEXT_PX=16;
 function resizeMessageZoomReply(){
   const input=$('messageZoomReplyInput'),form=$('messageZoomReply');
   markMessageLength(form,Number(form.dataset.destination),input.value);
-  input.style.height='auto';
-  const limit=Math.max(60,(window.visualViewport?.height||window.innerHeight)-220);
+  // The bubble grows with the text until it reaches the edges of the visible screen (above an on-screen keyboard), then
+  // the text gets smaller to fit, down to a readable minimum; only past that does the bubble scroll.
+  input.style.removeProperty('font-size');input.style.height='auto';
+  const chrome=Math.max(0,form.offsetHeight-input.offsetHeight),screen=window.visualViewport?.height||window.innerHeight;
+  const limit=Math.max(60,screen-24-chrome),base=Number.parseFloat(getComputedStyle(input).fontSize)||26;
+  if(input.scrollHeight>limit){
+    const fits=size=>{input.style.fontSize=`${size}px`;return input.scrollHeight<=limit;};
+    let low=Math.min(MIN_ZOOM_TEXT_PX,base),high=base;
+    if(fits(low)){while(high-low>.5){const mid=(low+high)/2;if(fits(mid))low=mid;else high=mid;}}
+    input.style.fontSize=`${Math.floor(low*2)/2}px`;
+  }
   input.style.height=`${Math.min(input.scrollHeight,limit)}px`;input.style.overflowY=input.scrollHeight>limit?'auto':'hidden';
   // Short text can be swiped away in any direction; text long enough to scroll keeps vertical drags for scrolling.
   form.style.touchAction=input.style.overflowY==='auto'?'pan-y':'none';

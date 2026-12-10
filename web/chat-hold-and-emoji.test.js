@@ -67,7 +67,14 @@ test('chat messages answer the timeline gestures: hold enlarges, a double tap op
  now+=1000;fire('click');now+=500;fire('click');assert.equal(done.length,2,'taps far apart are not a double tap');
  vm.runInContext("messageGestures='swap'",ctx);now+=1000;fire('pointerdown');timers.at(-1)();fire('pointerup');fire('click');assert.deepEqual(done.at(-1),['actions','Ann',true],'swapped, a hold opens the actions');
  now+=1000;fire('pointerdown');fire('click');now+=100;fire('pointerdown');fire('click');assert.deepEqual(done.at(-1),['enlarge','Ann'],'and a double tap enlarges');
- fire('contextmenu');assert.deepEqual(done.at(-1),['actions','Ann',true],'a right-click opens the actions');
+ const before=done.length;let stopped=0;
+ fire('pointerdown');fire('contextmenu',{preventDefault(){stopped++}});assert.equal(stopped,1,'a touch hold stops the browser menu');
+ timers.at(-1)();assert.equal(done.length,before+1,'and still ends as a hold');fire('pointerup');fire('click');
+ fire('pointerdown',{pointerType:'mouse',button:2});fire('contextmenu',{preventDefault(){stopped++}});assert.equal(stopped,1,'a mouse right-click keeps the browser menu');
+ assert.equal(done.length,before+1,'and opens nothing');
+ fire('selectstart',{preventDefault(){stopped++}});assert.equal(stopped,1,'mouse can select text');
+ fire('pointerdown',{pointerType:'touch'});fire('selectstart',{target:{nodeType:1,closest:sel=>sel==='article'?article:null},preventDefault(){stopped++}});assert.equal(stopped,2,'a touch hold does not');
+ fire('pointerup');
  ctx.replyInChat([0,1,'Ann','hi']);assert.equal(drafts[0],'@[Ann] hello','the mention goes before what was typed');assert.deepEqual(focused,['draft']);
  assert.match(app,/if\(mode==='chat'\)\{replyInChat\(message\);return;\}/);
  const zoomed=[];ctx.chatShowComposer=false;ctx.openMessageZoom=m=>zoomed.push(['zoom',m[2]]);ctx.openMessageZoomReply=()=>zoomed.push(['reply',ctx.zoomMessage[2]]);

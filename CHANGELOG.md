@@ -9,6 +9,9 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-09
 
+- Holding a message in Chat works as on the timeline on phones too: the phone's own long-press menu no longer opens the actions instead of enlarging the message. A right-click in Chat now shows the browser's menu, as on the timeline.
+- Chat's go-to-newest button is a round 44-pixel button everywhere; on phones it was stretched into an oval.
+- The large compose and reply bubble grows to fill the screen on phones as well (it stopped well short before), and once full its text gets smaller to fit instead of scrolling.
 - The timeline opens on the last 30 minutes, instead of jumping back to the selected track's last message, however long ago that was.
 - Contacts shared as `<public key:type:name>` can be added: paste one into the add contact box, or tap one in a message to review and add it. Repeaters and sensors can now be added too, from these, from contact links and cards, or by public key.
 - Plainer wording across the app: settings help, button hints, error messages and the connection, profile, shortcut and update pages no longer talk about servers, services, bytes, JSON or HTTP. The Advanced page keeps the radio's own setting names.
