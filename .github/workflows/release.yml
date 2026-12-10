@@ -112,7 +112,7 @@ jobs:
           Download the standalone Windows x86_64 archive or macOS Apple Silicon / Intel archive below. Extract the archive and run \`meshcore-rust-client\` (\`meshcore-rust-client.exe\` on Windows). The service serves its UI in a browser at \`http://127.0.0.1:8876/\` by default. USB and Bluetooth permissions are controlled by the host OS.
 
           ## Custom themes
-          Download the standalone [Farscape Theme Tool for Windows and Linux Mint](https://github.com/eastmesh/farscape-theme-tool/releases/latest). Saved themes appear in Farscape under Settings → Display after a refresh.
+          Download the standalone [Farscape Theme Tool for Windows and Linux Mint](https://github.com/eastmesh/farscape-theme-tool/releases/latest). Saved themes appear in Farscape under Settings → Appearance after a refresh.
 
           The service has no login or TLS. Do not expose it to untrusted networks or the public internet. Verify the archive with \`SHA256SUMS.txt\`. Licensed under GPL-3.0-only; see \`THIRD-PARTY-NOTICES.txt\`.
           EOF
