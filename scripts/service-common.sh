@@ -27,14 +27,10 @@ build(){
  cargo build --release --locked
  cargo test --locked
 }
-record_install(){
- install -m755 scripts/update-worker.py "$HOME/.local/libexec/meshcore-update-worker.py" || return
- if git rev-parse --verify HEAD >/dev/null 2>&1 && [[ -z $(git status --porcelain) ]]; then
-  pwd -P > "$config/checkout.new" || return; mv -f "$config/checkout.new" "$config/checkout" || return
-  git rev-parse HEAD > "$config/installed-commit.new" || return; mv -f "$config/installed-commit.new" "$config/installed-commit" || return
- else
-  rm -f "$config/checkout" "$config/installed-commit"
- fi
+# Farscape now updates itself from GitHub's ready-built downloads (Settings → Updates), so the git-based update
+# worker and the checkout it tracked are no longer used: clear them away from older installs.
+forget_git_updater(){
+ rm -f "$HOME/.local/libexec/meshcore-update-worker.py" "$config/checkout" "$config/installed-commit" "$config/update-status.json"
 }
 install_tray(){
  step 'Installing tray launcher and desktop-login autostart'

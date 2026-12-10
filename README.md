@@ -52,7 +52,7 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 - Companion settings for RF, node preferences, channels, diagnostics, and firmware-supported advanced controls.
 - Saved companion profiles with reconnect after service restart; saved room login after the room confirms authentication.
 - **Contacts:** Settings → Contacts lists every contact on the radio (companions, repeaters, room servers and sensors) with its route and when it was last heard; mark favourites (kept when the radio replaces old contacts), reset a route, show a conversation on the timeline or remove a contact. When the radio's auto-add settings stop it saving a node it hears, the node appears under **Heard, not added**, to add (with the route it was heard on) or dismiss. The page explains the radio's current auto-add rules and links to them. Tick contacts (or **Select all shown**, which follows the search and type filters) to favourite, unfavourite, reset routes, delete message history or remove them together; heard nodes can be added or dismissed the same way. Removing a channel, room or contact offers to delete its message history too; otherwise the history is kept and listed under **History of removed conversations**, with its name, to delete later. A track's settings can also delete its message history. Deleting rewrites the history file without those messages. Farscape keeps a record of every contact each radio has had (in its data folder, so every browser sees the same list). When the radio drops a contact, usually because its list is full and it makes room by replacing the oldest contact that isn't a favourite, or when you remove one, it is listed under **Removed from the radio** with its type, who removed it and when; **Add back** puts it back on the radio with its name and type (rooms stay rooms), **Add all back** does them all, and **Forget** stops listing it. A notice over the messages says when the radio drops contacts by itself, with **Review** to open this list; it is shown once per radio until dismissed. When the radio's contact list arrives incomplete, Farscape keeps the contacts it had and reads the list again instead of losing the missing ones. Settings → Connection → **Activity log** shows what Farscape and the radio have done recently.
-- **Updates** for Linux services installed from source with `scripts/install.sh` can be checked and installed from Settings → Updates, which lists what changed between your version and the newest one from [CHANGELOG.md](CHANGELOG.md).
+- **Updates:** Farscape installed with its installer (Linux, Windows or macOS) checks for and installs updates from Settings → Updates, listing what changed since your version from [CHANGELOG.md](CHANGELOG.md). Updates are each new release, downloaded ready-built, so no git, Rust or building is needed on the computer; each is checked against its SHA-256 and test-run before it replaces the running program, the old program is kept beside it as `.previous`, and Farscape restarts itself.
 
 ## Timeline controls
 
@@ -111,7 +111,7 @@ Install the latest release with one command, as your normal user (not with `sudo
 curl -fsSL https://raw.githubusercontent.com/eastmesh/farscape/main/scripts/install-binary.sh | bash
 ```
 
-It downloads the release archive, checks its SHA-256 and installs a per-user systemd service that starts at boot. It listens on **`0.0.0.0:8876`** so other LAN devices can reach the page: on the host open `http://127.0.0.1:8876/`, elsewhere use the host's LAN IP. Set `FARSCAPE_BIND=127.0.0.1:8876` before running it for local-only access. Run the command again to update.
+It downloads the release archive, checks its SHA-256 and installs a per-user systemd service that starts at boot. It listens on **`0.0.0.0:8876`** so other LAN devices can reach the page: on the host open `http://127.0.0.1:8876/`, elsewhere use the host's LAN IP. Set `FARSCAPE_BIND=127.0.0.1:8876` before running it for local-only access. After that, update from Settings → Updates (running the command again also works).
 
 ### Windows and macOS
 
@@ -119,7 +119,7 @@ Download the archive for your platform (Windows x86_64, macOS Apple Silicon or I
 
 ### From source
 
-`./scripts/install.sh` in a clone builds Farscape locally and installs it as a service with an optional tray launcher; updates then use `./scripts/update.sh` or Settings → Updates. It is meant for development and source installs.
+`./scripts/install.sh` in a clone builds Farscape locally and installs it as a service with an optional tray launcher; `./scripts/update.sh` rebuilds it from the newest main. Settings → Updates also works there, replacing the build with the latest release's ready-built download. It is meant for development and source installs.
 
 ## Run from source
 

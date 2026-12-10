@@ -9,6 +9,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=packaging/icons/meshcore.ico");
     println!("cargo:rerun-if-changed=build.rs");
+    build_identity();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;
     }
@@ -77,4 +78,25 @@ fn find_rc() -> Option<PathBuf> {
     let mut vers: Vec<PathBuf> = std::fs::read_dir(&base).ok()?.flatten().map(|e| e.path()).filter(|p| p.join(arch).join("rc.exe").exists()).collect();
     vers.sort();
     vers.pop().map(|p| p.join(arch).join("rc.exe"))
+}
+
+/// What this build is, for the updater: the commit it was built from, when that commit was made (seconds since
+/// 1970) and a version to show. GitHub's release builds set FARSCAPE_VERSION to the tag; a build from a checkout
+/// asks git for the commit, and one without git says so.
+fn build_identity() {
+    for name in ["FARSCAPE_VERSION", "GITHUB_SHA"] {
+        println!("cargo:rerun-if-env-changed={name}");
+    }
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    println!("cargo:rerun-if-changed=.git/refs/heads");
+    let git = |args: &[&str]| {
+        Command::new("git").args(args).output().ok().filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let commit = env::var("GITHUB_SHA").ok().filter(|s| !s.is_empty()).or_else(|| git(&["rev-parse", "HEAD"])).unwrap_or_else(|| "unknown".into());
+    let time = git(&["show", "-s", "--format=%ct", &commit]).unwrap_or_else(|| "0".into());
+    let version = env::var("FARSCAPE_VERSION").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "source build".into());
+    println!("cargo:rustc-env=FARSCAPE_COMMIT={commit}");
+    println!("cargo:rustc-env=FARSCAPE_COMMIT_TIME={time}");
+    println!("cargo:rustc-env=FARSCAPE_VERSION={version}");
 }

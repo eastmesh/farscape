@@ -58,6 +58,8 @@ install -d -m700 "$config" "$state" "$(dirname "$binary")" "$(dirname "$unit")" 
 install -m755 "$package/$BIN" "$binary.new"
 if [[ -x "$binary" ]]; then cp -p "$binary" "$binary.previous"; fi
 mv -f "$binary.new" "$binary"
+# Farscape updates itself from these downloads now (Settings → Updates); clear away the old git-based updater.
+rm -f "$HOME/.local/libexec/meshcore-update-worker.py" "$config/checkout" "$config/installed-commit" "$config/update-status.json"
 for f in LICENSE THIRD-PARTY-NOTICES.txt; do [[ ! -f "$package/$f" ]] || install -m644 "$package/$f" "$HOME/.local/share/licenses/farscape/$f"; done
 printf '%s\n' "$BIND" > "$config/bind"
 cat > "$unit" <<EOF

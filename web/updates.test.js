@@ -56,7 +56,7 @@ test('accepted action ignores stale ready status until progress or a bounded rec
  const ctx={$:id=>elements[id],confirm:()=>true,Date:{now:()=>now},setInterval:()=>{},fetch:async(url)=>({ok:true,json:async()=>url==='/api/update'?status:{}})};
  runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);
  await elements.updateInstall.onclick();
- assert.match(elements.updateStatus.textContent,/Installing; Farscape may restart/);assert.equal(elements.updateCheck.disabled,true);assert.equal(elements.updateInstall.disabled,true);
+ assert.match(elements.updateStatus.textContent,/Downloading the update/);assert.equal(elements.updateCheck.disabled,true);assert.equal(elements.updateInstall.disabled,true);
  status={...status,state:'installing',message:'Building'};await runInNewContext('updatePoll()',ctx);assert.match(elements.updateStatus.textContent,/Building/);
  status={...status,state:'idle',message:'Done',installed:'2',available:false};await runInNewContext('updatePoll()',ctx);assert.match(elements.updateStatus.textContent,/Done/);assert.equal(elements.updateCheck.disabled,false);
  status={state:'idle',message:'Ready',installed:'1',latest:'2',available:true};await runInNewContext('updatePoll()',ctx);await elements.updateCheck.onclick();
@@ -66,15 +66,26 @@ test('the Updates page lists the changelog entries between the installed and new
  const start=app.indexOf('// Updates controller'),end=app.indexOf('// End updates controller');
  const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,hidden:true,replaceChildren(...c){this.children=c;}}]));
  const node=tag=>({tag,textContent:'',children:[],append(...c){this.children.push(...c);}});
- let status={state:'ready',message:'Update available',installed:'1',latest:'2',available:true,changesFrom:'1',changes:[{title:'2026-12-07',items:['Newest <b>thing</b>.','Another.']},{title:'2026-12-06',items:['Older.']}]};
+ let status={state:'ready',message:'Update available',installed:'1',installedCommit:'c1',latest:'2',available:true,changesFrom:'c1',changes:[{title:'2026-12-07',items:['Newest <b>thing</b>.','Another.']},{title:'2026-12-06',items:['Older.']}]};
  const ctx={$:id=>elements[id],document:{createElement:node},confirm:()=>true,setInterval:()=>0,fetch:async()=>({ok:true,json:async()=>status})};
  runInNewContext(app.slice(start,end),ctx);await runInNewContext('updatePoll()',ctx);
  const list=elements.updateChangesList.children;
  assert.equal(elements.updateChanges.hidden,false);assert.match(elements.updateChangesTitle.textContent,/since your version/);
  assert.deepEqual(list.map(n=>n.tag),['h4','ul','h4','ul']);assert.equal(list[0].textContent,'2026-12-07');
  assert.deepEqual(list[1].children.map(li=>li.textContent),['Newest <b>thing</b>.','Another.'],'entries are shown as text, never markup');
- status={...status,installed:'2',available:false,message:'Update installed successfully'};await runInNewContext('updatePoll()',ctx);
+ status={...status,installed:'2',installedCommit:'c2',available:false,message:'Farscape was updated'};await runInNewContext('updatePoll()',ctx);
  assert.match(elements.updateChangesTitle.textContent,/update you installed/);
- status={state:'ready',message:'Already up to date',installed:'2',latest:'2',available:false};await runInNewContext('updatePoll()',ctx);
+ status={state:'ready',message:'Farscape is up to date.',installed:'2',installedCommit:'c2',latest:'2',available:false};await runInNewContext('updatePoll()',ctx);
  assert.equal(elements.updateChanges.hidden,true);
+});
+
+test('the status shows the message alone, and checking is off where updates are unsupported',async()=>{
+ const source=app.slice(app.indexOf('// Updates controller'),app.indexOf('// End updates controller'));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
+ let status={state:'ready',message:'Farscape is up to date.',installed:'v0.9.6',installedCommit:'a',latest:'v0.9.6',available:false};
+ const ctx={$:id=>elements[id],confirm:()=>true,setInterval:()=>0,fetch:async url=>({ok:true,json:async()=>url==='/api/update'?status:{}})};
+ runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);
+ assert.equal(elements.updateStatus.textContent,'Farscape is up to date.');assert.equal(elements.updateCheck.disabled,false);
+ status={state:'unsupported',message:'This copy of Farscape wasn’t installed with its installer',installed:'source build',available:false};await runInNewContext('updatePoll()',ctx);
+ assert.equal(elements.updateCheck.disabled,true);assert.equal(elements.updateLatest.textContent,'Not checked yet');
 });

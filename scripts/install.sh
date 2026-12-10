@@ -58,7 +58,7 @@ systemctl --user daemon-reload
 systemctl --user enable "$service"
 if ((tray)); then install_tray; else step 'Skipping desktop tray'; fi
 activate "$bind"
-record_install
+forget_git_updater
 step 'Install complete'
 if [[ $bind == 0.0.0.0:* ]]; then echo "Listening on all IPv4 interfaces. For LAN access, open http://SERVER_IP:${bind##*:}/"; fi
 echo "Open http://${bind/#0.0.0.0:/127.0.0.1:}/ and connect your companion once. No login or TLS; use a trusted LAN only."

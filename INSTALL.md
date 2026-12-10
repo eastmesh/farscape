@@ -20,7 +20,7 @@ Download the matching platform archive from [GitHub Releases](https://github.com
 
 ## Updates and uninstall
 
-For Linux, rerun the install command to replace the binary; configuration and history are preserved. For Windows and macOS, stop the service, replace the application files with the new release, and start it again using that release's `INSTALL.txt`. Uninstall helpers remove the program and its service registration but keep user data; delete the data directory separately only if you intentionally want to erase it.
+Open **Settings → Updates** to check for and install updates on Linux, Windows and macOS. Updates are new releases: Farscape downloads the ready-built program for your computer with the system's `curl` and `tar` (included in Windows 10 and later and in macOS), checks its SHA-256, makes sure it runs, puts it in place (keeping the old one as `.previous` beside it) and restarts; configuration and history are preserved. A copy installed before this updater existed (0.9.5 or older) needs one last update by hand: on Linux rerun the install command; on Windows and macOS install the new release over it with its `INSTALL.txt`. Uninstall helpers remove the program and its service registration but keep user data; delete the data directory separately only if you intentionally want to erase it.
 
 ## Connect a companion
 
