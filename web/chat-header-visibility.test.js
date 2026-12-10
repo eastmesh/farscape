@@ -9,7 +9,7 @@ test('chat and timeline each keep whether the header is collapsed',()=>{
   const classList={contains:k=>classes.has(k),toggle(k,force){const on=force===undefined?!classes.has(k):force;on?classes.add(k):classes.delete(k);return on}};
   const elements={};
   function $(id){return elements[id]||(elements[id]={hidden:false,open:false,parentElement:null,setAttribute(){},before(){},prepend(){},append(){},click(){this.onclick()}})}
-  const context={$,localStorage:{setItem(){}},document:{body:{classList}},mode:'timeline',focusModeRestore:null,toggleFocusMode(){},showBottomComposer:true,closeMessageZoom(){},moveComposerTo(){},chat(){},syncChatComposerLift(){},syncComposer(){},timeline(){},syncCollapseControlPlacement(){},fitDraft(){}};
+  const context={$,localStorage:{setItem(){}},document:{body:{classList}},mode:'timeline',focusModeRestore:null,toggleFocusMode(){},showBottomComposer:true,closeMessageZoom(){},moveComposerTo(){},chat(){},syncChatComposerLift(){},syncComposer(){},timeline(){},syncCollapseControlPlacement(){},fitDraft(){},syncChatComposerShown(){}};
   vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf('// Chat and Timeline each keep whether their header is collapsed.'),source.indexOf("$('collapseToolbar').onclick=")),context);
   context.view('chat');
@@ -32,7 +32,7 @@ test('focus mode survives chat and exits to the original timeline chrome',()=>{
     const classList={contains:k=>classes.has(k),toggle(k,force){const on=force===undefined?!classes.has(k):force;on?classes.add(k):classes.delete(k);return on}};
     const elements={};
     function $(id){return elements[id]||(elements[id]={hidden:false,open:false,textContent:'focus',setAttribute(k,v){this[k]=v},before(){},prepend(){},append(){},click(){return this.onclick()}})}
-    const context={$,document:{body:{classList},documentElement:{},addEventListener(){}},mode:'timeline',showBottomComposer:true,closeMessageZoom(){},moveComposerTo(){},chat(){},syncChatComposerLift(){},syncComposer(){},timeline(){},syncCollapseControlPlacement(){},fitDraft(){}};
+    const context={$,document:{body:{classList},documentElement:{},addEventListener(){}},mode:'timeline',showBottomComposer:true,closeMessageZoom(){},moveComposerTo(){},chat(){},syncChatComposerLift(){},syncComposer(){},timeline(){},syncCollapseControlPlacement(){},fitDraft(){},syncChatComposerShown(){}};
     vm.createContext(context);
     vm.runInContext(source.slice(source.indexOf('// Chat and Timeline each keep whether their header is collapsed.'),source.indexOf("$('chatPickerOpen').onclick")),context);
     vm.runInContext(source.slice(source.indexOf("const fullscreenButton=$('fullscreenToggle');"),source.indexOf("const board = $('board');")),context);

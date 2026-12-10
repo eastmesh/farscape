@@ -455,7 +455,7 @@ try {
 } catch {}
 // Switches for newer features (Settings → Appearance, Messages, Timeline and Clocks). Sender colours and the colour picker keep their own beside their
 // code. These are declared before the settings page wires them up.
-let largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,headerClockLandscape=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false,chatArrivalAnimation=true,chatSideGlow=true,chatCentredBubbles=true;
+let chatShowComposer=true,largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,headerClockLandscape=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false,chatArrivalAnimation=true,chatSideGlow=true,chatCentredBubbles=true;
 try {
   tooltipFade=localStorage.getItem('tooltipFade')!=='off';
   largeBubblesOnly=localStorage.getItem('largeBubblesOnly')==='on';
@@ -470,6 +470,7 @@ try {
   chatArrivalAnimation=localStorage.getItem('chatArrivalAnimation')!=='off';
   chatSideGlow=localStorage.getItem('chatSideGlow')!=='off';
   chatCentredBubbles=localStorage.getItem('chatCentredBubbles')!=='off';
+  chatShowComposer=localStorage.getItem('chatShowComposer')!=='off';
 } catch {}
 try {
   const saved=storedAppearance(localStorage.getItem('themeStyle'),localStorage.getItem('colorScheme'),localStorage.getItem('themeChoice'));
@@ -2476,6 +2477,7 @@ function view(next) {
   }
   moveComposerTo($(mode === 'chat' ? 'chatComposer' : 'timelineComposer'));
   $('timelineComposer').hidden=mode==='timeline' && !showBottomComposer;
+  syncChatComposerShown();
   if(mode === 'chat') {chat();syncChatComposerLift();} else { syncComposer(); timeline(); }
   fitDraft();
 }
@@ -3205,7 +3207,11 @@ $('messages').addEventListener('contextmenu',e=>{
   e.preventDefault();cancelChatHold();chatActions(item);
 });
 // Reply in Chat starts the message box with the sender's mention (in channels and rooms) and puts the cursor after it.
+// Settings → Messages → Show the message box in Chat can leave Chat for reading only.
+function syncChatComposerShown(){const hidden=!chatShowComposer;if($('chatComposer').hidden!==hidden)$('chatComposer').hidden=hidden;}
 function replyInChat(message){
+  // Without the message box, Reply writes in the large reply bubble instead.
+  if(!chatShowComposer){openMessageZoom(message);zoomMessage=message;openMessageZoomReply();return;}
   const id=message[0];if(id!==activeChannel)openConversation(id);
   const draft=readerReplyDraft(drafts[id]||'','',message[2],trackKind(id),isOutgoingMessage(message)).text;
   drafts[id]=draft;syncComposer();
@@ -5175,7 +5181,7 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones','headerClockLandscape',
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
-  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
+  CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','chatShowComposer','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
@@ -5397,6 +5403,7 @@ const featureSwitches={
   chatArrivalAnimation:{get:()=>chatArrivalAnimation,set:v=>{chatArrivalAnimation=v;}},
   chatSideGlow:{get:()=>chatSideGlow,set:v=>{chatSideGlow=v;if(!v)hideChatGlow();}},
   chatCentredBubbles:{get:()=>chatCentredBubbles,set:v=>{chatCentredBubbles=v;document.documentElement.dataset.chatCentredBubbles=v?'on':'off';}},
+  chatShowComposer:{get:()=>chatShowComposer,set:v=>{chatShowComposer=v;syncChatComposerShown();}},
 };
 document.documentElement.dataset.headerClockPhones=headerClockPhones?'on':'off';
 document.documentElement.dataset.headerClockLandscape=headerClockLandscape?'on':'off';
@@ -5405,7 +5412,7 @@ document.documentElement.dataset.chatBubbleColors=chatBubbleColors?'on':'off';
 document.documentElement.dataset.chatTrackBackground=chatTrackBackground?'on':'off';
 // Chat's bubbles sit in the middle of the column (on by default) or at its sides: yours on the right, others' on the left.
 document.documentElement.dataset.chatCentredBubbles=chatCentredBubbles?'on':'off';
-for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['headerClockLandscape','headerClockLandscape'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground'],['chatCentredBubbles','chatCentredBubbles'],['chatArrivalAnimation','chatArrivalAnimation'],['chatSideGlow','chatSideGlow']]) {
+for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['headerClockLandscape','headerClockLandscape'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground'],['chatCentredBubbles','chatCentredBubbles'],['chatShowComposer','chatShowComposer'],['chatArrivalAnimation','chatArrivalAnimation'],['chatSideGlow','chatSideGlow']]) {
   const control=$(id),feature=featureSwitches[id];
   control.checked=feature.get();
   control.onchange=()=>{try{localStorage.setItem(key,control.checked?'on':'off');}catch{}feature.set(control.checked);};

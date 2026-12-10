@@ -184,7 +184,7 @@ test('muting a chat hides its unread count everywhere and marks it muted', () =>
   ctx.setChatMuted(3, false);
   assert.equal(ctx.chatIsMuted(3), false);
   assert.match(app, /function chatUnreadCount\(id\)\{if\(chatIsMuted\(id\)\)return 0;/, 'every counter reads chatUnreadCount');
-  assert.match(app, /'chatSideGlow','chatCentredBubbles','farscape\.chat-muted\.v1',/, 'saved in profiles');
+  assert.match(app, /'chatSideGlow','chatCentredBubbles','chatShowComposer','farscape\.chat-muted\.v1',/, 'saved in profiles');
   assert.match(app, /if\(muted\)top\.append\(mutedIcon\(\)\);/);
   assert.match(html, /<h1 id="chatTitle"><\/h1><button id="chatMute" class="icon-button" type="button" aria-pressed="false"/);
 });

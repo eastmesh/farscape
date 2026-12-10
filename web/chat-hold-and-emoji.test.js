@@ -53,7 +53,7 @@ test('chat messages answer the timeline gestures: hold enlarges, a double tap op
  const fire=(type,e={})=>{for(const fn of listeners[type]||[])fn({target,button:0,pointerType:'touch',clientX:0,clientY:0,preventDefault(){},...e});};
  const drafts=['hello'],focused=[],zoom={open:false};
  const ctx={$:id=>id==='messages'?log:id==='messageZoomDialog'?zoom:{disabled:false,focus(){focused.push(id)},setSelectionRange(){}},
-  setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout:id=>{timers[id-1]=null;},Math,window:{},performance:{now:()=>now},
+  setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout:id=>{timers[id-1]=null;},Math,chatShowComposer:true,window:{},performance:{now:()=>now},
   showMessageActionsBubble:(m,anchor)=>done.push(['actions',m[2],anchor===article]),openMessageZoom:m=>done.push(['enlarge',m[2]]),zoomOpenedByPress:false,messageGestures:'standard',
   stableMessageKey:()=>'k',drafts,activeChannel:0,openConversation(){},syncComposer(){},trackKind:()=>'channel',isOutgoingMessage:()=>false};
  vm.createContext(ctx);
@@ -70,6 +70,10 @@ test('chat messages answer the timeline gestures: hold enlarges, a double tap op
  fire('contextmenu');assert.deepEqual(done.at(-1),['actions','Ann',true],'a right-click opens the actions');
  ctx.replyInChat([0,1,'Ann','hi']);assert.equal(drafts[0],'@[Ann] hello','the mention goes before what was typed');assert.deepEqual(focused,['draft']);
  assert.match(app,/if\(mode==='chat'\)\{replyInChat\(message\);return;\}/);
+ const zoomed=[];ctx.chatShowComposer=false;ctx.openMessageZoom=m=>zoomed.push(['zoom',m[2]]);ctx.openMessageZoomReply=()=>zoomed.push(['reply',ctx.zoomMessage[2]]);
+ ctx.replyInChat([0,2,'Bob','yo']);assert.deepEqual(zoomed,[['zoom','Bob'],['reply','Bob']],'without the message box, Reply uses the large reply bubble');
+ assert.match(html,/id="chatShowComposer" type="checkbox" checked> Show the message box in Chat/);
+ assert.match(html,/#chatComposer\[hidden\]\{display:none!important\}/);
 });
 
 test('Chat centres its messages by default, as a saved option that turns off',()=>{
