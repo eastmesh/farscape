@@ -6,7 +6,7 @@ description = "Farscape web client for MeshCore companion radios over USB serial
 license = "GPL-3.0-only"
 
 [[bin]]
-name = "meshcore-rust-client"
+name = "farscape"
 path = "src/main.rs"
 
 [dependencies]

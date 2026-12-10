@@ -53,7 +53,7 @@ activate(){
  step 'Installing binary atomically; retaining previous build'
  install -d "$(dirname "$binary")"
  if [[ -x $binary ]]; then cp -p "$binary" "$binary.previous"; had=1; fi
- install -m755 target/release/meshcore-rust-client "$binary.new"
+ install -m755 target/release/farscape "$binary.new"
  mv -f "$binary.new" "$binary"
  step 'Starting or restarting the service (briefly disconnects the companion)'
  local pid
