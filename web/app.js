@@ -2083,7 +2083,8 @@ function timeline() {
       title.setAttribute('aria-pressed',String(i===channel()));
       title.title=`Select track: ${label}`;
       title.setAttribute('aria-label',`${kind==='dm'?'Direct message':kind==='room'?'Room':'Channel'}: ${label}`);
-      if(kind==='dm' || kind==='room') {
+      // The envelope (DM) or house (room) marks the kind of track, unless the label already shows the track's emoji.
+      if((kind==='dm' || kind==='room') && !title.classList.contains('has-track-emoji')) {
         const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');
         icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');icon.classList.add('track-type-icon');
         const path=document.createElementNS('http://www.w3.org/2000/svg','path');
