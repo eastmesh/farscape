@@ -16,7 +16,7 @@ Open `http://127.0.0.1:8876/` locally. A LAN client can use `http://HOST_LAN_IP:
 
 ## Windows and macOS
 
-Download the matching platform archive from [GitHub Releases](https://github.com/eastmesh/farscape/releases), extract it, and follow the included `INSTALL.txt`. The archives contain the native executable, setup/uninstall helpers, license, and third-party notices. The service opens in your browser at `http://127.0.0.1:8876/`. macOS builds are provided for Apple Silicon and Intel; Windows is x86_64.
+Download the matching platform archive from [GitHub Releases](https://github.com/eastmesh/farscape/releases), extract it, and follow the included `INSTALL.txt`. The archives contain the native executable, setup/uninstall helpers, license, and third-party notices. The service opens in your browser at `http://127.0.0.1:8876/`. Like the Linux installer, they listen on `0.0.0.0:8876` so trusted-LAN devices can use `http://HOST_LAN_IP:8876/` (the installer prints the address); set `FARSCAPE_BIND=127.0.0.1:8876` before running `install.ps1` or `./install.sh` for local-only access. Windows may ask to allow Farscape through its firewall: allow private networks only. An existing Windows or macOS install keeps its old address until you run the new `install.ps1` or `./install.sh` again. macOS builds are provided for Apple Silicon and Intel; Windows is x86_64.
 
 ## Updates and uninstall
 

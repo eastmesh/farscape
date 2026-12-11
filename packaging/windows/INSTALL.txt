@@ -2,6 +2,9 @@
 
 1. Extract this archive to a folder you control.
 2. Right-click `install.ps1` and choose **Run with PowerShell** (or run it from PowerShell in this folder).
-3. Open `http://127.0.0.1:8876/` in your browser. Windows may ask you to allow Farscape through the firewall; allow only trusted private networks if LAN access is needed.
+3. Open `http://127.0.0.1:8876/` in your browser on this computer. On your phones and tablets, open `http://THIS_COMPUTER'S_IP:8876/`; the installer prints the address.
+4. If Windows asks whether to let Farscape through its firewall, allow it on private networks only. If you missed the prompt, use Windows Security → Firewall & network protection → Allow an app through firewall.
+
+To keep Farscape to this computer only, run `$env:FARSCAPE_BIND='127.0.0.1:8876'; .\install.ps1` instead.
 
 Farscape runs as a per-user scheduled task at sign-in. Update it from Settings → Updates in Farscape. `uninstall.ps1` removes the program and startup task but preserves user data. The web service has no login or TLS; do not expose it to untrusted networks.

@@ -52,5 +52,18 @@ class ReleaseInstallerContractTest(unittest.TestCase):
         self.assertIn('systemctl --user', script)
         self.assertIn('SHA256SUMS.txt', script)
 
+    def test_every_installer_lets_lan_devices_connect_unless_told_otherwise(self):
+        installers = {
+            'linux': ROOT / 'scripts/install-binary.sh',
+            'windows': ROOT / 'packaging/windows/install.ps1',
+            'macos': ROOT / 'packaging/macos/install.sh',
+        }
+        for name, path in installers.items():
+            with self.subTest(installer=name):
+                script = path.read_text()
+                self.assertIn('FARSCAPE_BIND', script)
+                self.assertIn('0.0.0.0:8876', script)
+                self.assertNotRegex(script, re.compile(r"--web['\"]?\s*(</string><string>)?127\.0\.0\.1|--web 127\.0\.0\.1"))
+
 if __name__ == '__main__':
     unittest.main()

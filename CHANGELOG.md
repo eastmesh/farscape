@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-11
 
+- On Windows and Mac, the installer now lets your phones, tablets and other computers at home open Farscape, as on Linux: it prints the address to use on them. Windows may ask whether to let Farscape through its firewall; allow it on private networks. To keep Farscape to that one computer, set `FARSCAPE_BIND=127.0.0.1:8876` before running the installer. A copy you already have keeps working as before until you run the new installer again.
 - Star a contact as a favourite from its chat: the star beside the mute bell, **Add to favourites** in its menu in the chat list (press and hold, or right-click), or the star on a repeater's page. When its contact list is full the radio replaces the oldest contact that isn't a favourite, so favourites stay. Favourites have a star in the chat list. Settings → Contacts still marks them too.
 - The notice over the messages that said when the radio dropped contacts is gone. Contacts the radio drops are still listed under Settings → Contacts → **Removed from the radio**, to add back, and in the activity log.
 - GitHub now builds every change to main for Linux, Windows and macOS, as the **latest-main** pre-release. With **Pre-releases** on in Settings → Updates, a copy installed with an installer updates to it, so it gets every change without git or building. With Pre-releases off nothing changes: only releases are offered. On Linux, `install-binary.sh main` installs it.

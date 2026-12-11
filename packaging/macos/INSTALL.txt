@@ -3,6 +3,8 @@
 1. Extract this archive.
 2. Open Terminal, change to the extracted folder, and run `./install.sh`.
 3. If macOS blocks first launch because the downloaded binary is not notarized, use Privacy & Security to allow this app only after verifying it came from the EastMesh Farscape GitHub release and checking its SHA-256 against `SHA256SUMS.txt`.
-4. Open `http://127.0.0.1:8876/` in your browser.
+4. Open `http://127.0.0.1:8876/` in your browser on this Mac. On your phones and tablets, open `http://THIS_MAC'S_IP:8876/`; the installer prints the address. If macOS asks whether Farscape may accept incoming connections, choose Allow.
+
+To keep Farscape to this Mac only, run `FARSCAPE_BIND=127.0.0.1:8876 ./install.sh` instead.
 
 Farscape runs as a per-user LaunchAgent at login. Update it from Settings → Updates in Farscape. `./uninstall.sh` removes the program and LaunchAgent but preserves user data. The web service has no login or TLS; do not expose it to untrusted networks.

@@ -117,7 +117,7 @@ It downloads the release archive, checks its SHA-256 and installs a per-user sys
 
 ### Windows and macOS
 
-Download the archive for your platform (Windows x86_64, macOS Apple Silicon or Intel) from [Releases](https://github.com/eastmesh/farscape/releases), extract it and follow its `INSTALL.txt`: run `install.ps1` on Windows or `./install.sh` on macOS. Farscape then starts at sign-in (a scheduled task on Windows, a LaunchAgent on macOS) and opens at `http://127.0.0.1:8876/`. These installs listen on this computer only. The uninstall helpers keep your data.
+Download the archive for your platform (Windows x86_64, macOS Apple Silicon or Intel) from [Releases](https://github.com/eastmesh/farscape/releases), extract it and follow its `INSTALL.txt`: run `install.ps1` on Windows or `./install.sh` on macOS. Farscape then starts at sign-in (a scheduled task on Windows, a LaunchAgent on macOS) and opens at `http://127.0.0.1:8876/`. Like the Linux installer, they listen on **`0.0.0.0:8876`** so other LAN devices can reach the page at the host's LAN IP, which the installer prints. Set `FARSCAPE_BIND=127.0.0.1:8876` before running it for local-only access. The uninstall helpers keep your data.
 
 ### From source
 
