@@ -4500,7 +4500,7 @@ let updateBusy=false, updateAvailable=false, updateRestarting=false, updateFromG
 const UPDATE_HELP={git:'This copy was installed from a git clone, so Farscape fetches each update, builds it on this computer, tests it and restarts. A build takes a few minutes.',
   release:'Updates are new releases of Farscape, downloaded ready-built and checked before they are installed.'};
 const UPDATE_PRERELEASE_HELP={git:'Off, updates are releases. On, every change to EastMesh main is offered as soon as it is made: newer, but less tested.',
-  release:'Also offer releases marked as pre-releases on GitHub. They are newer but less tested.'};
+  release:'Also offer GitHub’s build of the newest change to EastMesh main, and releases marked as pre-releases. They are newer but less tested.'};
 let updateLastStatus=null, updateStarting=null;
 const updateStatusKey=data=>JSON.stringify([data.state,data.message,data.installed,data.latest,data.available,data.run]);
 async function updatePoll() {

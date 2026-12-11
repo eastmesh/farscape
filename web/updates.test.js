@@ -107,7 +107,7 @@ test('a copy installed from a git clone says its updates are built on the comput
  from=undefined;delete elements.updateStatus.textContent;
  runInNewContext('updateStarting=null',ctx);await runInNewContext('updatePoll()',ctx);
  assert.match(elements.updateHelp.textContent,/downloaded ready-built/);
- assert.match(elements.updatePrereleaseHelp.textContent,/marked as pre-releases on GitHub/);
+ assert.match(elements.updatePrereleaseHelp.textContent,/GitHub’s build of the newest change to EastMesh main, and releases marked as pre-releases/);
 });
 test('the Pre-releases switch shows the saved choice, saves a change and checks again',async()=>{
  const source=app.slice(app.indexOf('// Updates controller'),app.indexOf('// End updates controller'));

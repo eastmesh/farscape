@@ -1,19 +1,27 @@
 name: Release
 
-# A tag (v*) builds and publishes a release. Installed copies of Farscape update themselves from the latest one.
+# A tag (v*) builds and publishes a release, which installed copies of Farscape update to. Every push to main builds
+# and tests every platform too, and publishes the downloads to the "latest-main" pre-release, replacing the last build
+# of main: copies with Pre-releases on (Settings → Updates) update from it.
 on:
   push:
     tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# A newer push to main supersedes a build of main still running; a release is never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
   BIN: farscape
-  # Built into the program, so the updater knows which version it is.
-  FARSCAPE_VERSION: ${{ github.ref_name }}
+  # Built into the program, so the updater knows which version it is: the tag, or main.
+  FARSCAPE_VERSION: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'main' }}
 
 jobs:
   linux:
@@ -106,7 +114,7 @@ jobs:
 
   release:
     needs: [linux, windows, macos]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -124,9 +132,28 @@ jobs:
           cp CHANGELOG.md dist/CHANGELOG.md
           cd dist && sha256sum * > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt
       - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=${GITHUB_REF_NAME}
           notes="Farscape is a web-only MeshCore companion-radio service. Installers and platform archives are included for Linux x86_64, Windows x86_64, macOS Apple Silicon, and macOS Intel. See INSTALL.md and the platform-specific INSTALL.txt files. Installed copies update themselves from Settings → Updates. The web service has no login or TLS; use on trusted networks only. Verify downloads with SHA256SUMS.txt. GPL-3.0-only; see LICENSE and THIRD-PARTY-NOTICES.txt."
           gh release create "$tag" dist/* --title "Farscape $tag" --notes "$notes" --verify-tag --latest
+      - name: Publish the latest build of main
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=latest-main
+          notes="The newest build of EastMesh main, replaced after every change: newer than the latest release, but less tested. Copies of Farscape with Pre-releases turned on in Settings → Updates update from here. Verify downloads with SHA256SUMS.txt."
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$tag"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --prerelease --latest=false --title "Farscape · latest main" --notes "$notes"
+            # The checksums and build description go last: an archive that doesn't match the checksums is never
+            # installed, so until they are replaced nothing half-uploaded is.
+            gh release upload "$tag" dist/*.tar.gz dist/*.zip dist/CHANGELOG.md --clobber
+            gh release upload "$tag" dist/SHA256SUMS.txt dist/build.json --clobber
+          else
+            gh release create "$tag" dist/* --prerelease --latest=false --title "Farscape · latest main" --notes "$notes" --verify-tag
+          fi

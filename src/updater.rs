@@ -9,8 +9,9 @@
 //! A copy installed on Linux from a git clone with `scripts/install.sh` updates the way it was installed instead
 //! (see `SourceInstall`): built from source by the update worker the install put beside it.
 //!
-//! Either way updates come from the latest release unless Settings → Updates turns on Pre-releases: then a download
-//! copy also takes releases GitHub marks as pre-releases, and a copy from a git clone follows every change to main.
+//! Either way updates come from the latest release unless Settings → Updates turns on Pre-releases: then every change
+//! to main is offered as well. A download copy takes GitHub's build of it, the `latest-main` pre-release that every
+//! push to main replaces, or a release marked as a pre-release when that is newer; a copy from a git clone builds main.
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -64,6 +65,9 @@ pub fn installed() -> Build {
 fn latest_release_url() -> String { format!("https://api.github.com/repos/{REPO}/releases/latest") }
 /// The newest releases, pre-releases included; GitHub leaves drafts out for anyone who can't edit them.
 fn releases_url() -> String { format!("https://api.github.com/repos/{REPO}/releases?per_page=20") }
+/// The pre-release GitHub replaces with a build of main after every push to it.
+const MAIN_BUILD_TAG: &str = "latest-main";
+fn main_build_url() -> String { format!("https://api.github.com/repos/{REPO}/releases/tags/{MAIN_BUILD_TAG}") }
 
 /// The end of the name of this platform's archive in a release, if GitHub builds one for it.
 pub fn platform_suffix() -> Option<&'static str> {
@@ -322,7 +326,9 @@ impl Updater {
             match find_release(prerelease) {
                 Ok((release, build, changelog)) => {
                     let newer = build.newer_than(&running);
-                    let message = if newer { format!("Update available: {}{}.", build.display(), if release.prerelease { " (a pre-release)" } else { "" }) }
+                    // A build of main says so in its name; a release marked as a pre-release is named by its tag.
+                    let marked = release.prerelease && release.tag != MAIN_BUILD_TAG;
+                    let message = if newer { format!("Update available: {}{}.", build.display(), if marked { " (a pre-release)" } else { "" }) }
                         else if build.commit == running.commit { "Farscape is up to date.".to_string() }
                         else { format!("This copy is newer than the latest release ({}).", build.display()) };
                     let changes = if newer { changelog.map(|log| changes_since(&log, CHANGELOG)).unwrap_or_default() } else { Vec::new() };
@@ -394,27 +400,51 @@ impl Updater {
 }
 
 #[derive(Debug)]
-struct Release { archive_name: String, archive_url: String, sums_url: String, prerelease: bool }
+struct Release { tag: String, archive_name: String, archive_url: String, sums_url: String, prerelease: bool }
 
-/// Reads the latest release, or with `prerelease` the newest one including pre-releases: the archive for this
-/// platform, its checksums, the build it holds and its changelog.
+/// Reads the latest release, or with `prerelease` the newest build including pre-releases and the build of main: the
+/// archive for this platform, its checksums, the build it holds and its changelog.
 fn find_release(prerelease: bool) -> Result<(Release, Build, Option<String>), String> {
     let read = |url: &str| -> Result<Value, String> {
         let text = curl_text(url).map_err(|e| if e.contains("404") { "no release has been published yet".to_string() } else { e })?;
         serde_json::from_str(&text).map_err(|_| "GitHub’s answer couldn’t be read".to_string())
     };
     let suffix = platform_suffix().unwrap_or("\u{0}");
-    let json = if prerelease { newest_release(&read(&releases_url())?, suffix)?.clone() } else { read(&latest_release_url())? };
-    let (release, build_url, changelog_url) = parse_release(&json, suffix)?;
-    let build: Value = serde_json::from_str(&curl_text(&build_url)?).map_err(|_| "the build description couldn’t be read".to_string())?;
-    let build = Build::from_json(&build).ok_or("the build description is incomplete")?;
+    let (release, build, changelog_url) = if prerelease {
+        let tagged = read(&releases_url()).and_then(|list| newest_release(&list, suffix).cloned()).and_then(|json| read_build(&json, suffix));
+        // No build of main yet, or none for this computer: the releases alone.
+        let main = read(&main_build_url()).ok().and_then(|json| read_build(&json, suffix).ok());
+        match (tagged, main) {
+            (Ok(tagged), Some(main)) => if prefer_main(&tagged.1, &main.1) { main } else { tagged },
+            (Ok(tagged), None) => tagged,
+            (Err(_), Some(main)) => main,
+            (Err(e), None) => return Err(e),
+        }
+    } else {
+        read_build(&read(&latest_release_url())?, suffix)?
+    };
     let changelog = changelog_url.and_then(|url| curl_text(&url).ok());
     Ok((release, build, changelog))
 }
 
+/// A release's download for this computer and the build it holds, with where to read its changelog.
+fn read_build(json: &Value, suffix: &str) -> Result<(Release, Build, Option<String>), String> {
+    let (release, build_url, changelog_url) = parse_release(json, suffix)?;
+    let build: Value = serde_json::from_str(&curl_text(&build_url)?).map_err(|_| "the build description couldn’t be read".to_string())?;
+    let build = Build::from_json(&build).ok_or("the build description is incomplete")?;
+    Ok((release, build, changelog_url))
+}
+
+/// Whether to offer the build of main rather than the newest release: it is of a later commit. A release of the
+/// same commit is offered instead, named by its tag.
+fn prefer_main(release: &Build, main: &Build) -> bool {
+    main.commit != release.commit && main.time > release.time
+}
+
 /// The most recently published release in GitHub's list that isn't a draft and has a download for this computer.
+/// The build of main is left out: it is read on its own, as being replaced in place it keeps its first date.
 fn newest_release<'a>(releases: &'a Value, suffix: &str) -> Result<&'a Value, String> {
-    let published: Vec<&Value> = releases.as_array().map(|list| list.iter().filter(|r| r["draft"] != true).collect()).unwrap_or_default();
+    let published: Vec<&Value> = releases.as_array().map(|list| list.iter().filter(|r| r["draft"] != true && r["tag_name"] != MAIN_BUILD_TAG).collect()).unwrap_or_default();
     let usable = published.iter().copied().filter(|r| parse_release(r, suffix).is_ok()).max_by_key(|r| r["published_at"].as_str().unwrap_or(""));
     match (usable, published.first()) {
         (Some(release), _) => Ok(release),
@@ -430,7 +460,8 @@ fn parse_release(json: &Value, suffix: &str) -> Result<(Release, String, Option<
     let (archive_name, archive_url) = assets.iter().find(|(n, _)| n.ends_with(suffix)).map(|(n, u)| (n.to_string(), u.to_string())).ok_or("this release has no download for this computer")?;
     let sums_url = url("SHA256SUMS.txt").ok_or("this release has no checksum list")?;
     let build_url = url("build.json").ok_or("this release was published before Farscape could update from releases")?;
-    Ok((Release { archive_name, archive_url, sums_url, prerelease: json["prerelease"] == true }, build_url, url("CHANGELOG.md")))
+    let tag = json["tag_name"].as_str().unwrap_or("").to_string();
+    Ok((Release { tag, archive_name, archive_url, sums_url, prerelease: json["prerelease"] == true }, build_url, url("CHANGELOG.md")))
 }
 
 fn curl() -> Command {
@@ -662,6 +693,24 @@ mod tests {
         assert_eq!(tag(newest_release(&list, suffix)), Ok("v1.0".into()));
         assert!(newest_release(&json!([release("v1.2-rc1", true, "2026-12-11T00:00:00Z", false)]), suffix).unwrap_err().contains("no download for this computer"));
         assert_eq!(newest_release(&json!([]), suffix).unwrap_err(), "no release has been published yet");
+        // The build of main is read on its own: replaced in place, it keeps the date it was first published.
+        let list = json!([release("latest-main", true, "2026-12-12T00:00:00Z", true), release("v1.0", false, "2026-12-01T00:00:00Z", true)]);
+        assert_eq!(tag(newest_release(&list, suffix)), Ok("v1.0".into()));
+        assert_eq!(newest_release(&json!([release("latest-main", true, "2026-12-12T00:00:00Z", true)]), suffix).unwrap_err(), "no release has been published yet");
+    }
+
+    #[test]
+    fn the_build_of_main_is_offered_when_it_is_of_a_later_commit() {
+        let release = build('a', 100, "v1.0");
+        assert!(prefer_main(&release, &build('b', 200, "main")), "main has moved on since the release");
+        assert!(!prefer_main(&release, &build('a', 100, "main")), "the same commit is offered as the release, by its tag");
+        assert!(!prefer_main(&release, &build('b', 50, "main")), "a release made after the last build of main");
+        let main = json!({"tag_name":"latest-main","prerelease":true,"assets":[
+            {"name":"farscape-main-linux-x86_64.tar.gz","browser_download_url":"https://x/l"},
+            {"name":"SHA256SUMS.txt","browser_download_url":"https://x/s"},{"name":"build.json","browser_download_url":"https://x/b"}]});
+        let (release, _, _) = parse_release(&main, "-linux-x86_64.tar.gz").unwrap();
+        assert_eq!((release.tag.as_str(), release.prerelease, release.archive_name.as_str()), (MAIN_BUILD_TAG, true, "farscape-main-linux-x86_64.tar.gz"));
+        assert!(build('b', 1_700_000_000, "main").display().starts_with("main · bbbbbbb ("), "named as main, by commit and date");
     }
 
     #[test]

@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-11
+
+- GitHub now builds every change to main for Linux, Windows and macOS, as the **latest-main** pre-release. With **Pre-releases** on in Settings → Updates, a copy installed with an installer updates to it, so it gets every change without git or building. With Pre-releases off nothing changes: only releases are offered. On Linux, `install-binary.sh main` installs it.
+
 ## 2026-12-11 · 0.9.6
 
 - Settings → Updates has a **Pre-releases** switch, off to begin with. Off, Farscape updates only to releases. On, a copy installed with an installer also takes releases marked as pre-releases on GitHub, and a copy installed on Linux from a git clone follows every change to EastMesh main. A git-clone copy is built from source either way. To keep a git-clone copy following main, turn Pre-releases on; with it off, it waits for the next release newer than itself.
