@@ -31,7 +31,8 @@ test('the notice names what the radio dropped and stays away once dismissed for 
   vm.createContext(ctx);
   vm.runInContext(between('const RADIO_REMOVALS_SEEN_KEY','$(\'radioNoticeClose\')')+';this.api={syncRadioNotice,dismissRadioNotice,radioRemovalsText};',ctx);
   const {syncRadioNotice,dismissRadioNotice,radioRemovalsText}=ctx.api;
-  assert.equal(radioRemovalsText([{name:'Al'}]),'The radio removed Al from its contacts, usually to make room for new ones. You can add it back.');
+  assert.equal(radioRemovalsText([{name:'Al'}]),'The radio removed Al from its contacts, usually to make room for new ones. You can add it back, and star it as a favourite so the radio keeps it.');
+  assert.match(radioRemovalsText([{name:'Al'},{name:'Bo'}]),/add them back, and star them as a favourite so the radio keeps them\.$/);
   assert.match(radioRemovalsText([{name:'Al'},{name:'Bo'}]),/removed Al and Bo from/);
   assert.match(radioRemovalsText([{name:'A'},{name:'B'},{name:'C'},{name:'D'},{name:'E'}]),/removed 5 contacts \(A, B and 3 more\)/);
   const state={radioIdentity:'r1',radioRemovals:[{at:10,name:'Al'},{at:20,name:'Bo'}]};

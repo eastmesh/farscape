@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-11
 
+- Star a contact as a favourite from its chat: the star beside the mute bell, **Add to favourites** in its menu in the chat list (press and hold, or right-click), or the star on a repeater's page. When its contact list is full the radio replaces the oldest contact that isn't a favourite, so favourites stay. Favourites have a star in the chat list. Settings → Contacts still marks them too.
+- The notice over the messages no longer says when the radio drops a repeater: repeaters come and go as the radio makes room for new ones. They are still listed under Settings → Contacts → **Removed from the radio**, and in the activity log. For other contacts the notice now suggests starring them so the radio keeps them.
 - GitHub now builds every change to main for Linux, Windows and macOS, as the **latest-main** pre-release. With **Pre-releases** on in Settings → Updates, a copy installed with an installer updates to it, so it gets every change without git or building. With Pre-releases off nothing changes: only releases are offered. On Linux, `install-binary.sh main` installs it.
 
 ## 2026-12-11 · 0.9.6

@@ -207,7 +207,8 @@ pub struct App {
     /// Every contact this radio has had, on the server: see `store::KnownContact`.
     pub known: Vec<crate::store::KnownContact>,
     known_dirty: bool,
-    /// Contacts the radio removed by itself during this run (when, and the name), newest last, for the page's notice.
+    /// Contacts other than repeaters that the radio removed by itself during this run (when, and the name), newest last,
+    /// for the page's notice.
     pub radio_removals: VecDeque<(u64, String)>,
     /// Set when a message arrives; the UI clears it after alerting the user.
     pub attention: bool,
@@ -1719,6 +1720,11 @@ impl App {
         if by == "radio" {
             let (name, kind) = (k.name.clone(), k.kind);
             self.note(format!("The radio removed {name} ({}) from its contacts", kind::name(kind)));
+            // Repeaters come and go as the radio makes room for new ones, so the page is not told: they stay listed
+            // under Removed from the radio, and in the activity log.
+            if kind == kind::REPEATER {
+                return;
+            }
             self.radio_removals.push_back((at, name));
             while self.radio_removals.len() > 20 {
                 self.radio_removals.pop_front();
@@ -2112,12 +2118,14 @@ pub(crate) mod tests {
         app.receive(&[2, 1, 0, 0, 0]);
         app.receive(&contact_frame(3, [0x11; 32], kind::COMPANION, "Alice", &[]));
         app.receive(&[4]);
-        assert_eq!(app.radio_removals.len(), 2);
+        let hill = app.known.iter().find(|k| k.pubkey == [0x33; 32]).unwrap();
+        assert_eq!(hill.removed.as_ref().map(|r| r.1.as_str()), Some("radio"), "listed as removed by the radio");
+        assert_eq!(app.radio_removals.len(), 1, "but a repeater is not announced");
         // Removing one yourself is recorded as yours, and does not count as the radio's doing.
         app.sent(Request::RemoveContact([0x11; 32]), Purpose::Removal("Alice".into()));
         app.receive(&[0]);
         assert_eq!(app.known.iter().find(|k| k.pubkey == [0x11; 32]).unwrap().removed.as_ref().unwrap().1, "you");
-        assert_eq!(app.radio_removals.len(), 2);
+        assert_eq!(app.radio_removals.len(), 1);
         // Adding the room back asks the radio for it under its old name and type; once it answers, it is not removed.
         app.session.queue_mut().clear();
         assert!(app.restore_contact([0x22; 32]).is_ok());

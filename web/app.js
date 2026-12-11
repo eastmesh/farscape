@@ -1086,6 +1086,31 @@ function renderChatMute(){
   button.setAttribute('aria-label',label);button.title=label;
 }
 function isOutgoingMessage(m){return !!(m[7] ?? (!live && m[2]==='You'));}
+// Favourite contacts: when its contact list is full, the radio replaces the oldest contact that is not a favourite,
+// so a favourite stays. The chat heading's star and the chat menu set it here; Settings → Contacts and the repeater page
+// set it too. The radio answers in a moment, so the star shows the change at once and the next poll confirms it.
+const favouritePending=new Map();
+function canFavourite(id){const c=contacts.get(id);return live && !!c && c.onRadio!==false && typeof c.favourite==='boolean';}
+function contactIsFavourite(id){
+  const pending=favouritePending.get(id),saved=contacts.get(id)?.favourite===true;
+  if(pending && (pending.on===saved || Date.now()>pending.until))favouritePending.delete(id);
+  return favouritePending.has(id)?pending.on:saved;
+}
+async function setContactFavourite(target,on){
+  favouritePending.set(target.id,{on,until:Date.now()+15000});renderChatFavourite();renderChatSide();
+  try{await action('contact-favourite',{destination:target.id,favourite:on});}
+  catch(error){favouritePending.delete(target.id);renderChatFavourite();renderChatSide();throw error;}
+  contactsSignature='';loadSideDevices(true);refresh();
+}
+function renderChatFavourite(){
+  const button=$('chatFavourite');if(!button)return;
+  const id=channel(),shown=id!=null && canFavourite(id);
+  button.hidden=!shown;if(!shown)return;
+  const on=contactIsFavourite(id);
+  button.setAttribute('aria-pressed',String(on));
+  const label=on?'Favourite: the radio keeps this contact when it makes room for new ones. Select to remove it from favourites':'Add to favourites, so the radio keeps this contact when it makes room for new ones';
+  button.setAttribute('aria-label',label);button.title=label;
+}
 // The index of the first message received after the read mark ({key,time}), or -1. A mark whose message is gone
 // falls back to its time.
 function firstUnreadIndex(messages,read,keyOf,outgoing){
@@ -1150,7 +1175,7 @@ function chat() {
   if(same)saveChatScroll(id);
   const titleKind=contacts.has(id)?contacts.get(id).kind||'dm':'channel',titleEmoji=title(id)?trackChosenEmoji(titleKind,id):'';
   $('chatTitle').textContent = title(id) ? `${titleEmoji?`${titleEmoji} `:''}${nameBesideTrackEmoji(titleKind,id,title(id),titleEmoji)}` : 'No conversation';
-  renderChatMute();
+  renderChatMute();renderChatFavourite();
   const messages=trackMessages(id),record=chatRecord(id);
   // The conversation's track colour and kind, for the track-coloured background and the timeline's bubble colours.
   const kind=contacts.has(id)?contacts.get(id).kind||'dm':'channel',color=trackColor(kind,id);
@@ -2594,6 +2619,10 @@ $('collapseToolbar').onclick=()=>{
   syncCollapseControlPlacement();
 };
 $('chatMute').onclick=()=>{const id=channel();if(id!=null)setChatMuted(id,!chatIsMuted(id));};
+$('chatFavourite').onclick=()=>{
+  const id=channel();if(id==null || !canFavourite(id))return;
+  setContactFavourite({id,name:title(id)},!contactIsFavourite(id)).catch(error=>{const notice=$('demoNotice');notice.textContent=`Unable to change ${title(id)}: ${error.message||error}`;notice.hidden=false;});
+};
 $('chatPickerOpen').onclick = openChatPicker;
 $('chatPickerClose').onclick = () => $('chatPickerDialog').close();
 $('timelineNewChat').onclick = () => { sidebar(); if(!addingContact) setAddContactStatus(''); $('timelineChatDialog').showModal(); $('timelineChatTarget').focus(); };
@@ -3049,6 +3078,9 @@ function openChatRowMenu(target){
   const noun=target.kind==='channel'?'channel':target.kind==='room'?'room':'contact';
   $('chatRowMenuRemove').textContent=`Remove ${noun}`;$('chatRowMenuRemove').hidden=!conversationOnRadio(target);
   $('chatRowMenuBlock').hidden=!live || target.kind!=='dm';
+  const favourite=target.kind!=='channel' && canFavourite(target.id);
+  $('chatRowMenuFavourite').hidden=!favourite;
+  if(favourite)$('chatRowMenuFavourite').textContent=contactIsFavourite(target.id)?'Remove from favourites':'Add to favourites';
   $('chatRowMenu').showModal();$('chatRowMenuCancel').focus();
 }
 function runChatRowMenu(task){
@@ -3056,6 +3088,7 @@ function runChatRowMenu(task){
   task(target).catch(error=>{const notice=$('demoNotice');notice.textContent=`Unable to change ${target.name}: ${error.message||error}`;notice.hidden=false;});
 }
 $('chatRowMenuHistory').onclick=()=>runChatRowMenu(deleteConversationHistory);
+$('chatRowMenuFavourite').onclick=()=>runChatRowMenu(target=>setContactFavourite(target,!contactIsFavourite(target.id)));
 $('chatRowMenuRemove').onclick=()=>runChatRowMenu(target=>removeConversation(target));
 $('chatRowMenuBlock').onclick=()=>runChatRowMenu(async target=>{
   if(!await confirmBlock({name:target.name,companion:true}))return;
@@ -4782,7 +4815,7 @@ function unseenRadioRemovals(state){
 function radioRemovalsText(list){
   const names=list.map(r=>r.name);
   const who=names.length===1?names[0]:names.length<=3?`${names.slice(0,-1).join(', ')} and ${names[names.length-1]}`:`${names.length} contacts (${names.slice(0,2).join(', ')} and ${names.length-2} more)`;
-  return `The radio removed ${who} from its contacts, usually to make room for new ones. You can add ${names.length===1?'it':'them'} back.`;
+  return `The radio removed ${who} from its contacts, usually to make room for new ones. You can add ${names.length===1?'it':'them'} back, and star ${names.length===1?'it':'them'} as a favourite so the radio keeps ${names.length===1?'it':'them'}.`;
 }
 function syncRadioNotice(state){
   const list=unseenRadioRemovals(state);
@@ -4918,12 +4951,15 @@ function mutedIcon(){
   icon.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 16v-5a6 6 0 0 0-9.7-4.7M6.3 8.6A6 6 0 0 0 6 11v5l-2 2h13M10 20a2 2 0 0 0 4 0M3 3l18 18"/></svg>';
   return icon;
 }
-function sideRow(key,{name,sub,time,unread,muted,emoji,color,pressed,onclick,onhold,tag='button',freshness,hint}){
+// A star beside a favourite contact.
+function favouriteIcon(){const icon=element('span','★','favourite-icon');icon.setAttribute('role','img');icon.setAttribute('aria-label','Favourite');icon.title='Favourite';return icon;}
+function sideRow(key,{name,sub,time,unread,muted,favourite,emoji,color,pressed,onclick,onhold,tag='button',freshness,hint}){
   const row=element(tag,'','side-row');row.dataset.sideKey=key;if(hint)row.title=hint;
   if(tag==='button'){row.type='button';row.onclick=onclick;row.setAttribute('aria-pressed',String(!!pressed));}
   if(tag==='button' && onhold)holdSideRow(row,onclick,onhold);
   const text=element('span','','side-text'),top=element('span','','side-top');
   top.append(element('strong',name,'side-name'));
+  if(favourite)top.append(favouriteIcon());
   if(muted)top.append(mutedIcon());
   if(time)top.append(element('time',time,'side-time'));
   text.append(top);
@@ -5013,7 +5049,7 @@ function renderChatSidePanel(){
   // Every chat, with its newest message, for the recent list, the groups and the sort.
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
   const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
-    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),emoji:trackChosenEmoji(kindOf(entry),entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel && !repeaterAdminKey(),
+    name:entry.name,time:last?clock(last[1]):'',unread:chatUnreadCount(entry.id),muted:chatIsMuted(entry.id),favourite:entry.kind!=='channel'&&contactIsFavourite(entry.id),emoji:trackChosenEmoji(kindOf(entry),entry.id),color:trackColor(kindOf(entry),entry.id),pressed:entry.id===activeChannel && !repeaterAdminKey(),
     sub,onclick:()=>{openConversation(entry.id);closeChatPicker();},onhold:()=>openChatRowMenu({kind:kindOf(entry),id:entry.id,name:entry.name})});
   const sections=[];
   for(const [id,label] of CHAT_SIDE_SECTIONS){
@@ -5043,11 +5079,11 @@ function renderChatSidePanel(){
       const devices=sideDeviceList().filter(d=>!d.blocked && sideDeviceSection(d)===id && match(d.name,CONTACT_TYPES[d.type]));
       const items=sortSideItems(devices.map(d=>({device:d,name:d.name||d.key.slice(0,8),heard:d.lastAdvert||-Infinity,time:Number.isInteger(d.id)&&contacts.has(d.id)?newestTime(d.id):-Infinity})),chatSideSort);
       const rows=items.map(({device:d,name})=>{
-        if(d.type==='repeater' && d.key)return sideRow(`device:${d.key}`,{name,sub:[sideDeviceDetails(d),repeaterLoginText(d.login)].filter(Boolean).join(' · '),freshness:sideDeviceFreshness(d.lastAdvert),
+        if(d.type==='repeater' && d.key)return sideRow(`device:${d.key}`,{name,sub:[sideDeviceDetails(d),repeaterLoginText(d.login)].filter(Boolean).join(' · '),freshness:sideDeviceFreshness(d.lastAdvert),favourite:d.favourite===true,
           pressed:d.key===repeaterAdminKey(),hint:`Log in to ${name} and manage it`,onclick:()=>{closeChatPicker();window.repeaterAdmin?.open(d);},
           onhold:()=>{closeChatPicker();openDeviceInContacts(d);}});
         const chattable=Number.isInteger(d.id) && contacts.has(d.id),kind=contacts.get(d.id)?.kind||'dm';
-        return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),
+        return sideRow(`device:${d.key||d.id}`,{name,sub:sideDeviceDetails(d),freshness:sideDeviceFreshness(d.lastAdvert),favourite:chattable?contactIsFavourite(d.id):d.favourite===true,
           color:chattable?trackColor(kind,d.id):null,pressed:chattable && d.id===activeChannel && !repeaterAdminKey(),unread:chattable?chatUnreadCount(d.id):0,muted:chattable&&chatIsMuted(d.id),emoji:chattable?trackChosenEmoji(kind,d.id):'',
           hint:chattable?`Open the chat with ${name}`:`Show ${name} in Settings → Contacts`,
           onclick:chattable?()=>{openConversation(d.id);closeChatPicker();}:()=>{closeChatPicker();openDeviceInContacts(d);},

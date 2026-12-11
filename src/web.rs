@@ -114,6 +114,14 @@ fn contact_key(v: &Value) -> Option<[u8;32]> {
     v["key"].as_str().map(str::trim).filter(|k|k.len()==64).and_then(crate::util::unhex).and_then(|b|b.try_into().ok())
 }
 
+/// The contact an action names, by its key or by its chat's id (`destination`).
+fn key_or_chat_contact(v: &Value, ids: &HashMap<ChatKey, usize>) -> Option<[u8;32]> {
+    contact_key(v).or_else(|| {
+        let id = v["destination"].as_u64()?;
+        match ids.iter().find(|(_, i)| **i as u64 == id)?.0 { ChatKey::Contact(pk) => Some(*pk), ChatKey::Channel(_) => None }
+    })
+}
+
 fn contact_type(kind: u8) -> &'static str {
     match kind { kind::COMPANION=>"companion", kind::REPEATER=>"repeater", kind::ROOM=>"room", kind::SENSOR=>"sensor", _=>"unknown" }
 }
@@ -243,7 +251,7 @@ fn repeater_json(app: &App, pk: &[u8; 32], remembered: bool) -> Value {
     let failed: serde_json::Map<String, Value> = admin.map(|a| a.failed.iter().map(|(ask, why)| (ask.key().to_string(), json!(why))).collect()).unwrap_or_default();
     let companion = app.me.as_ref().map(|m| json!({"name":m.name,"lat":m.lat,"lon":m.lon,"radio":radio_setting(m.freq_khz,m.bw_hz,m.sf,m.cr),"tx":m.tx_power,"maxTx":m.max_tx_power}));
     json!({"key":crate::util::hex(pk),"name":contact.map_or_else(|| app.name_of(pk), |c| c.name.clone()),"onRadio":contact.is_some(),
-        "isRepeater":contact.is_some_and(|c| c.kind == kind::REPEATER),
+        "isRepeater":contact.is_some_and(|c| c.kind == kind::REPEATER),"favourite":contact.is_some_and(|c| c.is_favourite()),
         "route":contact.map(|c| c.path.describe()),"hops":contact.map(|c| c.path.hops()),"lastAdvert":contact.map(|c| c.last_advert),
         "lat":contact.map(|c| c.lat),"lon":contact.map(|c| c.lon),"connected":app.connected() && app.me.is_some(),
         "login":{"state":login_state,"admin":logged_in == Some(true),"role":remote.and_then(|r| r.role).map(role_name),"error":remote.and_then(|r| r.login_error.clone()),"remembered":remembered},
@@ -335,7 +343,7 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
         let key = ChatKey::Contact(c.pubkey);
         let (id, chat, remote) = (id_of(key), app.chats.get(&key), app.remotes.get(&c.pubkey));
         shown.insert(key);
-        let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())});
+        let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":kind,"name":app.chat_title(&key),"favourite":c.is_favourite(),"unread":chat.map_or(0,|c|c.unread),"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())});
         contacts.push(with_raw_member(&meta, "messages", cache.messages(app, key, id)));
     }
     for pk in history_only_contacts(app) {
@@ -1078,9 +1086,12 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             "contact-restore" => match contact_key(&value) { Some(pk) => app.restore_contact(pk), None => Err("Select a contact") },
             "contact-forget" => match contact_key(&value) { Some(pk) => app.forget_known(pk), None => Err("Select a contact") },
             "contact-dismiss" => match contact_key(&value) { Some(pk) => {app.dismiss_discovered(pk);Ok(())}, None => Err("Select a node") },
-            "contact-favourite" => match (contact_key(&value), value["favourite"].as_bool()) {
-                (Some(pk), Some(on)) => if app.set_favourite(pk,on) {Ok(())} else {Err("Contact unavailable")},
-                _ => Err("Select a contact"),
+            // A contact by its key (Settings → Contacts, the repeater page) or by its chat (the chat heading and menu).
+            "contact-favourite" => {
+                match (key_or_chat_contact(&value, &ids), value["favourite"].as_bool()) {
+                    (Some(pk), Some(on)) => if app.set_favourite(pk,on) {Ok(())} else {Err("Contact unavailable")},
+                    _ => Err("Select a contact"),
+                }
             },
             "contact-reset-path" => match contact_key(&value) {
                 Some(pk) => if app.reset_contact_path(pk) {Ok(())} else {Err("Contact unavailable")},
@@ -1234,7 +1245,7 @@ mod tests {
             let chat = app.chats.get(&key);
             let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id,m)).collect();
             let remote = app.remotes.get(&c.pubkey);
-            Some(json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&c.pubkey)),"kind":kind,"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())}))
+            Some(json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&c.pubkey)),"kind":kind,"name":app.chat_title(&key),"favourite":c.is_favourite(),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())}))
         }).collect();
         contacts.extend(history_only_contacts(app).into_iter().map(|pk| {
             let key = ChatKey::Contact(pk);
@@ -1308,6 +1319,27 @@ mod tests {
         assert!(update_profile(&dir,br#"{"name":"alice","delete":true}"#).is_err());
         assert_eq!(list_profiles(&dir).len(),2);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_favourite_is_named_by_key_or_by_chat_and_shown_with_the_chat() {
+        let (ann, ben, hill) = ([0x11; 32], [0x22; 32], [0x33; 32]);
+        let mut app = crate::app::tests::app_with_contacts(&[(ann, "Ann"), (ben, "Ben")], &[]);
+        crate::app::tests::hear(&mut app, hill, kind::REPEATER, "Hill", &[], true);
+        app.contacts.iter_mut().find(|c| c.pubkey == ben).unwrap().flags |= 1;
+        app.contacts.iter_mut().find(|c| c.pubkey == hill).unwrap().flags |= 1;
+        app.channels = vec![crate::app::Channel { idx: 0, name: "Public".into(), secret: [1; 16] }];
+        let (mut ids, mut cache) = (HashMap::new(), StateCache::default());
+        let body: Value = serde_json::from_str(&state_body(&app, &mut ids, &mut cache, None, None, None, false)).unwrap();
+        let shown: Vec<_> = body["contacts"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap(), c["favourite"].as_bool())).collect();
+        assert_eq!(shown, [("Ann", Some(false)), ("Ben", Some(true))], "repeaters have no chat");
+        assert_eq!(repeater_json(&app, &hill, false)["favourite"], true, "the repeater page says so");
+        let id = |key: ChatKey| json!(ids[&key]);
+        assert_eq!(key_or_chat_contact(&json!({"destination":id(ChatKey::Contact(ben))}), &ids), Some(ben));
+        assert_eq!(key_or_chat_contact(&json!({"key":crate::util::hex(&ann),"destination":id(ChatKey::Contact(ben))}), &ids), Some(ann), "a key wins");
+        assert_eq!(key_or_chat_contact(&json!({"destination":id(ChatKey::Channel([1; 16]))}), &ids), None, "not a channel");
+        assert_eq!(key_or_chat_contact(&json!({"destination":999}), &ids), None);
+        assert_eq!(key_or_chat_contact(&json!({}), &ids), None);
     }
 
     #[test]

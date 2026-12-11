@@ -136,6 +136,12 @@ def handle(f):
     elif c == 30:
         ct = next((x for x in CONTACTS if x[0] == f[1:33]), None)
         send(contact_frame(3, ct) if ct else bytes([1, 2]))
+    elif c == 9:  # add or update a contact: kept, so a favourite (flags bit 0) reads back
+        i = next((n for n, x in enumerate(CONTACTS) if x[0] == f[1:33]), None)
+        if i is not None:
+            pk, typ, _, plen, path, name = CONTACTS[i]
+            CONTACTS[i] = (pk, typ, f[34], plen, path, name)
+        send(bytes([0]))
     elif c == 31:
         i = f[1]
         n, s = CHANNELS.get(i, (b'', bytes(16)))

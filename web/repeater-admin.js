@@ -223,14 +223,28 @@
     const heard=data?.lastAdvert && typeof heardAgo==='function'?heardAgo(data.lastAdvert):'';
     const role=data?.login?.state==='in'?(data.login.admin?'logged in as admin':`logged in as ${String(data.login.role||'guest').toLowerCase()}`):'';
     refs.sub.textContent=['Repeater',route,heard,role].filter(Boolean).join(' · ');
+    updateFavourite();
     if(refs.status && refs.status.textContent!==status)refs.status.textContent=status;
     if(phase==='login')updateLogin();
     if(phase==='admin' || phase==='guest')updateManage();
   }
+  function updateFavourite(){
+    const on=data?.favourite===true,shown=!!data?.connected && !!data?.onRadio;
+    refs.favourite.hidden=!shown;
+    refs.favourite.setAttribute('aria-pressed',String(on));
+    // Once the radio confirms a change, the chat list's star follows at once rather than at its next reload.
+    if(refs.favouriteWas!==undefined && refs.favouriteWas!==on && typeof loadSideDevices==='function')loadSideDevices(true);
+    refs.favouriteWas=on;
+    const label=on?'Favourite: the radio keeps this repeater when it makes room for new contacts. Select to remove it from favourites':'Add to favourites, so the radio keeps this repeater when it makes room for new contacts';
+    if(refs.favourite.title!==label){refs.favourite.title=label;refs.favourite.setAttribute('aria-label',label);}
+  }
   function build(name){
     refs.title=h('h1',{id:'repeaterTitle',text:name});
     refs.sub=h('p',{class:'muted repeater-sub'});
-    const head=h('div',{class:'repeater-head'},refs.title,
+    // A favourite is kept when the radio replaces old contacts to make room for new ones.
+    refs.favourite=button('',()=>{const on=!data.favourite;run('contact-favourite',{favourite:on},{busy:refs.favourite,done:on?`${data.name} is a favourite, so the radio keeps it.`:`${data.name} is no longer a favourite.`});},{class:'icon-button repeater-favourite','aria-pressed':'false',hidden:true});
+    refs.favourite.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>';
+    const head=h('div',{class:'repeater-head'},refs.title,refs.favourite,
       button('Chats',()=>{if(typeof openChatPicker==='function')openChatPicker();},{id:'repeaterChats','aria-haspopup':'dialog'}),
       button('Close',()=>{close();if(typeof chat==='function')chat();},{class:'repeater-close',title:'Back to the conversation'}));
     refs.status=h('p',{class:'repeater-status',role:'status','aria-live':'polite'});
