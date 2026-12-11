@@ -41,28 +41,144 @@ async function play(blob,env=globalThis,timeoutMs=2000){
  await playElement(blob,env,timeoutMs);
 }
 const MAX_FILE_BYTES=1024*1024,MAX_TOTAL_BYTES=10*MAX_FILE_BYTES;
-const BUILT_IN_SOUNDS=['default','ping','double','bell'],SOUND_MODES=[...BUILT_IN_SOUNDS,'custom','silent'];
+// Built-in sounds are made here rather than shipped as files: each is a recipe of voices, mixed into a 16-bit mono WAV
+// when it is first played. A voice is one sound within it:
+//  at, len      when it starts and how long it lasts, in seconds
+//  wave         'sine', 'triangle', 'square', 'saw' or 'noise', or a list of harmonic levels ([1,.3] is a tone with a
+//               quieter octave). Tones are band-limited: no harmonic reaches half the sample rate.
+//  hz           its pitch, or [[t, hz], …] points (t in seconds from its start) glided between
+//  vib, trem    [rate Hz, depth]: pitch wobble (depth a fraction of the pitch) and loudness wobble (0–1)
+//  jitter       a slow random pitch wander, as a fraction of the pitch, for rough voices
+//  drive        soft clipping, for buzz
+//  formants     [[hz, q, gain], …] resonances it is played through, summed: what turns a buzz into a bark or a bleat
+//  lowpass      Hz above which it is softened
+//  peak, attack, release, decay   loudness, fades in and out (s) and exponential decay (per s);
+//  env          optional [[t, level], …] points multiplied in, straight lines between them
+// A recipe is {rate, level, voices}. Without a level the voices' peaks are sample values; with one, the mix is scaled
+// so its loudest tenth of a second has that RMS, which makes a hiss and a hoot about as loud as each other.
+const SOUND_GROUPS=[
+ ['Chimes',[['default','Default chime'],['ping','Ping'],['double','Two-tone'],['bell','Bell']]],
+ ['Bleeps',[['tone','Tone'],['bloop','Bloop'],['scifi','Sci-fi'],['arcade1','Arcade 1'],['arcade2','Arcade 2'],['arcade3','Arcade 3'],['arcade4','Arcade 4'],['arcade5','Arcade 5']]],
+ ['Fun',[['owl','Owl'],['chicken','Chicken'],['dog','Dog'],['sheep','Sheep'],['horn','Car horn'],['gun','Gun'],['aaargh','Aaargh']]]
+];
+const BUILT_IN_SOUNDS=SOUND_GROUPS.flatMap(([,sounds])=>sounds.map(([mode])=>mode)),SOUND_MODES=[...BUILT_IN_SOUNDS,'custom','silent'];
+const SOUND_NAMES=Object.fromEntries([...SOUND_GROUPS.flatMap(([,sounds])=>sounds),['custom','Custom sound'],['silent','Silent']]);
 function soundMode(mode,hasFile){return SOUND_MODES.includes(mode)?mode:(hasFile?'custom':'default');}
-// Each built-in sound is a list of notes: [start s, length s, Hz, peak, decay per s (0 = flat with short fades)].
-const SOUND_NOTES={
- default:[[0,.16,660,7000,0]],
- ping:[[0,.12,1320,6000,18]],
- double:[[0,.11,587,6500,0],[.13,.15,880,6500,0]],
- bell:[[0,.7,523,6500,5],[0,.7,1046,2500,7],[0,.7,1569,1200,9]]
+const chime=(at,len,hz,peak,decay)=>({at,len,wave:'sine',hz,peak,decay,attack:.005,release:.03});
+const SOUND_RECIPES={
+ default:{rate:8000,voices:[chime(0,.16,660,7000,0)]},
+ ping:{rate:8000,voices:[chime(0,.12,1320,6000,18)]},
+ double:{rate:8000,voices:[chime(0,.11,587,6500,0),chime(.13,.15,880,6500,0)]},
+ bell:{rate:8000,voices:[chime(0,.7,523,6500,5),chime(0,.7,1046,2500,7),chime(0,.7,1569,1200,9)]},
+ tone:{level:5000,voices:[{len:.36,wave:[1,.06,.04],hz:400,attack:.01,release:.04}]},
+ bloop:{level:5000,voices:[{len:.18,wave:[1,.12],hz:[[0,330],[.17,940]],env:[[0,.35],[.05,1],[.18,.06]],attack:.008,release:.02}]},
+ scifi:{level:5000,voices:[
+  {len:.32,wave:[1,0,.05],hz:590,vib:[22,.035],decay:4,attack:.01,release:.05},
+  {len:.32,wave:'sine',hz:1770,vib:[22,.035],env:[[0,.05],[.32,.3]],peak:.12,attack:.01,release:.05}]},
+ arcade1:{level:5000,voices:[{len:.05,wave:[1,.1,.05],hz:740,attack:.002,release:.012}]},
+ arcade2:{level:5000,voices:[{len:.15,wave:[1,.1,.04],hz:[[0,720],[.02,690],[.12,55]],env:[[0,1],[.06,1],[.15,.05]],attack:.002,release:.02}]},
+ arcade3:{level:5000,voices:[{len:.065,wave:[1,.06],hz:[[0,850],[.065,770]],attack:.002,release:.015}]},
+ arcade4:{level:5000,voices:[{len:.095,wave:[1,.12,.05],hz:[[0,500],[.095,615]],env:[[0,.45],[.05,1],[.095,1]],attack:.002,release:.012}]},
+ arcade5:{level:5000,voices:[
+  {len:.16,wave:'noise',seed:5,decay:24,attack:.002,release:.03},
+  {len:.34,wave:'sine',hz:[[0,1250],[.34,840]],peak:.1,decay:5,attack:.004,release:.05}]},
+ owl:{level:5000,voices:[
+  {at:.02,len:.12,wave:[1,.25,.08],hz:[[0,268],[.05,282],[.12,266]],peak:.7,attack:.03,release:.05},
+  {at:.26,len:.44,wave:[1,.25,.08],hz:[[0,284],[.06,308],[.32,300],[.44,270]],vib:[5,.006],attack:.05,release:.12},
+  {at:.26,len:.44,wave:'noise',seed:7,lowpass:900,peak:.08,attack:.05,release:.12}]},
+ chicken:{level:5000,voices:[
+  {len:.055,wave:'saw',hz:[[0,600],[.055,660]],formants:[[650,3,1],[1500,4,.5]],peak:.45,attack:.003,release:.015},
+  {at:.12,len:.19,wave:'saw',hz:[[0,870],[.03,930],[.14,915],[.19,760]],jitter:.012,formants:[[950,3,.6],[1800,3,1],[2800,4,.3]],attack:.01,release:.04}]},
+ dog:{level:5000,voices:[
+  {len:.16,wave:'saw',hz:[[0,700],[.03,780],[.1,620],[.16,420]],jitter:.03,drive:1.5,formants:[[800,3,1],[1200,4,.8],[1800,5,.4]],decay:9,attack:.004,release:.03},
+  {len:.16,wave:'noise',seed:3,formants:[[1200,3,1]],peak:.22,decay:12,attack:.004,release:.03}]},
+ sheep:{level:5000,voices:[
+  {len:.9,wave:'saw',hz:[[0,172],[.1,192],[.7,189],[.9,162]],vib:[7,.02],trem:[22,.45],jitter:.02,formants:[[720,5,.35],[1400,6,1],[2200,7,.9],[2550,8,.6]],attack:.15,release:.14},
+  {len:.9,wave:'noise',seed:11,formants:[[2250,4,1]],trem:[22,.45],peak:.15,attack:.15,release:.14}]},
+ horn:{level:5000,voices:[
+  {len:.34,wave:'saw',hz:420,drive:4,formants:[[840,4,1],[2400,2,.9]],attack:.015,release:.08},
+  {len:.34,wave:'saw',hz:525,drive:4,formants:[[840,4,1],[2400,2,.9]],peak:.5,attack:.015,release:.08},
+  {len:.34,wave:'noise',seed:23,formants:[[2400,2,1]],peak:.06,attack:.015,release:.08}]},
+ gun:{level:5000,voices:[
+  {len:.5,wave:'noise',seed:13,lowpass:4500,decay:9,attack:.001,release:.05},
+  {len:.3,wave:'sine',hz:[[0,140],[.25,45]],peak:.15,decay:9,attack:.001,release:.05},
+  {at:.04,len:.9,wave:'noise',seed:17,lowpass:1800,peak:.5,decay:3,attack:.05,release:.2}]},
+ aaargh:{level:5000,voices:[
+  {len:.58,wave:'saw',hz:[[0,380],[.06,440],[.3,430],[.48,400],[.58,330]],jitter:.06,vib:[6,.02],drive:2,formants:[[880,4,1],[1500,5,.8],[2900,6,.9],[3800,8,.5]],env:[[0,.7],[.06,1],[.15,.75],[.3,.9],[.45,.7],[.58,.3]],attack:.03,release:.08},
+  {len:.58,wave:'noise',seed:19,formants:[[880,4,1],[2900,5,.9]],env:[[0,.7],[.06,1],[.15,.75],[.3,.9],[.45,.7],[.58,.3]],peak:.5,attack:.03,release:.08}]}
 };
-const builtInBlobs=new Map();
-function synthesize(notes){
- const rate=8000,count=Math.ceil(rate*Math.max(...notes.map(([start,length])=>start+length))),bytes=new ArrayBuffer(44+count*2),v=new DataView(bytes),samples=new Float64Array(count);
+const WAVES={sine:[1],triangle:k=>k%2?(((k-1)/2)%2?-1:1)/(k*k):0,square:k=>k%2?1/k:0,saw:k=>1/k};
+// Mulberry32: noise that is the same every time, so a sound never changes between plays or browsers.
+function random(seed){let s=seed>>>0;return ()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return ((t^t>>>14)>>>0)/4294967296;};}
+// A value over time: a number, or [[t, value], …] points with straight (or, for pitch, exponential) lines between.
+function curve(value,exponential){
+ if(!Array.isArray(value))return ()=>value;
+ return t=>{
+  if(t<=value[0][0])return value[0][1];
+  for(let i=1;i<value.length;i++){
+   const [t1,v1]=value[i];if(t>t1)continue;
+   const [t0,v0]=value[i-1],f=(t-t0)/(t1-t0||1);
+   return exponential?v0*Math.pow(v1/v0,f):v0+(v1-v0)*f;
+  }
+  return value[value.length-1][1];
+ };
+}
+// Filters one voice in place: a band-pass (constant 0 dB peak) or a low-pass biquad.
+function biquad(samples,rate,hz,q,lowpass){
+ const w=2*Math.PI*Math.min(hz,rate*.45)/rate,cos=Math.cos(w),alpha=Math.sin(w)/(2*q),a0=1+alpha;
+ const b=lowpass?[(1-cos)/2,1-cos,(1-cos)/2]:[alpha,0,-alpha],a1=-2*cos/a0,a2=(1-alpha)/a0,out=new Float64Array(samples.length);
+ let x1=0,x2=0,y1=0,y2=0;
+ for(let i=0;i<samples.length;i++){const x=samples[i],y=(b[0]*x+b[1]*x1+b[2]*x2)/a0-a1*y1-a2*y2;x2=x1;x1=x;y2=y1;y1=y;out[i]=y;}
+ return out;
+}
+function renderVoice(voice,rate){
+ const n=Math.round(voice.len*rate),out=new Float64Array(n),pitch=curve(voice.hz||0,true),env=voice.env?curve(voice.env,false):null;
+ const noise=voice.wave==='noise',harmonic=noise?null:Array.isArray(voice.wave)?voice.wave:WAVES[voice.wave||'sine'];
+ const levels=Array.isArray(harmonic)?harmonic:null,limit=levels?levels.length:48;
+ const rand=random(voice.seed||1),wander=random((voice.seed||1)+99),step=Math.round(rate*.015);
+ let phase=0,from=0,to=wander()*2-1;
+ for(let i=0;i<n;i++){
+  const t=i/rate;
+  if(noise){out[i]=rand()*2-1;continue;}
+  if(voice.jitter && i%step===0){from=to;to=wander()*2-1;}
+  const drift=voice.jitter?voice.jitter*(from+(to-from)*(i%step)/step):0;
+  const hz=pitch(t)*(1+(voice.vib?voice.vib[1]*Math.sin(2*Math.PI*voice.vib[0]*t):0))*(1+drift);
+  // sin(kx) by recurrence, so each harmonic costs a multiply rather than a sine.
+  const x=2*Math.PI*phase,s1=Math.sin(x),c2=2*Math.cos(x),top=Math.min(limit,Math.floor(rate/2/Math.max(hz,1)));
+  let value=0,prev=0,cur=s1;
+  for(let k=1;k<=top;k++){const level=levels?levels[k-1]:harmonic(k);if(level)value+=level*cur;const next=c2*cur-prev;prev=cur;cur=next;}
+  out[i]=value;
+  phase+=hz/rate;phase-=Math.floor(phase);
+ }
+ if(voice.drive){const d=voice.drive,norm=Math.tanh(d);let max=0;for(const v of out)max=Math.max(max,Math.abs(v));for(let i=0;i<n;i++)out[i]=Math.tanh(d*out[i]/(max||1))/norm;}
+ let shaped=out;
+ if(voice.formants){shaped=new Float64Array(n);for(const [hz,q,gain] of voice.formants){const band=biquad(out,rate,hz,q,false);for(let i=0;i<n;i++)shaped[i]+=band[i]*gain;}}
+ if(voice.lowpass)shaped=biquad(shaped,rate,voice.lowpass,Math.SQRT1_2,true);
+ const peak=voice.peak??1,attack=voice.attack??.005,release=voice.release??.03;
+ for(let i=0;i<n;i++){
+  const t=i/rate,fade=Math.min(1,t/attack,(n-i)/rate/release);
+  shaped[i]*=peak*fade*(voice.decay?Math.exp(-voice.decay*t):1)*(env?env(t):1)*(voice.trem?1-voice.trem[1]*(.5-.5*Math.cos(2*Math.PI*voice.trem[0]*t)):1);
+ }
+ return shaped;
+}
+function synthesize({rate=22050,level,voices}){
+ const count=Math.ceil(rate*Math.max(...voices.map(v=>(v.at||0)+v.len))),bytes=new ArrayBuffer(44+count*2),v=new DataView(bytes),samples=new Float64Array(count);
  const text=(offset,s)=>{for(let i=0;i<s.length;i++)v.setUint8(offset+i,s.charCodeAt(i));};
  text(0,'RIFF');v.setUint32(4,36+count*2,true);text(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);text(36,'data');v.setUint32(40,count*2,true);
- for(const [start,length,hz,peak,decay] of notes){
-  const first=Math.round(start*rate),n=Math.round(length*rate);
-  for(let i=0;i<n&&first+i<count;i++){const t=i/rate,fade=Math.min(1,i/(rate*.005),(n-i)/(rate*.03))*(decay?Math.exp(-decay*t):1);samples[first+i]+=Math.sin(2*Math.PI*hz*t)*peak*fade;}
+ for(const voice of voices){const first=Math.round((voice.at||0)*rate),out=renderVoice(voice,rate);for(let i=0;i<out.length&&first+i<count;i++)samples[first+i]+=out[i];}
+ let scale=1;
+ if(level){
+  const span=Math.min(count,Math.round(rate*.1)),hop=Math.max(1,Math.round(span/4));let loudest=0,max=0;
+  for(let start=0;start+span<=count;start+=hop){let sum=0;for(let i=start;i<start+span;i++)sum+=samples[i]*samples[i];loudest=Math.max(loudest,Math.sqrt(sum/span));}
+  for(const s of samples)max=Math.max(max,Math.abs(s));
+  // Never so loud that the peaks clip.
+  scale=loudest?Math.min(level/loudest,30000/max):1;
  }
- for(let i=0;i<count;i++)v.setInt16(44+i*2,Math.max(-32767,Math.min(32767,Math.round(samples[i]))),true);
+ for(let i=0;i<count;i++)v.setInt16(44+i*2,Math.max(-32767,Math.min(32767,Math.round(samples[i]*scale))),true);
  return new Blob([bytes],{type:'audio/wav'});
 }
-function builtInSound(mode){if(!BUILT_IN_SOUNDS.includes(mode))return null;if(!builtInBlobs.has(mode))builtInBlobs.set(mode,synthesize(SOUND_NOTES[mode]));return builtInBlobs.get(mode);}
+const builtInBlobs=new Map();
+function builtInSound(mode){if(!BUILT_IN_SOUNDS.includes(mode))return null;if(!builtInBlobs.has(mode))builtInBlobs.set(mode,synthesize(SOUND_RECIPES[mode]));return builtInBlobs.get(mode);}
 function defaultSound(){return builtInSound('default');}
 function validateKey(key){if(typeof key!=='string'||!key)throw new TypeError('Channel key must be a nonempty string');}
 function soundKey(key,reference){validateKey(key);if(reference===true)return key;if(typeof reference==='string' && reference.startsWith(key+':v:') && reference.length>key.length+3)return reference;throw new TypeError('Invalid sound reference');}
@@ -89,5 +205,5 @@ function createStore(options={}){
  async function run(mode,action){const db=await open();try{return await new Promise((resolve,reject)=>{let result,error;const tx=db.transaction('sounds',mode),store=tx.objectStore('sounds');tx.oncomplete=()=>resolve(result);tx.onabort=tx.onerror=()=>reject(error||tx.error||new Error('IndexedDB transaction failed'));try{action(store,value=>{result=value;},e=>{error=e;tx.abort();});}catch(e){error=e;tx.abort();}});}finally{db.close();}}
  return {getRecord,readRecord,getAllRecords,saveRecord,async get(key){validateKey(key);return run('readonly',(s,done)=>{const r=s.get(key);r.onsuccess=()=>done(r.result);});},async delete(key){validateKey(key);return run('readwrite',s=>{s.delete(key);});},async put(key,blob){validateSound(key,blob);return runRecords('readwrite',(records,s,done,fail)=>{let total=blob.size;const r=s.openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.key!==key)total+=c.value.size;c.continue();}else{const q=records.openCursor();q.onsuccess=()=>{const item=q.result;if(item){total+=item.value.blob?.size||0;item.continue();}else if(total>MAX_TOTAL_BYTES)fail(new RangeError('Total sound storage exceeds 10 MiB'));else s.put(blob,key);};}};});}};
 }
-return {createDetector,play,unlock,validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
+return {createDetector,play,unlock,validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,SOUND_MODES,SOUND_GROUPS,SOUND_NAMES,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
 });

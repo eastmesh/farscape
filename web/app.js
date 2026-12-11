@@ -2954,6 +2954,12 @@ let drag,reorderDrag,trackResize;
 const channelAudioStore=window.ChannelAudio.createStore(),channelAudioDetector=window.ChannelAudio.createDetector();
 function unlockChannelAudio(){window.ChannelAudio.unlock().then(ready=>{if(ready){document.removeEventListener('pointerdown',unlockChannelAudio,true);document.removeEventListener('keydown',unlockChannelAudio,true);}}).catch(()=>{});}
 document.addEventListener('pointerdown',unlockChannelAudio,true);document.addEventListener('keydown',unlockChannelAudio,true);
+// The sound list in a conversation's settings: the built-in sounds in their groups, then a sound file or silence.
+function soundChoices(select){
+  const audio=window.ChannelAudio,option=mode=>{const o=document.createElement('option');o.value=mode;o.textContent=audio.SOUND_NAMES[mode];return o;};
+  select.replaceChildren(...audio.SOUND_GROUPS.map(([label,sounds])=>{const group=document.createElement('optgroup');group.label=label;group.append(...sounds.map(([mode])=>option(mode)));return group;}),option('custom'),option('silent'));
+}
+soundChoices($('channelSettingsSoundMode'));
 let channelSettingsTarget=null,channelSoundRemovePending=false;
 const conversationRecords=new Map();let conversationRefreshGeneration=0;
 function applyConversationRecord(key,record){
@@ -5604,7 +5610,7 @@ function sanitizeTrackLayoutEmojis(value){
 }
 // A conversation's emoji and sound: {emoji, mode, sound:{type,data}} with the custom sound file in base64. Only
 // conversations that differ from the default are kept; a custom sound without its file falls back to the default.
-const PROFILE_SOUND_MODES=['default','ping','double','bell','custom','silent'];
+const PROFILE_SOUND_MODES=window.ChannelAudio.SOUND_MODES;
 function sanitizeProfileConversations(value){
   const conversations={};
   if(!value || typeof value!=='object' || Array.isArray(value))return conversations;

@@ -5,7 +5,7 @@ const shortcuts=fs.readFileSync(__dirname+'/button-shortcuts.js','utf8');
 const code=app.slice(app.indexOf("const TRACK_LAYOUT_FORMAT="),app.indexOf("function blobToBase64("));
 const constants=app.split('\n').filter(line=>/^const [A-Z_]+_STORAGE\b|^const TRACK_GROUPS_STORAGE=|^const COLLAPSED_GROUP_MESSAGES_STORAGE=/.test(line)).join('\n')+'\n';
 function storage(entries={}){const m=new Map(Object.entries(entries));return {m,getItem:k=>m.has(k)?m.get(k):null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)};}
-function load(){const ctx={localStorage:storage()};vm.createContext(ctx);vm.runInContext(constants+code+';this.api={profileExport,parseProfile,applyProfileSettings,PROFILE_KEYS,TRACK_LAYOUT_KEYS,PROFILE_EXCLUDED_KEYS,sanitizeProfileConversations};',ctx);return ctx.api;}
+function load(){const ctx={localStorage:storage(),window:{ChannelAudio:require('./channel-audio.js')}};vm.createContext(ctx);vm.runInContext(constants+code+';this.api={profileExport,parseProfile,applyProfileSettings,PROFILE_KEYS,TRACK_LAYOUT_KEYS,PROFILE_EXCLUDED_KEYS,sanitizeProfileConversations};',ctx);return ctx.api;}
 
 test('every setting the page stores is in the profile, or deliberately left out',()=>{
  const api=load(),known=new Set([...api.PROFILE_KEYS,...api.PROFILE_EXCLUDED_KEYS]);
@@ -51,6 +51,7 @@ test('imports reject other files and bad conversation entries',()=>{
  assert.throws(()=>api.parseProfile('{"format":"farscape-profile","version":2,"settings":{}}'),/not a Farscape profile/);
  const clean=api.sanitizeProfileConversations({a:{mode:'custom'},b:{mode:'loud',emoji:'🐝'},c:{mode:'custom',sound:{type:'text/html',data:'AA'}},d:{mode:'custom',sound:{type:'audio/mp3',data:'<script>'}},e:{emoji:'x'.repeat(30)},'':{emoji:'🐝'}});
  assert.deepEqual(JSON.parse(JSON.stringify(clean)),{b:{emoji:'🐝',mode:'default'}});
+ assert.deepEqual(JSON.parse(JSON.stringify(api.sanitizeProfileConversations({o:{emoji:'',mode:'owl'},h:{emoji:'',mode:'horn'}}))),{o:{emoji:'',mode:'owl'},h:{emoji:'',mode:'horn'}},'the sound effects come through');
 });
 test('The Profile page offers export, import and reset, and the reload does not save over them',()=>{
  for(const id of ['profileExport','profileImport','profileReset','profileStatus'])assert.ok(html.includes(`id="${id}"`),id);

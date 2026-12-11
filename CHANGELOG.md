@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-11
 
+- 15 new notification sounds in each track's palette settings, alongside the chimes: **Bleeps** (Tone, Bloop, Sci-fi, Arcade 1–5) and **Fun** (Owl, Chicken, Dog, Sheep, Car horn, Gun, Aaargh). Farscape makes them itself, like the chimes, so there are no sound files to download. They are all about as loud as each other, and the chimes sound exactly as before. Profiles carry the choice.
 - Star a contact as a favourite from its chat: the star beside the mute bell, **Add to favourites** in its menu in the chat list (press and hold, or right-click), or the star on a repeater's page. When its contact list is full the radio replaces the oldest contact that isn't a favourite, so favourites stay. Favourites have a star in the chat list. Settings → Contacts still marks them too.
 - The notice over the messages that said when the radio dropped contacts is gone. Contacts the radio drops are still listed under Settings → Contacts → **Removed from the radio**, to add back, and in the activity log.
 - GitHub now builds every change to main for Linux, Windows and macOS, as the **latest-main** pre-release. With **Pre-releases** on in Settings → Updates, a copy installed with an installer updates to it, so it gets every change without git or building. With Pre-releases off nothing changes: only releases are offered. On Linux, `install-binary.sh main` installs it.
