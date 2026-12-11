@@ -1,6 +1,6 @@
-//! Embeds the icon and version information into the Windows executable using the
-//! Windows SDK resource compiler (rc.exe). Does nothing on other platforms, and only
-//! warns if rc.exe cannot be found.
+//! Records what this build is (see `build_identity`), keeps the program's old name working for older updaters on
+//! Linux (see `legacy_program_name`), and embeds the icon and version information into the Windows executable
+//! using the Windows SDK resource compiler (rc.exe), only warning if rc.exe cannot be found.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=packaging/icons/meshcore.ico");
     println!("cargo:rerun-if-changed=build.rs");
     build_identity();
+    legacy_program_name();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;
     }
@@ -99,4 +100,29 @@ fn build_identity() {
     println!("cargo:rustc-env=FARSCAPE_COMMIT={commit}");
     println!("cargo:rustc-env=FARSCAPE_COMMIT_TIME={time}");
     println!("cargo:rustc-env=FARSCAPE_VERSION={version}");
+}
+
+/// Before the program was renamed farscape, scripts/update.sh installed `target/release/meshcore-rust-client`. A copy
+/// installed from a git clone before then still updates with that script: Settings → Updates pulls this version,
+/// builds it, then installs the program by its old name. Point the old name at the new program, so that update
+/// installs this build instead of failing, or of installing the old program left over from an earlier build.
+/// Only Linux release builds are affected; this can go once no install from before the rename is left.
+fn legacy_program_name() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") || env::var("PROFILE").as_deref() != Ok("release") {
+        return;
+    }
+    // OUT_DIR is <target>/release/build/<package>-<hash>/out.
+    let Some(dir) = env::var_os("OUT_DIR").map(PathBuf::from).and_then(|out| out.ancestors().nth(3).map(Path::to_path_buf)) else { return };
+    if dir.file_name().and_then(|n| n.to_str()) != Some("release") {
+        return;
+    }
+    let legacy = dir.join("meshcore-rust-client");
+    if std::fs::read_link(&legacy).is_ok_and(|target| target == Path::new("farscape")) {
+        return;
+    }
+    let _ = std::fs::remove_file(&legacy);
+    #[cfg(unix)]
+    if let Err(e) = std::os::unix::fs::symlink("farscape", &legacy) {
+        println!("cargo:warning=couldn't point meshcore-rust-client at farscape for older updaters: {e}");
+    }
 }

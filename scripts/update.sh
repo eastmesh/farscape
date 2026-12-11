@@ -45,7 +45,10 @@ fi
 build
 if [[ -f $config/tray ]]; then install_tray; fi
 activate "$bind"
-# Once activated, the checkout matches the running binary: keep it.
+# Once activated, rolling back only the checkout would misidentify the running binary.
 trap - EXIT
-forget_git_updater
+if ! record_install; then
+ rm -f "$config/installed-commit" "$config/checkout" || true
+ die 'Binary activated, but install metadata could not be recorded; rerun scripts/install.sh to repair it'
+fi
 step 'Update complete (companion configuration and history preserved)'

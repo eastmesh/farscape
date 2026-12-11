@@ -5,6 +5,9 @@
 //! latest release's `build.json`; installing downloads this platform's archive with the `curl` and unpacks it with
 //! the `tar` that Linux, macOS and Windows 10 and later include, checks its SHA-256, puts the new program in place
 //! of the running one (keeping the old one beside it as `.previous`) and restarts.
+//!
+//! A copy installed on Linux from a git clone with `scripts/install.sh` updates the way it was installed instead
+//! (see `SourceInstall`): from main, built from source by the update worker the install put beside it.
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -77,15 +80,77 @@ pub fn install_path() -> Option<PathBuf> {
     else { var("HOME").map(|h| h.join(".local/libexec/meshcore-web")) }
 }
 
+/// Whether two paths are the same file.
+fn same_file(a: Option<&Path>, b: Option<&Path>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b),
+        _ => false,
+    }
+}
+
+/// What to do on Linux when a copy from a git clone has lost its update records.
+const SOURCE_HINT: &str = " If you installed it from a git clone, run scripts/update.sh there once to turn updates back on.";
+
 /// Why this copy can't update itself, if it can't.
 pub fn unsupported_reason(suffix: Option<&str>, exe: Option<&Path>, install: Option<&Path>) -> Option<String> {
-    if suffix.is_none() { return Some("There is no ready-built Farscape for this kind of computer, so it can’t update itself. Build it from source to update it.".into()); }
-    let same = match (exe, install) {
-        (Some(e), Some(i)) => e.canonicalize().ok().zip(i.canonicalize().ok()).is_some_and(|(a, b)| a == b),
-        _ => false,
-    };
-    if !same { return Some("This copy of Farscape wasn’t installed with its installer, so it can’t update itself. Install it as INSTALL.md describes to get updates here.".into()); }
+    let hint = if cfg!(target_os = "linux") { SOURCE_HINT } else { "" };
+    if suffix.is_none() { return Some(format!("There is no ready-built Farscape for this kind of computer, so it can’t update itself from downloads. Build it from source to update it.{hint}")); }
+    if !same_file(exe, install) { return Some(format!("This copy of Farscape wasn’t installed with its installer, so it can’t update itself. Install it as INSTALL.md describes to get updates here.{hint}")); }
     None
+}
+
+/// A copy installed on Linux from a git clone with `scripts/install.sh`. It updates from main, as it always has:
+/// the update worker the install put beside it (`scripts/update-worker.py`) fetches main, and `scripts/update.sh`
+/// in the clone builds it, installs it and restarts the service. The worker runs in a systemd unit of its own, so
+/// it carries on while the service restarts, and leaves how it went in `update-status.json`.
+struct SourceInstall { config: PathBuf, worker: PathBuf }
+
+/// The systemd unit the worker runs in.
+const WORKER_UNIT: &str = "meshcore-web-update";
+
+impl SourceInstall {
+    /// The install's records, if this copy is the one `scripts/install.sh` installed from a clone.
+    fn find(exe: Option<&Path>) -> Option<SourceInstall> {
+        if !cfg!(target_os = "linux") { return None; }
+        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute())?;
+        let source = SourceInstall { config: home.join(".config/meshcore-timeline"), worker: home.join(".local/libexec/meshcore-update-worker.py") };
+        let recorded = source.config.join("checkout").is_file() && source.config.join("installed-commit").is_file() && source.worker.is_file();
+        (recorded && same_file(exe, install_path().as_deref())).then_some(source)
+    }
+
+    /// What Settings → Updates shows, from what the worker last wrote. `worker_running` says whether it still is.
+    fn status(&self, running: &Build, run: u64, worker_running: impl Fn() -> bool) -> Value {
+        let installed = std::fs::read_to_string(self.config.join("installed-commit")).unwrap_or_default().trim().to_string();
+        let saved: Value = std::fs::read(self.config.join("update-status.json")).ok().filter(|b| b.len() < 1 << 20)
+            .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+        let mut state = saved["state"].as_str().filter(|s| ["checking", "installing", "ready", "error"].contains(s)).unwrap_or("idle");
+        let mut message = saved["message"].as_str().unwrap_or("Check for updates.").to_string();
+        if matches!(state, "checking" | "installing") && !worker_running() {
+            state = "error";
+            message = "The update stopped before it finished; try again. journalctl --user -u meshcore-web-update says why.".into();
+        }
+        let latest = saved["latest"].as_str().filter(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
+        let available = state == "ready" && latest.is_some_and(|l| !installed.is_empty() && l != installed);
+        json!({"state":state,"message":message,"installed":running.display(),"installedCommit":installed,
+            "latest":latest.map(|l| format!("main · {}", &l[..7])),"latestCommit":latest,
+            "available":available,"changes":saved["changes"].as_array().cloned().unwrap_or_default(),"changesFrom":saved["changesFrom"],
+            "busy":matches!(state, "checking" | "installing"),"run":run,"from":"git"})
+    }
+
+    /// Start the worker on `op` ("check-update" or "install-update").
+    fn start(&self, op: &str) -> Result<(), &'static str> {
+        let unit = format!("--unit={WORKER_UNIT}");
+        let output = Command::new("systemd-run").args(["--user", "--collect", &unit, "--property=Type=exec", "--"])
+            .arg("/usr/bin/python3").arg(&self.worker).arg(op).output().map_err(|_| "Couldn’t start the update: systemd-run is needed")?;
+        if !output.status.success() { return Err("Couldn’t start the update (another update may be running)"); }
+        Ok(())
+    }
+}
+
+/// Whether the update worker is still at work.
+fn worker_running() -> bool {
+    Command::new("systemctl").args(["--user", "is-active", &format!("{WORKER_UNIT}.service")]).output()
+        .is_ok_and(|o| o.status.success() || String::from_utf8_lossy(&o.stdout).trim() == "activating")
 }
 
 struct Inner {
@@ -105,14 +170,19 @@ pub struct Updater {
     file: PathBuf,
     exe: Option<PathBuf>,
     unsupported: Option<String>,
+    /// Set for a copy installed from a git clone, which updates from source instead of from downloads.
+    source: Option<SourceInstall>,
 }
 
 impl Updater {
     /// Picks up where the last run left off: the last check and the changes it found.
     pub fn load(file: PathBuf) -> Arc<Updater> {
         let exe = std::env::current_exe().ok();
-        let unsupported = unsupported_reason(platform_suffix(), exe.as_deref(), install_path().as_deref());
-        Arc::new(Self::with(file, exe, unsupported, &installed()))
+        let source = SourceInstall::find(exe.as_deref());
+        let unsupported = if source.is_some() { None } else { unsupported_reason(platform_suffix(), exe.as_deref(), install_path().as_deref()) };
+        let mut updater = Self::with(file, exe, unsupported, &installed());
+        updater.source = source;
+        Arc::new(updater)
     }
 
     fn with(file: PathBuf, exe: Option<PathBuf>, unsupported: Option<String>, running: &Build) -> Updater {
@@ -127,7 +197,7 @@ impl Updater {
             (Some("ready"), Some(_)) => ("ready", saved["message"].as_str().unwrap_or("").to_string()),
             _ => ("idle", "Check for updates.".to_string()),
         };
-        let updater = Updater { inner: Mutex::new(Inner { state, message, latest, changes, changes_from, busy: false, run: 0 }), file, exe, unsupported };
+        let updater = Updater { inner: Mutex::new(Inner { state, message, latest, changes, changes_from, busy: false, run: 0 }), file, exe, unsupported, source: None };
         updater.save(&updater.inner.lock().unwrap());
         updater
     }
@@ -141,7 +211,22 @@ impl Updater {
     }
 
     /// What Settings → Updates shows.
-    pub fn status(&self) -> Value { self.status_for(&installed()) }
+    pub fn status(&self) -> Value {
+        match &self.source {
+            Some(source) => source.status(&installed(), self.inner.lock().unwrap().run, worker_running),
+            None => self.status_for(&installed()),
+        }
+    }
+
+    /// For a copy from a git clone: hand `op` to the update worker.
+    fn start_worker(&self, source: &SourceInstall, op: &str) -> Result<(), &'static str> {
+        if matches!(source.status(&installed(), 0, worker_running)["busy"].as_bool(), Some(true)) {
+            return Err("An update check or install is already running");
+        }
+        source.start(op)?;
+        self.inner.lock().unwrap().run += 1;
+        Ok(())
+    }
 
     fn status_for(&self, running: &Build) -> Value {
         let inner = self.inner.lock().unwrap();
@@ -169,6 +254,7 @@ impl Updater {
     }
 
     pub fn check(self: &Arc<Self>) -> Result<(), &'static str> {
+        if let Some(source) = &self.source { return self.start_worker(source, "check-update"); }
         self.begin("checking", "Checking for updates…".into())?;
         let this = Arc::clone(self);
         std::thread::spawn(move || {
@@ -193,6 +279,7 @@ impl Updater {
     }
 
     pub fn install(self: &Arc<Self>) -> Result<(), &'static str> {
+        if let Some(source) = &self.source { return self.start_worker(source, "install-update"); }
         {
             let inner = self.inner.lock().unwrap();
             if !inner.latest.as_ref().is_some_and(|l| l.newer_than(&installed())) { return Err("There is no update to install; check for updates first"); }
@@ -528,6 +615,41 @@ mod tests {
         let status = updater.status_for(&running);
         assert_eq!((status["state"].clone(), status["message"].clone(), status["available"].clone()), (json!("unsupported"), json!("not installed"), json!(false)));
         assert!(updater.check().is_err() && updater.install().is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_copy_from_a_git_clone_shows_what_its_worker_found() {
+        let dir = temp("source");
+        let source = SourceInstall { config: dir.clone(), worker: dir.join("update-worker.py") };
+        let (old, new) = ("a".repeat(40), "b".repeat(40));
+        std::fs::write(dir.join("installed-commit"), format!("{old}\n")).unwrap();
+        let running = build('a', 100, "source build");
+        let idle = source.status(&running, 0, || false);
+        assert_eq!((idle["state"].clone(), idle["available"].clone(), idle["from"].clone()), (json!("idle"), json!(false), json!("git")));
+        let write = |status: Value| std::fs::write(dir.join("update-status.json"), status.to_string()).unwrap();
+        write(json!({"state":"ready","message":"Update available","latest":new,"changes":[{"title":"2026-12-11","items":["New"]}],"changesFrom":old}));
+        let ready = source.status(&running, 3, || false);
+        assert_eq!((ready["available"].clone(), ready["latest"].clone(), ready["latestCommit"].clone(), ready["run"].clone()), (json!(true), json!("main · bbbbbbb"), json!(new), json!(3)));
+        assert_eq!((ready["installedCommit"].clone(), ready["changesFrom"].clone(), ready["changes"][0]["items"][0].clone()), (json!(old), json!(old), json!("New")));
+        write(json!({"state":"installing","message":"Building and restarting the service","latest":new}));
+        let busy = source.status(&running, 0, || true);
+        assert_eq!((busy["state"].clone(), busy["busy"].clone(), busy["available"].clone()), (json!("installing"), json!(true), json!(false)));
+        let stopped = source.status(&running, 0, || false);
+        assert_eq!((stopped["state"].clone(), stopped["busy"].clone()), (json!("error"), json!(false)), "the worker stopped without saying how it went");
+        std::fs::write(dir.join("installed-commit"), format!("{new}\n")).unwrap();
+        write(json!({"state":"ready","message":"Update installed successfully","latest":new}));
+        assert_eq!(source.status(&running, 0, || false)["available"], json!(false), "installed now");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_copy_is_from_a_git_clone_only_with_its_records_and_at_the_installed_place() {
+        assert!(SourceInstall::find(None).is_none());
+        let dir = temp("not-installed");
+        let exe = dir.join("farscape");
+        std::fs::write(&exe, "").unwrap();
+        assert!(SourceInstall::find(Some(&exe)).is_none(), "a build run from elsewhere is left alone");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

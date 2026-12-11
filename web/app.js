@@ -4494,7 +4494,10 @@ function transport() {
   if (type!=='tcp') devices().catch(()=>{});
 }
 // Updates controller
-let updateBusy=false, updateAvailable=false, updateRestarting=false;
+let updateBusy=false, updateAvailable=false, updateRestarting=false, updateFromGit=false;
+// A copy installed from a git clone updates from main, built on the computer; the installers' copies from releases.
+const UPDATE_HELP={git:'This copy was installed from a git clone, so updates come from EastMesh main: Farscape fetches it, builds it on this computer, tests it and restarts. A build takes a few minutes.',
+  release:'Updates are new releases of Farscape, downloaded ready-built and checked before they are installed.'};
 let updateLastStatus=null, updateStarting=null;
 const updateStatusKey=data=>JSON.stringify([data.state,data.message,data.installed,data.latest,data.available,data.run]);
 async function updatePoll() {
@@ -4511,6 +4514,8 @@ async function updatePoll() {
        (updateStarting.previous===null || key===updateStarting.previous)) return;
     updateStarting=null;updateLastStatus=key;
     updateAvailable=data.available===true;
+    updateFromGit=data.from==='git';
+    $('updateHelp').textContent=UPDATE_HELP[updateFromGit?'git':'release'];
     updateRestarting=busy && ['installing','restarting'].includes(String(data.state).toLowerCase());
     $('updateInstalled').textContent=data.installed || 'Unknown';
     $('updateLatest').textContent=data.latest || 'Not checked yet';
@@ -4545,7 +4550,7 @@ async function updateAction(op) {
   if(op==='install-update' && (!updateAvailable || !confirm('Install this update? Farscape will restart and the radio will disconnect for a moment. Your messages and settings are kept.')))return;
   updateBusy=true;$('updateCheck').disabled=true;$('updateInstall').disabled=true;
   if(op==='install-update')updateRestarting=true;
-  $('updateStatus').textContent=op==='install-update'?'Downloading the update…':'Checking for updates…';
+  $('updateStatus').textContent=op==='install-update'?(updateFromGit?'Starting the update…':'Downloading the update…'):'Checking for updates…';
   try {
     const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op})});
     const result=await response.json();

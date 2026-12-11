@@ -12,7 +12,7 @@ test('updates settings are accessible without a companion',()=>{
 test('checking and installing use explicit actions and confirmation',async()=>{
  const start=app.indexOf('// Updates controller'); const end=app.indexOf('// End updates controller');
  assert.ok(start>=0 && end>start,'updates controller exists');
- const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList','updateHelp'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
  const requests=[];let confirmed=false;
  const ctx={$:id=>elements[id],confirm:()=>confirmed,fetch:async(url,opts)=>{requests.push([url,opts]);return {ok:true,json:async()=>url==='/api/update'?{state:'idle',message:'Ready',installed:'1',latest:'2',available:true}:{}};},setInterval:()=>0};
  runInNewContext(app.slice(start,end),ctx);
@@ -28,7 +28,7 @@ test('checking and installing use explicit actions and confirmation',async()=>{
 
 test('polling reports progress, loss during restart, and recovery',async()=>{
  const source=app.slice(app.indexOf('// Updates controller'),app.indexOf('// End updates controller'));
- const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList','updateHelp'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
  let tick,mode='progress';
  const ctx={$:id=>elements[id],confirm:()=>true,setInterval:fn=>{tick=fn;},fetch:async()=>{
   if(mode==='offline')throw Error('network down');
@@ -41,7 +41,7 @@ test('polling reports progress, loss during restart, and recovery',async()=>{
 });
 test('unavailable status and rejected requests remain visible',async()=>{
  const source=app.slice(app.indexOf('// Updates controller'),app.indexOf('// End updates controller'));
- const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList','updateHelp'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
  let reject=false;
  const ctx={$:id=>elements[id],confirm:()=>true,setInterval:()=>{},fetch:async()=>reject?{ok:false,json:async()=>({error:'permission denied'})}:{ok:false,status:404}};
  runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);assert.match(elements.updateStatus.textContent,/can’t update itself/);assert.equal(elements.updateInstall.disabled,true);
@@ -51,7 +51,7 @@ test('unavailable status and rejected requests remain visible',async()=>{
 
 test('accepted action ignores stale ready status until progress or a bounded recovery',async()=>{
  const source=app.slice(app.indexOf('// Updates controller'),app.indexOf('// End updates controller'));
- const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList','updateHelp'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
  let now=0, status={state:'idle',message:'Ready',installed:'1',latest:'2',available:true};
  const ctx={$:id=>elements[id],confirm:()=>true,Date:{now:()=>now},setInterval:()=>{},fetch:async(url)=>({ok:true,json:async()=>url==='/api/update'?status:{}})};
  runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);
@@ -64,7 +64,7 @@ test('accepted action ignores stale ready status until progress or a bounded rec
 });
 test('the Updates page lists the changelog entries between the installed and newest versions',async()=>{
  const start=app.indexOf('// Updates controller'),end=app.indexOf('// End updates controller');
- const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,hidden:true,replaceChildren(...c){this.children=c;}}]));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList','updateHelp'].map(id=>[id,{dataset:{page:'updates'},open:true,hidden:true,replaceChildren(...c){this.children=c;}}]));
  const node=tag=>({tag,textContent:'',children:[],append(...c){this.children.push(...c);}});
  let status={state:'ready',message:'Update available',installed:'1',installedCommit:'c1',latest:'2',available:true,changesFrom:'c1',changes:[{title:'2026-12-07',items:['Newest <b>thing</b>.','Another.']},{title:'2026-12-06',items:['Older.']}]};
  const ctx={$:id=>elements[id],document:{createElement:node},confirm:()=>true,setInterval:()=>0,fetch:async()=>({ok:true,json:async()=>status})};
@@ -81,11 +81,29 @@ test('the Updates page lists the changelog entries between the installed and new
 
 test('the status shows the message alone, and checking is off where updates are unsupported',async()=>{
  const source=app.slice(app.indexOf('// Updates controller'),app.indexOf('// End updates controller'));
- const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList','updateHelp'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
  let status={state:'ready',message:'Farscape is up to date.',installed:'v0.9.6',installedCommit:'a',latest:'v0.9.6',available:false};
  const ctx={$:id=>elements[id],confirm:()=>true,setInterval:()=>0,fetch:async url=>({ok:true,json:async()=>url==='/api/update'?status:{}})};
  runInNewContext(source,ctx);await runInNewContext('updatePoll()',ctx);
  assert.equal(elements.updateStatus.textContent,'Farscape is up to date.');assert.equal(elements.updateCheck.disabled,false);
  status={state:'unsupported',message:'This copy of Farscape wasn’t installed with its installer',installed:'source build',available:false};await runInNewContext('updatePoll()',ctx);
  assert.equal(elements.updateCheck.disabled,true);assert.equal(elements.updateLatest.textContent,'Not checked yet');
+});
+
+test('a copy installed from a git clone says its updates are built from main',async()=>{
+ const source=app.slice(app.indexOf('// Updates controller'),app.indexOf('// End updates controller'));
+ const elements=Object.fromEntries(['updateStatus','updateInstalled','updateLatest','updateCheck','updateInstall','radio','updateChanges','updateChangesTitle','updateChangesList','updateHelp'].map(id=>[id,{dataset:{page:'updates'},open:true,replaceChildren(...c){this.children=c;}}]));
+ let from='git';
+ const ctx={$:id=>elements[id],confirm:()=>true,setInterval:()=>0,fetch:async url=>({ok:true,json:async()=>url==='/api/update'?{state:'ready',message:'Update available',installed:'source build · aaaaaaa',latest:'main · bbbbbbb',available:true,from}:{}})};
+ runInNewContext(source,ctx);
+ await runInNewContext('updatePoll()',ctx);
+ assert.match(elements.updateHelp.textContent,/installed from a git clone, so updates come from EastMesh main/);
+ assert.equal(elements.updateLatest.textContent,'main · bbbbbbb');
+ // The click reads the status line before its own poll replaces it.
+ let shown='';Object.defineProperty(elements.updateStatus,'textContent',{set(v){if(!shown)shown=v;},get(){return shown;},configurable:true});
+ await elements.updateInstall.onclick();
+ assert.equal(shown,'Starting the update…');
+ from=undefined;delete elements.updateStatus.textContent;
+ runInNewContext('updateStarting=null',ctx);await runInNewContext('updatePoll()',ctx);
+ assert.match(elements.updateHelp.textContent,/downloaded ready-built/);
 });

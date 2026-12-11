@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-11
 
+- Farscape installed on Linux from a git clone (with `scripts/install.sh`) updates from Settings → Updates again, as it did before: it checks EastMesh main, lists what changed, then fetches, builds, tests and installs it in the clone. Copies installed with the release installers still update from releases. A git-clone copy on 0.9.5 or older updates to this version from Settings → Updates as usual. If yours says it wasn't installed with its installer (an update attempt since the program was renamed can cause this), run `scripts/update.sh` in the clone once.
 - Saving a setting on the Radio or Advanced settings pages now tells you whether the radio took it: **Saved.** once the radio confirms, or why it wasn't saved (the radio refused it, didn't answer, or disconnected). Before, it always said "Request queued; waiting for device readback" and never changed. Once saved, the fields show the values read back from the radio.
 
 ## 2026-12-10
