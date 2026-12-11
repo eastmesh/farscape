@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-11
+
+- Saving a setting on the Radio or Advanced settings pages now tells you whether the radio took it: **Saved.** once the radio confirms, or why it wasn't saved (the radio refused it, didn't answer, or disconnected). Before, it always said "Request queued; waiting for device readback" and never changed. Once saved, the fields show the values read back from the radio.
+
 ## 2026-12-10
 
 - Repeaters are listed at the bottom of Chat's side panel. Choosing one opens a panel to log in and look after it: its status, sensors, owner and clock; a five-step Setup for its name, location, passwords, radio and adverts, with buttons to copy your companion's location and radio settings; its neighbours and who has access; and a console to send any repeater command. Only the settings you change are sent, and each is read back to show whether it took. A banner warns while it still has the default admin password, and **Remember it on this Farscape** logs in by itself next time.

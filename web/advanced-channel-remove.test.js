@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const source=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
 
 test('advanced channels offer removal from the radio behind a confirmation box',()=>{
-  assert.match(source,/button\(row,'Remove from radio',async\(\)=>\{const answer=await confirmRemoval\(\{title:`Remove \$\{name\}\?`,[^]*?history:'Also delete its message history from Farscape'\}\);if\(answer\) await queue\('channel',\{slot,remove:true,confirm:'REMOVE',clearHistory:answer\.clearHistory\}\)/);
+  assert.match(source,/button\(row,'Remove from radio',async\(\)=>\{const answer=await confirmRemoval\(\{title:`Remove \$\{name\}\?`,[^]*?history:'Also delete its message history from Farscape'\}\);if\(answer\) await queue\('channel',\{slot,remove:true,confirm:'REMOVE',clearHistory:answer\.clearHistory\},'Removed\.'\)/);
 });
 
 test('the track settings dialog removes any chat type from the radio after a confirmation box',()=>{

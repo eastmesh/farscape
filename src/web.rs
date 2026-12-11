@@ -1,4 +1,4 @@
-use crate::{app::{App, ChatKey, Conn}, radio::{kind, protocol::{channel_text_limit, MAX_ROOM_POST_BYTES, MAX_TEXT_BYTES}, transport::{self, Target, Scanner}}};
+use crate::{app::{App, ChatKey, Conn, Outcome}, radio::{kind, protocol::{channel_text_limit, MAX_ROOM_POST_BYTES, MAX_TEXT_BYTES}, transport::{self, Target, Scanner}}};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io::Read, net::SocketAddr, sync::Arc, time::Duration};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -209,6 +209,17 @@ fn radio_setting(freq_khz: u32, bw_hz: u32, sf: u8, cr: u8) -> String {
 }
 
 /// The repeater admin page: one repeater, what Farscape has read from it, its console and the login.
+/// How each change asked for went: "waiting", "done", or "failed" with the reason. A change too old to remember is
+/// left out.
+fn changes_json(app: &App, ids: &[u64]) -> Value {
+    let list: Vec<Value> = app.changes.iter().filter(|c| ids.contains(&c.id)).map(|c| match &c.outcome {
+        Outcome::Waiting => json!({"id":c.id,"label":c.label,"state":"waiting"}),
+        Outcome::Done => json!({"id":c.id,"label":c.label,"state":"done"}),
+        Outcome::Failed(why) => json!({"id":c.id,"label":c.label,"state":"failed","error":why}),
+    }).collect();
+    json!({"changes":list})
+}
+
 fn repeater_json(app: &App, pk: &[u8; 32], remembered: bool) -> Value {
     use crate::repeater::{role_name, shown_command, LineKind};
     let contact = app.contact(pk);
@@ -718,6 +729,11 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     repeater_json(&app, &pk, remembered)
                 }
                 "/api/log" => json!({"log":app.log.iter().map(|(at,text)|json!([at,text])).collect::<Vec<_>>()}),
+                "/api/changes" => {
+                    let query = req.url().split_once('?').map_or("", |(_, q)| q);
+                    let ids: Vec<u64> = query.split('&').find_map(|p| p.strip_prefix("ids=")).unwrap_or("").split(',').filter_map(|n| n.parse().ok()).take(64).collect();
+                    changes_json(&app, &ids)
+                }
                 "/api/devices" => json!({"serial":transport::serial::list_ports(),"ble":scan.as_ref().map(|s| s.found().iter().map(|f| json!([f.id,f.name])).collect::<Vec<_>>()),"scanError":scan.as_ref().and_then(Scanner::error)}),
                 _ => { reply(req,404,json!({"error":"Not found"})); continue; }
             };
@@ -781,6 +797,8 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             req.as_reader().take(MAX_ACTION_BYTES as u64).read_to_end(&mut body).ok().and_then(|_| serde_json::from_slice::<Value>(&body).ok()).unwrap_or(Value::Null)
         };
         let text = |k: &str| value[k].as_str().unwrap_or("");
+        // Changes asked of the radio by this action are numbered from here: the page asks how each went.
+        let first_change = app.next_change_id();
         let result = match text("op") {
             "check-update" => updater.check(),
             "install-update" => updater.install(),
@@ -1109,7 +1127,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             continue;
         }
-        if let Err(e)=result {reply(req,400,json!({"error":e}));} else {reply(req,202,json!({"accepted":true}));}
+        if let Err(e)=result {reply(req,400,json!({"error":e}));} else {reply(req,202,json!({"accepted":true,"changes":app.changes_since(first_change)}));}
     }
 }
 
@@ -1127,6 +1145,20 @@ mod tests {
         assert_eq!(removed, [("Sam".to_string(), "companion".to_string(), "you".to_string()), ("Hut".to_string(), "room".to_string(), "radio".to_string())]);
         assert_eq!(history_kind(&app, &[1; 32]), "room", "a dropped room keeps its kind");
         assert_eq!(history_kind(&app, &[9; 32]), "dm");
+    }
+
+    #[test]
+    fn changes_are_reported_by_number() {
+        use crate::app::Change;
+        let mut app = crate::app::tests::test_app();
+        app.changes.extend([
+            Change { id: 4, label: "Tuning".into(), outcome: Outcome::Done },
+            Change { id: 5, label: "Region".into(), outcome: Outcome::Failed("the radio refused it (unsupported command)".into()) },
+            Change { id: 6, label: "Name".into(), outcome: Outcome::Waiting },
+        ]);
+        assert_eq!(changes_json(&app, &[5, 6, 9]), json!({"changes":[
+            {"id":5,"label":"Region","state":"failed","error":"the radio refused it (unsupported command)"},
+            {"id":6,"label":"Name","state":"waiting"}]}), "one no longer remembered is left out");
     }
 
     #[test]

@@ -117,6 +117,7 @@ def send(frame):
     write_out(b'>' + struct.pack('<H', len(frame)) + frame)
 
 buf = b''
+TUNING = [0, 1000]  # receive delay and airtime factor, x1000
 pending = []  # (time, frame)
 def later(dt, f): pending.append((time.time() + dt, f))
 
@@ -186,8 +187,10 @@ def handle(f):
         send(bytes([25, 0x03, 3]))
     elif c == 58:
         send(bytes([0]))
+    elif c == 21:  # tuning: kept, so reading it back shows the change
+        TUNING[:] = struct.unpack('<II', f[1:9]); send(bytes([0]))
     elif c == 43:
-        send(bytes([23]) + struct.pack('<II', 0, 1000))
+        send(bytes([23]) + struct.pack('<II', *TUNING))
     elif c == 64:
         send(bytes([28]))
     elif c == 40:

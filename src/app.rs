@@ -107,6 +107,28 @@ pub enum Conn {
     Connected,
 }
 
+/// A change asked of the radio, and whether it took.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub id: u64,
+    /// What changed, as the log names it ("Tuning", "Channel 'Hike'").
+    pub label: String,
+    pub outcome: Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// Sent, or waiting its turn, with no answer yet.
+    Waiting,
+    /// The radio said it was done.
+    Done,
+    /// It did not take, and why.
+    Failed(String),
+}
+
+/// How many changes are remembered: enough for every page that may still be waiting on one.
+const CHANGES_KEPT: usize = 64;
+
 /// What a request is for, beyond what the request itself says. It comes back with the answer.
 #[derive(Debug)]
 enum Purpose {
@@ -116,10 +138,11 @@ enum Purpose {
     Quiet,
     /// Reading the device again after a change: only its record is replaced.
     Refresh,
-    /// A change the user made, by name: "{name}: done" once the radio accepts it.
-    Change(String),
-    /// A change to the node itself, by name: "{name}: saved", then the node's details are read again.
-    NodeChange(String),
+    /// A change the user made, by its entry in `App::changes`: "{label}: done" once the radio accepts it.
+    Change(u64),
+    /// A change to the node itself, by its entry in `App::changes`: "{label}: saved", then the node's details are
+    /// read again.
+    NodeChange(u64),
     /// One of our messages going out.
     Send(ChatKey, u64),
     /// Asking about a node the radio just heard: whether it saved it decides contact or heard-only.
@@ -193,6 +216,9 @@ pub struct App {
     /// Recent diagnostic notes with the time each was made (most recent last), for Settings → Advanced → Activity log.
     pub log: VecDeque<(u64, String)>,
     pub toasts: VecDeque<(String, Instant)>,
+    /// Changes asked of the radio, newest last, and how each went, so the page that asked can say whether it took.
+    pub changes: VecDeque<Change>,
+    next_change: u64,
     pub settings: Settings,
     /// Contacts whose direct messages are dropped.
     pub blocked_keys: Vec<[u8; 32]>,
@@ -257,6 +283,8 @@ impl App {
             attention: false,
             log: VecDeque::new(),
             toasts: VecDeque::new(),
+            changes: VecDeque::new(),
+            next_change: 0,
             settings: Settings::load(),
             blocked_keys: Vec::new(),
             blocked_names: Vec::new(),
@@ -300,6 +328,11 @@ impl App {
             if let Purpose::Send(key, id) = purpose {
                 self.set_status(key, id, Status::Failed);
             }
+        }
+        // Whatever was not answered by now never will be: the radio may or may not have it.
+        let waiting: Vec<u64> = self.changes.iter().filter(|c| c.outcome == Outcome::Waiting).map(|c| c.id).collect();
+        for id in waiting {
+            self.settle(id, Err("the radio disconnected before answering, so it may not have been saved"));
         }
     }
 
@@ -462,6 +495,7 @@ impl App {
                     (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
                     (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, "The companion did not answer".into()),
                     (_, Purpose::Command(pk)) => self.admin(pk).refused("the companion did not answer", now()),
+                    (_, Purpose::Change(id) | Purpose::NodeChange(id)) => self.settle(id, Err("the radio did not answer, so it may not have been saved")),
                     _ => {}
                 }
                 self.disconnect();
@@ -484,11 +518,11 @@ impl App {
             (Request::DeviceQuery, Purpose::Refresh, Reply::DeviceInfo(d)) => self.device = Some(d),
             (Request::DeviceQuery, _, Reply::DeviceInfo(d)) => self.on_device_info(d),
             (Request::AppStart, _, Reply::SelfInfo(me)) => self.on_self_info(me),
-            (_, Purpose::NodeChange(label), Reply::Ok) => {
-                self.toast(format!("{label}: saved"));
+            (_, Purpose::NodeChange(id), Reply::Ok) => {
+                self.settle(id, Ok("saved"));
                 self.ask(Request::AppStart, Purpose::Plain);
             }
-            (_, Purpose::Change(label), Reply::Ok) => self.toast(format!("{label}: done")),
+            (_, Purpose::Change(id), Reply::Ok) => self.settle(id, Ok("done")),
             (Request::RemoveContact(pk), Purpose::Removal(name), Reply::Ok) => {
                 self.mark_removed(pk, "you");
                 self.contacts.retain(|c| c.pubkey != pk);
@@ -577,6 +611,7 @@ impl App {
             (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
             (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, "The companion couldn't send the request".into()),
             (_, Purpose::Command(pk)) => self.admin(pk).refused("the companion couldn't send it", now()),
+            (_, Purpose::Change(id) | Purpose::NodeChange(id)) => self.settle(id, Err("the radio gave an answer Farscape doesn't understand")),
             (Request::Login { to, .. }, _) => {
                 let remote = self.remote(*to);
                 remote.busy = None;
@@ -618,7 +653,7 @@ impl App {
                 remote.login_deadline = None;
                 remote.login_error = Some(format!("Companion could not start login: {why}"));
             }
-            (_, Purpose::Change(label) | Purpose::NodeChange(label)) => self.toast(format!("{label}: {why}")),
+            (_, Purpose::Change(id) | Purpose::NodeChange(id)) => self.settle(id, Err(&format!("the radio refused it ({why})"))),
             (_, Purpose::Removal(name)) => self.toast(format!("Removing {name}: {why}")),
             (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, format!("The companion couldn't send the request: {why}")),
             (_, Purpose::Command(pk)) => self.admin(pk).refused(why, now()),
@@ -630,6 +665,9 @@ impl App {
     fn on_disabled(&mut self, request: Request, purpose: Purpose) {
         // A node the radio can't be asked about is simply listed as heard.
         let looking_up_node = matches!(purpose, Purpose::NewNode(_));
+        if let Purpose::Change(id) | Purpose::NodeChange(id) = purpose {
+            return self.settle(id, Err("that feature is turned off in the radio's firmware"));
+        }
         self.release(&request, purpose, "Room login is disabled in the radio firmware.");
         if !looking_up_node {
             self.toast("That feature is disabled in the radio firmware".into());
@@ -1036,7 +1074,8 @@ impl App {
 
     pub fn advert(&mut self, flood: bool) {
         let label = if flood { "Flood advert" } else { "Zero-hop advert" };
-        self.ask(Request::Advertise { flood }, Purpose::Change(label.into()));
+        let purpose = self.change(label);
+        self.ask(Request::Advertise { flood }, purpose);
     }
 
     pub fn login(&mut self, pk: [u8; 32], password: &str) {
@@ -1350,11 +1389,13 @@ impl App {
     // ------------------------------------------------------------ device settings
 
     pub fn save_autoadd(&mut self, config: u8, max_hops: u8) {
-        self.ask(Request::SetAutoAdd { config, max_hops }, Purpose::Change("Contact auto-add settings saved".into()));
+        let purpose = self.change("Contact auto-add settings");
+        self.ask(Request::SetAutoAdd { config, max_hops }, purpose);
         self.ask(Request::GetAutoAdd, Purpose::Plain);
     }
     pub fn save_tuning(&mut self, rx_delay_x1000: u32, airtime_x1000: u32) {
-        self.ask(Request::SetTuning { rx_delay: rx_delay_x1000, airtime: airtime_x1000 }, Purpose::Change("Tuning saved".into()));
+        let purpose = self.change("Tuning");
+        self.ask(Request::SetTuning { rx_delay: rx_delay_x1000, airtime: airtime_x1000 }, purpose);
         self.ask(Request::GetTuning, Purpose::Plain);
     }
     pub fn save_scope(&mut self, name: Option<&str>) {
@@ -1362,15 +1403,18 @@ impl App {
             let n = n.trim().trim_start_matches('#');
             (n.to_string(), util::hashtag_secret(&format!("#{n}")))
         });
-        self.ask(Request::SetFloodScope(scope), Purpose::Change("Region saved".into()));
+        let purpose = self.change("Region");
+        self.ask(Request::SetFloodScope(scope), purpose);
         self.ask(Request::GetFloodScope, Purpose::Plain);
     }
     pub fn save_custom_var(&mut self, name: &str, value: &str) {
-        self.ask(Request::SetCustomVar { name: name.to_string(), value: value.to_string() }, Purpose::Change(format!("{name} saved")));
+        let purpose = self.change(name);
+        self.ask(Request::SetCustomVar { name: name.to_string(), value: value.to_string() }, purpose);
         self.ask(Request::GetCustomVars, Purpose::Plain);
     }
     pub fn save_path_hash_mode(&mut self, mode: u8) {
-        self.ask(Request::SetPathHashMode(mode), Purpose::Change("Path hash size saved".into()));
+        let purpose = self.change("Path hash size");
+        self.ask(Request::SetPathHashMode(mode), purpose);
         self.ask(Request::DeviceQuery, Purpose::Refresh);
     }
     pub fn read_device_clock(&mut self) {
@@ -1383,7 +1427,8 @@ impl App {
         self.ask(Request::ExportPrivateKey, Purpose::Plain);
     }
     pub fn import_private_key(&mut self, key: [u8; 64]) {
-        self.ask(Request::ImportPrivateKey(key), Purpose::NodeChange("Private key".into()));
+        let purpose = self.node_change("Private key");
+        self.ask(Request::ImportPrivateKey(key), purpose);
         self.ask(Request::GetContacts, Purpose::Plain);
     }
     pub fn factory_reset(&mut self) {
@@ -1402,8 +1447,9 @@ impl App {
                 s.remember_name(&ChatKey::Channel(old.0), &old.1);
             }
         }
-        let label = if name.is_empty() { "Channel removed".to_string() } else { format!("Channel '{name}' saved") };
-        self.ask(Request::SetChannel { index: idx, name: name.to_string(), secret }, Purpose::Change(label));
+        let label = if name.is_empty() { format!("Removing the channel in slot {idx}") } else { format!("Channel '{name}'") };
+        let purpose = self.change(label);
+        self.ask(Request::SetChannel { index: idx, name: name.to_string(), secret }, purpose);
         self.ask(Request::GetChannel(idx), Purpose::Plain);
     }
 
@@ -1413,32 +1459,39 @@ impl App {
     }
 
     pub fn save_name(&mut self, name: &str) {
-        self.ask(Request::SetName(name.to_string()), Purpose::NodeChange("Name".into()));
+        let purpose = self.node_change("Name");
+        self.ask(Request::SetName(name.to_string()), purpose);
     }
     pub fn save_location(&mut self, lat: f64, lon: f64) {
-        self.ask(Request::SetLocation { lat, lon }, Purpose::NodeChange("Location".into()));
+        let purpose = self.node_change("Location");
+        self.ask(Request::SetLocation { lat, lon }, purpose);
     }
     pub fn save_radio(&mut self, freq_khz: u32, bw_hz: u32, sf: u8, cr: u8, repeat: Option<bool>) {
-        self.ask(Request::SetRadio { freq_khz, bw_hz, sf, cr, repeat }, Purpose::NodeChange("Radio parameters".into()));
+        let purpose = self.node_change("Radio parameters");
+        self.ask(Request::SetRadio { freq_khz, bw_hz, sf, cr, repeat }, purpose);
         if repeat.is_some() {
             self.ask(Request::DeviceQuery, Purpose::Refresh);
         }
     }
     pub fn save_tx_power(&mut self, dbm: i8) {
-        self.ask(Request::SetTxPower(dbm), Purpose::NodeChange("Transmit power".into()));
+        let purpose = self.node_change("Transmit power");
+        self.ask(Request::SetTxPower(dbm), purpose);
     }
     pub fn save_other(&mut self, manual_add: u8, telemetry: u8, loc_policy: u8, multi_acks: u8) {
-        self.ask(Request::SetPreferences { manual_add, telemetry, location_policy: loc_policy, multi_acks }, Purpose::NodeChange("Preferences".into()));
+        let purpose = self.node_change("Preferences");
+        self.ask(Request::SetPreferences { manual_add, telemetry, location_policy: loc_policy, multi_acks }, purpose);
     }
     pub fn save_pin(&mut self, pin: u32) {
-        self.ask(Request::SetPin(pin), Purpose::Change("BLE PIN (takes effect after reboot)".into()));
+        let purpose = self.change("BLE PIN (takes effect after reboot)");
+        self.ask(Request::SetPin(pin), purpose);
     }
     pub fn reboot(&mut self) {
         self.session.send_now(&Request::Reboot);
         self.toast("Reboot requested".into());
     }
     pub fn sync_clock(&mut self) {
-        self.ask(Request::SetDeviceTime(now() as u32), Purpose::Change("Clock sync".into()));
+        let purpose = self.change("Clock sync");
+        self.ask(Request::SetDeviceTime(now() as u32), purpose);
     }
     pub fn refresh_contacts(&mut self) {
         self.ask(Request::GetContacts, Purpose::Plain);
@@ -1466,7 +1519,8 @@ impl App {
     pub fn add_discovered(&mut self, pubkey: [u8; 32]) -> bool {
         let Some(c) = self.discovered.iter().find(|d| d.pubkey == pubkey).cloned() else { return false };
         let label = format!("Contact {} added", c.name);
-        self.ask(Request::SaveContact(c), Purpose::Change(label));
+        let purpose = self.change(label);
+        self.ask(Request::SaveContact(c), purpose);
         self.ask(Request::GetContact(pubkey), Purpose::Plain);
         true
     }
@@ -1481,7 +1535,8 @@ impl App {
         let Some(mut c) = self.contact(&pubkey).cloned() else { return false };
         c.flags = if favourite { c.flags | 1 } else { c.flags & !1 };
         let label = format!("{} {}", c.name, if favourite { "marked as a favourite" } else { "no longer a favourite" });
-        self.ask(Request::SaveContact(c), Purpose::Change(label));
+        let purpose = self.change(label);
+        self.ask(Request::SaveContact(c), purpose);
         self.ask(Request::GetContact(pubkey), Purpose::Plain);
         true
     }
@@ -1489,7 +1544,8 @@ impl App {
     /// Forget a contact's learned route, so the next message floods and finds a new one.
     pub fn reset_contact_path(&mut self, pubkey: [u8; 32]) -> bool {
         let Some(name) = self.contact(&pubkey).map(|c| c.name.clone()) else { return false };
-        self.ask(Request::ResetPath(pubkey), Purpose::Change(format!("Route to {name} reset")));
+        let purpose = self.change(format!("Route to {name} reset"));
+        self.ask(Request::ResetPath(pubkey), purpose);
         self.ask(Request::GetContact(pubkey), Purpose::Plain);
         true
     }
@@ -1500,7 +1556,8 @@ impl App {
     pub fn add_contact_card(&mut self, card: &ContactCard, raw: &[u8]) {
         if self.contact(&card.pubkey).is_none() {
             let c = Contact { lat: card.lat, lon: card.lon, ..Contact::new(card.pubkey, card.kind, &card.name) };
-            self.ask(Request::SaveContact(c), Purpose::Change(format!("Contact {} added", card.name)));
+            let purpose = self.change(format!("Contact {} added", card.name));
+            self.ask(Request::SaveContact(c), purpose);
         }
         self.ask(Request::ImportContact(raw.to_vec()), Purpose::Quiet);
         self.ask(Request::GetContact(card.pubkey), Purpose::Plain);
@@ -1508,7 +1565,8 @@ impl App {
 
     /// Add a contact to the radio from its public key, then read it back so it appears once stored.
     pub fn add_contact(&mut self, pubkey: [u8; 32], name: &str, kind: u8) {
-        self.ask(Request::SaveContact(Contact::new(pubkey, kind, name)), Purpose::Change(format!("Contact {name} added")));
+        let purpose = self.change(format!("Contact {name} added"));
+        self.ask(Request::SaveContact(Contact::new(pubkey, kind, name)), purpose);
         self.ask(Request::GetContact(pubkey), Purpose::Plain);
     }
 
@@ -1519,6 +1577,40 @@ impl App {
             self.log.pop_front();
         }
         self.log.push_back((now(), text));
+    }
+
+    /// Start keeping track of a change the radio is about to be asked for.
+    fn change(&mut self, label: impl Into<String>) -> Purpose {
+        Purpose::Change(self.new_change(label.into()))
+    }
+    /// A change to the node itself: its details are read again once the radio accepts it.
+    fn node_change(&mut self, label: impl Into<String>) -> Purpose {
+        Purpose::NodeChange(self.new_change(label.into()))
+    }
+    fn new_change(&mut self, label: String) -> u64 {
+        self.next_change += 1;
+        self.changes.push_back(Change { id: self.next_change, label, outcome: Outcome::Waiting });
+        while self.changes.len() > CHANGES_KEPT {
+            self.changes.pop_front();
+        }
+        self.next_change
+    }
+    /// The number the next change will get: the ones asked for after this are `changes_since` it.
+    pub fn next_change_id(&self) -> u64 {
+        self.next_change + 1
+    }
+    pub fn changes_since(&self, first: u64) -> Vec<u64> {
+        (first..=self.next_change).collect()
+    }
+    /// Record how a change went, in the log too.
+    fn settle(&mut self, id: u64, outcome: Result<&str, &str>) {
+        let Some(change) = self.changes.iter_mut().find(|c| c.id == id) else { return };
+        change.outcome = match outcome {
+            Ok(_) => Outcome::Done,
+            Err(why) => Outcome::Failed(why.to_string()),
+        };
+        let text = format!("{}: {}", change.label, outcome.unwrap_or_else(|why| why));
+        self.toast(text);
     }
 
     pub fn toast(&mut self, text: String) {
@@ -2451,6 +2543,73 @@ pub(crate) mod tests {
     }
 
     /// A connected app with the repeater `pk` on the radio and nothing waiting to go.
+    fn outcome(app: &App, id: u64) -> Option<Outcome> {
+        app.changes.iter().find(|c| c.id == id).map(|c| c.outcome.clone())
+    }
+
+    #[test]
+    fn each_change_says_whether_the_radio_took_it() {
+        let (mut app, sent) = connected_app();
+        let first = app.next_change_id();
+        app.save_tuning(500, 2000);
+        app.save_scope(Some("west"));
+        let ids = app.changes_since(first);
+        assert_eq!(ids.len(), 2, "one for each change, not for the read-backs");
+        assert_eq!(outcome(&app, ids[0]), Some(Outcome::Waiting));
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap()[0], 21);
+        app.receive(&[0]);
+        assert_eq!(outcome(&app, ids[0]), Some(Outcome::Done));
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap()[0], 43, "then it is read back");
+        app.receive(&[&[23u8][..], &500u32.to_le_bytes(), &2000u32.to_le_bytes()].concat());
+        assert_eq!(app.tuning, Some((500, 2000)));
+        app.pump();
+        sent.try_recv().unwrap();
+        app.receive(&[1, 1]);
+        assert_eq!(outcome(&app, ids[1]), Some(Outcome::Failed("the radio refused it (unsupported command)".into())));
+        assert!(app.log.iter().any(|(_, line)| line == "Tuning: done"), "and the log says so");
+        assert!(app.changes_since(app.next_change_id()).is_empty());
+    }
+
+    #[test]
+    fn a_node_change_is_read_back_once_saved() {
+        let (mut app, sent) = connected_app();
+        let first = app.next_change_id();
+        app.save_name("Hill Walker");
+        let id = app.changes_since(first)[0];
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap()[0], 8);
+        app.receive(&[0]);
+        assert_eq!(outcome(&app, id), Some(Outcome::Done));
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap()[0], 1, "the node's details are read again");
+    }
+
+    #[test]
+    fn changes_left_unanswered_fail_when_the_link_drops() {
+        let (mut app, sent) = connected_app();
+        let first = app.next_change_id();
+        app.save_tx_power(20);
+        app.save_pin(123456);
+        app.pump();
+        sent.try_recv().unwrap();
+        app.disconnect();
+        for id in app.changes_since(first) {
+            assert!(matches!(outcome(&app, id), Some(Outcome::Failed(why)) if why.contains("disconnected")), "sent or still queued");
+        }
+    }
+
+    #[test]
+    fn only_the_newest_changes_are_remembered() {
+        let mut app = test_app();
+        for _ in 0..CHANGES_KEPT + 5 {
+            app.save_pin(0);
+        }
+        assert_eq!(app.changes.len(), CHANGES_KEPT);
+        assert_eq!(app.changes.front().map(|c| c.id), Some(6));
+    }
+
     fn app_with_repeater(pk: [u8; 32]) -> (App, Receiver<Vec<u8>>) {
         let (mut app, sent) = connected_app();
         hear(&mut app, pk, kind::REPEATER, "Hilltop", &[0x5A], true);

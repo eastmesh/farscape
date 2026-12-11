@@ -4318,6 +4318,39 @@ async function action(op, fields={}) {
   const response = await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields})});
   const result = await response.json(); if (!response.ok) {const err=Error(result.error);err.serverRejected=true;throw err;} return result;
 }
+// The line under Settings that says how the last request went; `outcome` ('ok', 'waiting' or 'error') colours it.
+function radioStatus(text,outcome=''){
+  const line=$('radioError');line.textContent=text;
+  if(outcome)line.dataset.outcome=outcome;else delete line.dataset.outcome;
+}
+// The radio answers every change it is asked for. An action's reply numbers the changes it asked for, and
+// /api/changes says how each went, so the page can say whether it was saved instead of only that it was sent.
+// Resolves true when the radio took them all, false when it didn't, and null when there is nothing (more) to say.
+const CHANGE_POLL_MS=600, CHANGE_WAIT_MS=60000;
+let changeWatch=0;
+async function reportChanges(ids,show,{done='Saved.'}={}){
+  if(!Array.isArray(ids) || !ids.length)return null;
+  const watch=++changeWatch, until=Date.now()+CHANGE_WAIT_MS;
+  show('Sent to the radio; waiting for it to confirm…','waiting');
+  while(Date.now()<until){
+    await new Promise(resolve=>setTimeout(resolve,CHANGE_POLL_MS));
+    if(watch!==changeWatch)return null;
+    let list;
+    try{const response=await fetch('/api/changes?ids='+ids.join(','));if(!response.ok)continue;list=(await response.json()).changes;}catch{continue;}
+    // A newer request has the line now.
+    if(watch!==changeWatch)return null;
+    if(!Array.isArray(list) || !list.length){show('');return null;}
+    if(list.some(change=>change.state==='waiting'))continue;
+    const failed=list.filter(change=>change.state==='failed');
+    if(!failed.length){show(done,'ok');return true;}
+    // When only some failed, say which.
+    const reasons=failed.length<list.length?failed.map(change=>`${change.label} not saved: ${change.error}.`):[`Not saved: ${failed[0].error}.`];
+    show([...new Set(reasons)].join(' '),'error');
+    return false;
+  }
+  if(watch===changeWatch)show('The radio hasn’t answered yet. It may still save it: check the values here in a moment.','waiting');
+  return null;
+}
 let signature = '', refreshing = false;
 // The server answers 304 when the state is unchanged since the last poll, so keep that state
 // (and its signature) instead of downloading, parsing and re-serialising it every 1.5 s.
@@ -4404,7 +4437,7 @@ async function devices() {
   select.replaceChildren(...options.map(([id,name])=>{const o=element('option',name||id);o.value=id;return o;}));
   if (known && !current) select.value=known.endpoint;
   else if (options.some(([id])=>id===current)) select.value=current;
-  if(kind==='ble' && list.scanError) $('radioError').textContent=list.scanError;
+  if(kind==='ble' && list.scanError) radioStatus(list.scanError,'error');
 }
 // Settings → Connection opens with what the service is connected to: the companion, how it is reached, its hardware,
 // radio and battery while connected, and otherwise why it is not and whether it will reconnect by itself.
@@ -5759,15 +5792,25 @@ window.addEventListener('storage',refreshConversationPreferences);
 window.addEventListener('beforeunload',()=>{if(profileReloading)return;persistTrackOrder();try{localStorage.setItem(TRACK_COLOR_STORAGE,JSON.stringify(trackColorOverrides));}catch{}});
 $('settingsClose').onclick=()=> $('radio').close();
 $('radioButton').onclick=()=>{ for (const el of $('radio').querySelectorAll('[data-edited]')) delete el.dataset.edited; $('radio').showModal(); prefillConnectionForm(lastState?.link); transport(); refresh(); selectSettingsPage($('radio').dataset.page && !hardwareSettingsPage($('radio').dataset.page)?$('radio').dataset.page:(radioReady?($('radio').dataset.page||'radio'):'connection')); };
-function command(id,op,fields=()=>({})) {
-  $(id).onclick=async()=>{try{await action(op,fields());$('radioError').textContent='Request queued';await refresh();}catch(err){$('radioError').textContent=err.message;}};
+// A Radio page button. When its request changes the radio, the line under Settings says whether the radio took it, and
+// the fields it saved then show what the radio reads back instead of what was typed.
+function command(id,op,fields=()=>({}),{done='Saved.',saves=[]}={}) {
+  $(id).onclick=async()=>{
+    try{
+      radioStatus('');
+      const result=await action(op,fields());
+      refresh();
+      if(!result.changes?.length){radioStatus('Request queued');return;}
+      if(await reportChanges(result.changes,radioStatus,{done})){for(const field of saves)delete $(field).dataset.edited;refresh();}
+    }catch(err){radioStatus(err.message,'error');}
+  };
 }
 command('connect','connect',()=>({transport:$('transport').value,endpoint:$('transport').value==='tcp'?$('endpoint').value.trim():$('devices').value,pin:Number($('pin').value)}));
-command('disconnect','disconnect'); command('forget','forget'); command('scan','scan'); command('syncClock','clock'); command('advert','advert'); command('floodAdvert','advert',()=>({flood:true})); command('saveName','name',()=>({name:$('nodeName').value}));
+command('disconnect','disconnect'); command('forget','forget'); command('scan','scan'); command('syncClock','clock',undefined,{done:'Clock set.'}); command('advert','advert',undefined,{done:'Advert sent.'}); command('floodAdvert','advert',()=>({flood:true}),{done:'Advert sent.'}); command('saveName','name',()=>({name:$('nodeName').value}),{saves:['nodeName']});
 for (const id of ['nodeName','frequency','bandwidth','sf','cr','power','lat','lon','repeat']) $(id).addEventListener('input',()=>$(id).dataset.edited='1');
-command('saveRf','rf',()=>({frequency:Math.round($('frequency').valueAsNumber*1000),bandwidth:Math.round($('bandwidth').valueAsNumber*1000),sf:$('sf').valueAsNumber,cr:$('cr').valueAsNumber,power:$('power').valueAsNumber,repeat:$('repeat').checked}));
-command('saveLocation','location',()=>({lat:$('lat').valueAsNumber,lon:$('lon').valueAsNumber}));
-command('savePin','pin',()=>({pin:/^(0|[1-9]\d{5})$/.test($('newPin').value) ? Number($('newPin').value) : null}));
+command('saveRf','rf',()=>({frequency:Math.round($('frequency').valueAsNumber*1000),bandwidth:Math.round($('bandwidth').valueAsNumber*1000),sf:$('sf').valueAsNumber,cr:$('cr').valueAsNumber,power:$('power').valueAsNumber,repeat:$('repeat').checked}),{saves:['frequency','bandwidth','sf','cr','power','repeat']});
+command('saveLocation','location',()=>({lat:$('lat').valueAsNumber,lon:$('lon').valueAsNumber}),{saves:['lat','lon']});
+command('savePin','pin',()=>({pin:/^(0|[1-9]\d{5})$/.test($('newPin').value) ? Number($('newPin').value) : null}),{done:'Saved. The new PIN is used once the radio restarts.'});
 command('readClock','read-clock'); command('refreshContacts','refresh-contacts');
 refresh(); setInterval(()=>{refresh();if($('radio').open && $('transport').value!=='tcp')devices().catch(()=>{});},1500);
 
@@ -5797,11 +5840,23 @@ async function loadSettings() {
     l.append(input); parent.append(l); return input;
   };
   const button=(parent,label,fn)=>{const b=element('button',label);b.dataset.shortcutAction=JSON.stringify([parent.closest('[data-shortcut-scope]')?.dataset.shortcutScope||'advanced',label]); b.onclick=async()=>{
-    try { $('radioError').textContent=''; await fn(); } catch(e) { $('radioError').textContent=e.message; }
+    try { radioStatus(''); await fn(); } catch(e) { radioStatus(e.message,'error'); }
   }; parent.append(b);};
-  const queue=async(op,values)=>{await action(op,values); $('radioError').textContent='Request queued; waiting for device readback';};
+  // Resolves once the radio has answered: true if it took every change. Its read-back then replaces the panel,
+  // fields included, so it shows what the radio has rather than what was typed.
+  const queue=async(op,values,done)=>{
+    const result=await action(op,values);
+    if(!result.changes?.length){radioStatus('Request sent');return true;}
+    const saved=await reportChanges(result.changes,radioStatus,{done});
+    if(saved)settingsSignature='';
+    return saved;
+  };
   const ask=(phrase,label)=>window.prompt(`${label} Type ${phrase} to continue.`)===phrase;
-  const run=(parent,label,op,args)=>button(parent,label,async()=>{await queue(op,args());for(const input of parent.querySelectorAll('[data-edited]'))delete input.dataset.edited;});
+  const run=(parent,label,op,args)=>button(parent,label,async()=>{
+    // The fields are found again once it answers, as the panel may have been rebuilt meanwhile.
+    const scope=parent.closest('[data-shortcut-scope]')?.dataset.shortcutScope||'';
+    if(await queue(op,args()))for(const input of advanced.querySelectorAll('[data-edited]'))if((input.dataset.fieldKey||'').startsWith(scope+'\n'))delete input.dataset.edited;
+  });
   const dev=group('Device information and maintenance');
   dev.append(element('p',[cfg.model,cfg.firmware,cfg.battery ? (cfg.battery[0]/1000).toFixed(2)+' V':null].filter(Boolean).join(' · ')));
   const diagnostics=element('pre',shownDiagnostics,'advanced-diagnostics'); diagnostics.style.whiteSpace='pre-wrap';
@@ -5828,7 +5883,7 @@ async function loadSettings() {
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
     run(row,name?'Save channel':'Add channel','channel',()=>({slot,name:n.value,key:key.value}));
     if(name){button(row,'Reveal key',async()=>{if(ask('REVEAL','Show this channel key over the LAN?')){const d=await action('channel-key',{slot,confirm:'REVEAL'}); key.value=d.key;key.type='text';}});
-      button(row,'Remove from radio',async()=>{const answer=await confirmRemoval({title:`Remove ${name}?`,text:`${name} is removed from the radio; you can add it again with its key or #name.`,history:'Also delete its message history from Farscape'});if(answer) await queue('channel',{slot,remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory});});}
+      button(row,'Remove from radio',async()=>{const answer=await confirmRemoval({title:`Remove ${name}?`,text:`${name} is removed from the radio; you can add it again with its key or #name.`,history:'Also delete its message history from Farscape'});if(answer) await queue('channel',{slot,remove:true,confirm:'REMOVE',clearHistory:answer.clearHistory},'Removed.');});}
     // Keep a slot's buttons together beside its fields instead of wrapping under the name.
     const actions=element('div','','channel-slot-actions');actions.append(...row.querySelectorAll(':scope>button'));row.append(actions);
     if(channelLink&&!name&&slot===cfg.free){n.value=channelLink;n.dataset.edited='1';channelLinkButton=actions.querySelector('button');}
@@ -5837,7 +5892,7 @@ async function loadSettings() {
   if(cfg.custom.length){const custom=group('Sensor settings');for(const [name,value] of cfg.custom){const fieldValue=field(custom,name,value);run(custom,'Save '+name,'custom',()=>({name,value:fieldValue.value}));}}
   const identity=group('Identity (private key)'); identity.append(element('p','Anyone who gets this key can pretend to be your radio. This connection is not encrypted, so only view it on a network you trust.'));
   const imported=field(identity,'Import key','','password');
-  button(identity,'Replace identity',async()=>{if(ask('IMPORT','Replace this companion identity?')){await queue('key-import',{key:imported.value,confirm:'IMPORT'});imported.value='';delete imported.dataset.edited;}});
+  button(identity,'Replace identity',async()=>{if(ask('IMPORT','Replace this companion identity?')){await queue('key-import',{key:imported.value,confirm:'IMPORT'},'Identity replaced.');imported.value='';delete imported.dataset.edited;}});
   const output=field(identity,'Exported key'); output.readOnly=true; output.classList.add('exported-key'); output.value=shownKey; output.hidden=!shownKey;
   // The panel may be rebuilt while the key is awaited, so write to whichever field is current.
   const keyField=()=>advanced.querySelector('.exported-key')||output;
