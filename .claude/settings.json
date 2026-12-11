@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git tag v*)",
+      "Bash(git tag -a v*)",
+      "Bash(git push origin v*)",
+      "Bash(git push origin refs/tags/v*)",
+      "Bash(git push -u origin refs/tags/v*)"
+    ]
+  }
+}

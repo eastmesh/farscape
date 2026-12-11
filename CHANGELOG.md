@@ -7,7 +7,7 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
-## 2026-12-11
+## 2026-12-11 · 0.9.6
 
 - Settings → Updates has a **Pre-releases** switch, off to begin with. Off, Farscape updates only to releases. On, a copy installed with an installer also takes releases marked as pre-releases on GitHub, and a copy installed on Linux from a git clone follows every change to EastMesh main. A git-clone copy is built from source either way. To keep a git-clone copy following main, turn Pre-releases on; with it off, it waits for the next release newer than itself.
 - Farscape installed on Linux from a git clone (with `scripts/install.sh`) updates from Settings → Updates again, as it did before: it checks EastMesh main, lists what changed, then fetches, builds, tests and installs it in the clone. Copies installed with the release installers still update from releases. A git-clone copy on 0.9.5 or older updates to this version from Settings → Updates as usual. If yours says it wasn't installed with its installer (an update attempt since the program was renamed can cause this), run `scripts/update.sh` in the clone once.
