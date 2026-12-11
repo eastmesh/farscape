@@ -25,7 +25,7 @@ class UpdateWorkerTest(unittest.TestCase):
             (config/'checkout').write_text(str(repo)); (config/'installed-commit').write_text(commit)
             (repo/'a').write_text('dirty')
             with self.assertRaisesRegex(ValueError, 'dirty'):
-                worker.run('check-update', config, str(repo))
+                worker.run('check-update', config, str(repo), channel='main')
 
     def test_check_compares_remote_to_installed_not_checkout(self):
         spec = importlib.util.spec_from_file_location('worker', ROOT / 'scripts/update-worker.py')
@@ -44,13 +44,13 @@ class UpdateWorkerTest(unittest.TestCase):
             config = root/'config'; config.mkdir()
             (config/'checkout').write_text(str(repo))
             (config/'installed-commit').write_text(latest)
-            worker.run('check-update', config, str(repo))
+            worker.run('check-update', config, str(repo), channel='main')
             result = json.loads((config/'update-status.json').read_text())
             self.assertEqual(result['state'], 'ready')
             self.assertEqual(result['latest'], latest)
             (repo/'a').write_text('modified')
             with self.assertRaisesRegex(ValueError, 'dirty'):
-                worker.run('install-update', config, str(repo))
+                worker.run('install-update', config, str(repo), channel='main')
             self.assertEqual(json.loads((config/'update-status.json').read_text())['state'], 'error')
             self.assertEqual((repo/'a').read_text(), 'modified')
 
@@ -85,9 +85,10 @@ class UpdateWorkerTest(unittest.TestCase):
             subprocess.run(['git', '-C', str(repo), 'checkout', '-q', installed], check=True)
             config = root / 'config'; config.mkdir()
             (config / 'checkout').write_text(str(repo)); (config / 'installed-commit').write_text(installed)
-            worker.run('check-update', config, str(repo))
+            worker.run('check-update', config, str(repo), channel='main')
             status = json.loads((config / 'update-status.json').read_text())
-            self.assertEqual(status['message'], 'Update available')
+            self.assertEqual(status['message'], 'Update available: main · %s.' % latest[:7])
+            self.assertEqual((status['channel'], status['available']), ('main', True))
             self.assertEqual(status['changesFrom'], installed)
             self.assertEqual(status['changes'], [
                 {'title': '2026-12-07', 'items': ['Newest thing.']},
@@ -98,15 +99,16 @@ class UpdateWorkerTest(unittest.TestCase):
             first = status['changes']
             (config / 'installed-commit').write_text(latest)
             subprocess.run(['git', '-C', str(repo), 'checkout', '-q', latest], check=True)
-            worker.run('check-update', config, str(repo))
+            worker.run('check-update', config, str(repo), channel='main')
             status = json.loads((config / 'update-status.json').read_text())
-            self.assertEqual(status['message'], 'Already up to date')
+            self.assertEqual(status['message'], 'Farscape is up to date.')
+            self.assertFalse(status['available'])
             self.assertEqual(status['changes'], first)
             self.assertEqual(status['changesFrom'], installed)
             # A failed check keeps them too.
             (repo / 'a').write_text('dirty')
             with self.assertRaises(ValueError):
-                worker.run('check-update', config, str(repo))
+                worker.run('check-update', config, str(repo), channel='main')
             status = json.loads((config / 'update-status.json').read_text())
             self.assertEqual(status['state'], 'error')
             self.assertEqual(status['changes'], first)
@@ -119,7 +121,7 @@ class UpdateWorkerTest(unittest.TestCase):
             repo, (latest,) = self._repo_with_commits(root, [('2026-12-07', log)])
             config = root / 'config'; config.mkdir()
             (config / 'checkout').write_text(str(repo)); (config / 'installed-commit').write_text(latest)
-            worker.run('check-update', config, str(repo))
+            worker.run('check-update', config, str(repo), channel='main')
             self.assertNotIn('changes', json.loads((config / 'update-status.json').read_text()))
 
     def test_an_install_older_than_the_changelog_gets_sections_since_its_date(self):

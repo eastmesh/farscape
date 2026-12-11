@@ -4495,9 +4495,12 @@ function transport() {
 }
 // Updates controller
 let updateBusy=false, updateAvailable=false, updateRestarting=false, updateFromGit=false;
-// A copy installed from a git clone updates from main, built on the computer; the installers' copies from releases.
-const UPDATE_HELP={git:'This copy was installed from a git clone, so updates come from EastMesh main: Farscape fetches it, builds it on this computer, tests it and restarts. A build takes a few minutes.',
+// A copy installed from a git clone builds its updates on the computer; the installers' copies download them.
+// Either takes the latest release unless Pre-releases is on.
+const UPDATE_HELP={git:'This copy was installed from a git clone, so Farscape fetches each update, builds it on this computer, tests it and restarts. A build takes a few minutes.',
   release:'Updates are new releases of Farscape, downloaded ready-built and checked before they are installed.'};
+const UPDATE_PRERELEASE_HELP={git:'Off, updates are releases. On, every change to EastMesh main is offered as soon as it is made: newer, but less tested.',
+  release:'Also offer releases marked as pre-releases on GitHub. They are newer but less tested.'};
 let updateLastStatus=null, updateStarting=null;
 const updateStatusKey=data=>JSON.stringify([data.state,data.message,data.installed,data.latest,data.available,data.run]);
 async function updatePoll() {
@@ -4516,6 +4519,9 @@ async function updatePoll() {
     updateAvailable=data.available===true;
     updateFromGit=data.from==='git';
     $('updateHelp').textContent=UPDATE_HELP[updateFromGit?'git':'release'];
+    $('updatePrereleaseHelp').textContent=UPDATE_PRERELEASE_HELP[updateFromGit?'git':'release'];
+    $('updatePrerelease').checked=data.prerelease===true;
+    $('updatePrerelease').disabled=busy||data.state==='unsupported';
     updateRestarting=busy && ['installing','restarting'].includes(String(data.state).toLowerCase());
     $('updateInstalled').textContent=data.installed || 'Unknown';
     $('updateLatest').textContent=data.latest || 'Not checked yet';
@@ -4525,7 +4531,7 @@ async function updatePoll() {
     renderUpdateChanges(data);
   } catch(error) {
     updateAvailable=false;
-    $('updateCheck').disabled=!!updateStarting && Date.now()<updateStarting.deadline;$('updateInstall').disabled=true;
+    $('updateCheck').disabled=!!updateStarting && Date.now()<updateStarting.deadline;$('updateInstall').disabled=true;$('updatePrerelease').disabled=true;
     $('updateStatus').textContent=updateRestarting?'Farscape is restarting; reconnecting by itself…':`Couldn’t check for updates: ${error.message || error}`;
   } finally { updateBusy=false; }
 }
@@ -4548,7 +4554,7 @@ function renderUpdateChanges(data){
 async function updateAction(op) {
   if(updateBusy)return;
   if(op==='install-update' && (!updateAvailable || !confirm('Install this update? Farscape will restart and the radio will disconnect for a moment. Your messages and settings are kept.')))return;
-  updateBusy=true;$('updateCheck').disabled=true;$('updateInstall').disabled=true;
+  updateBusy=true;$('updateCheck').disabled=true;$('updateInstall').disabled=true;$('updatePrerelease').disabled=true;
   if(op==='install-update')updateRestarting=true;
   $('updateStatus').textContent=op==='install-update'?(updateFromGit?'Starting the update…':'Downloading the update…'):'Checking for updates…';
   try {
@@ -4556,7 +4562,7 @@ async function updateAction(op) {
     const result=await response.json();
     if(!response.ok)throw Error(result.error || result.message || `HTTP ${response.status}`);
   } catch(error) {
-    updateRestarting=false;updateAvailable=false;$('updateCheck').disabled=false;
+    updateRestarting=false;updateAvailable=false;$('updateCheck').disabled=false;$('updatePrerelease').disabled=false;
     $('updateStatus').textContent=`Update request failed: ${error.message || error}`;
     updateBusy=false;return;
   }
@@ -4564,6 +4570,22 @@ async function updateAction(op) {
   updateBusy=false;await updatePoll();
 }
 $('updateCheck').onclick=()=>updateAction('check-update');
+// What the last check found was for the other choice, so changing it checks again.
+$('updatePrerelease').onchange=async()=>{
+  const box=$('updatePrerelease'),on=box.checked;
+  if(updateBusy){box.checked=!on;return;}
+  updateBusy=true;box.disabled=true;$('updateCheck').disabled=true;$('updateInstall').disabled=true;
+  try {
+    const response=await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'update-channel',prerelease:on})});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error || result.message || `HTTP ${response.status}`);
+  } catch(error) {
+    box.checked=!on;box.disabled=false;$('updateCheck').disabled=false;$('updateInstall').disabled=!updateAvailable;
+    $('updateStatus').textContent=`Couldn’t change this: ${error.message || error}`;
+    updateBusy=false;return;
+  }
+  updateBusy=false;await updateAction('check-update');
+};
 $('updateInstall').onclick=()=>updateAction('install-update');
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='updates')updatePoll();},2000);
 // End updates controller

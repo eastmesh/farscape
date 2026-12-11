@@ -7,13 +7,16 @@
 //! of the running one (keeping the old one beside it as `.previous`) and restarts.
 //!
 //! A copy installed on Linux from a git clone with `scripts/install.sh` updates the way it was installed instead
-//! (see `SourceInstall`): from main, built from source by the update worker the install put beside it.
+//! (see `SourceInstall`): built from source by the update worker the install put beside it.
+//!
+//! Either way updates come from the latest release unless Settings → Updates turns on Pre-releases: then a download
+//! copy also takes releases GitHub marks as pre-releases, and a copy from a git clone follows every change to main.
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub const REPO: &str = "eastmesh/farscape";
 const MAX_CHANGES: usize = 300;
@@ -59,6 +62,8 @@ pub fn installed() -> Build {
 }
 
 fn latest_release_url() -> String { format!("https://api.github.com/repos/{REPO}/releases/latest") }
+/// The newest releases, pre-releases included; GitHub leaves drafts out for anyone who can't edit them.
+fn releases_url() -> String { format!("https://api.github.com/repos/{REPO}/releases?per_page=20") }
 
 /// The end of the name of this platform's archive in a release, if GitHub builds one for it.
 pub fn platform_suffix() -> Option<&'static str> {
@@ -99,10 +104,10 @@ pub fn unsupported_reason(suffix: Option<&str>, exe: Option<&Path>, install: Opt
     None
 }
 
-/// A copy installed on Linux from a git clone with `scripts/install.sh`. It updates from main, as it always has:
-/// the update worker the install put beside it (`scripts/update-worker.py`) fetches main, and `scripts/update.sh`
-/// in the clone builds it, installs it and restarts the service. The worker runs in a systemd unit of its own, so
-/// it carries on while the service restarts, and leaves how it went in `update-status.json`.
+/// A copy installed on Linux from a git clone with `scripts/install.sh`. The update worker the install put beside it
+/// (`scripts/update-worker.py`) fetches the latest release's tag, or main when Pre-releases is on, and
+/// `scripts/update.sh` in the clone builds it, installs it and restarts the service. The worker runs in a systemd
+/// unit of its own, so it carries on while the service restarts, and leaves how it went in `update-status.json`.
 struct SourceInstall { config: PathBuf, worker: PathBuf }
 
 /// The systemd unit the worker runs in.
@@ -118,8 +123,19 @@ impl SourceInstall {
         (recorded && same_file(exe, install_path().as_deref())).then_some(source)
     }
 
+    /// Whether the worker has written how it is going since `time`.
+    fn written_since(&self, time: SystemTime) -> bool {
+        std::fs::metadata(self.config.join("update-status.json")).and_then(|m| m.modified()).is_ok_and(|m| m >= time)
+    }
+
+    /// Whether the worker is checking or installing now.
+    fn busy(&self) -> bool { self.status(&installed(), 0, false, worker_running)["busy"] == true }
+
+    /// What the worker is asked to follow: the latest release, or every change to main.
+    fn channel(prerelease: bool) -> &'static str { if prerelease { "main" } else { "release" } }
+
     /// What Settings → Updates shows, from what the worker last wrote. `worker_running` says whether it still is.
-    fn status(&self, running: &Build, run: u64, worker_running: impl Fn() -> bool) -> Value {
+    fn status(&self, running: &Build, run: u64, prerelease: bool, worker_running: impl Fn() -> bool) -> Value {
         let installed = std::fs::read_to_string(self.config.join("installed-commit")).unwrap_or_default().trim().to_string();
         let saved: Value = std::fs::read(self.config.join("update-status.json")).ok().filter(|b| b.len() < 1 << 20)
             .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
@@ -129,19 +145,27 @@ impl SourceInstall {
             state = "error";
             message = "The update stopped before it finished; try again. journalctl --user -u meshcore-web-update says why.".into();
         }
-        let latest = saved["latest"].as_str().filter(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
-        let available = state == "ready" && latest.is_some_and(|l| !installed.is_empty() && l != installed);
+        let mut latest = saved["latest"].as_str().filter(|c| c.len() == 40 && c.bytes().all(|b| b.is_ascii_hexdigit()));
+        // What it found for the other choice says nothing about this one. Workers before the choice only knew main.
+        if matches!(state, "ready" | "error") && saved["channel"].as_str().unwrap_or("main") != Self::channel(prerelease) {
+            (state, message, latest) = ("idle", "Check for updates.".into(), None);
+        }
+        let name = saved["name"].as_str().filter(|n| !n.is_empty() && n.chars().count() <= 80).map(str::to_string);
+        // The worker says when what it found isn't an update: a release older than this copy.
+        let available = state == "ready" && saved["available"].as_bool() != Some(false)
+            && latest.is_some_and(|l| !installed.is_empty() && l != installed);
         json!({"state":state,"message":message,"installed":running.display(),"installedCommit":installed,
-            "latest":latest.map(|l| format!("main · {}", &l[..7])),"latestCommit":latest,
+            "latest":latest.map(|l| name.unwrap_or_else(|| format!("main · {}", &l[..7]))),"latestCommit":latest,
             "available":available,"changes":saved["changes"].as_array().cloned().unwrap_or_default(),"changesFrom":saved["changesFrom"],
-            "busy":matches!(state, "checking" | "installing"),"run":run,"from":"git"})
+            "busy":matches!(state, "checking" | "installing"),"run":run,"from":"git","prerelease":prerelease})
     }
 
     /// Start the worker on `op` ("check-update" or "install-update").
-    fn start(&self, op: &str) -> Result<(), &'static str> {
+    fn start(&self, op: &str, prerelease: bool) -> Result<(), &'static str> {
         let unit = format!("--unit={WORKER_UNIT}");
         let output = Command::new("systemd-run").args(["--user", "--collect", &unit, "--property=Type=exec", "--"])
-            .arg("/usr/bin/python3").arg(&self.worker).arg(op).output().map_err(|_| "Couldn’t start the update: systemd-run is needed")?;
+            .arg("/usr/bin/python3").arg(&self.worker).arg(op).arg(Self::channel(prerelease)).output()
+            .map_err(|_| "Couldn’t start the update: systemd-run is needed")?;
         if !output.status.success() { return Err("Couldn’t start the update (another update may be running)"); }
         Ok(())
     }
@@ -163,6 +187,10 @@ struct Inner {
     busy: bool,
     /// Counts checks and installs begun, so the page can tell a new result from the last one when they read the same.
     run: u64,
+    /// Whether to offer pre-releases (from a git clone: every change to main) as well as releases.
+    prerelease: bool,
+    /// For a copy from a git clone: when the worker was last started, and what it is doing.
+    started: Option<(SystemTime, &'static str)>,
 }
 
 pub struct Updater {
@@ -197,13 +225,14 @@ impl Updater {
             (Some("ready"), Some(_)) => ("ready", saved["message"].as_str().unwrap_or("").to_string()),
             _ => ("idle", "Check for updates.".to_string()),
         };
-        let updater = Updater { inner: Mutex::new(Inner { state, message, latest, changes, changes_from, busy: false, run: 0 }), file, exe, unsupported, source: None };
+        let prerelease = saved["prerelease"].as_bool().unwrap_or(false);
+        let updater = Updater { inner: Mutex::new(Inner { state, message, latest, changes, changes_from, busy: false, run: 0, prerelease, started: None }), file, exe, unsupported, source: None };
         updater.save(&updater.inner.lock().unwrap());
         updater
     }
 
     fn save(&self, inner: &Inner) {
-        let value = json!({"state":inner.state,"message":inner.message,
+        let value = json!({"state":inner.state,"message":inner.message,"prerelease":inner.prerelease,
             "latest":inner.latest.as_ref().map(Build::to_json),"changes":inner.changes,"changesFrom":inner.changes_from});
         if let Some(dir) = self.file.parent() { let _ = std::fs::create_dir_all(dir); }
         let temp = self.file.with_extension("json.tmp");
@@ -213,18 +242,48 @@ impl Updater {
     /// What Settings → Updates shows.
     pub fn status(&self) -> Value {
         match &self.source {
-            Some(source) => source.status(&installed(), self.inner.lock().unwrap().run, worker_running),
+            Some(source) => self.source_status(source, &installed(), worker_running),
             None => self.status_for(&installed()),
         }
     }
 
+    fn source_status(&self, source: &SourceInstall, running: &Build, worker_running: impl Fn() -> bool) -> Value {
+        let (run, prerelease, started) = { let inner = self.inner.lock().unwrap(); (inner.run, inner.prerelease, inner.started) };
+        let mut status = source.status(running, run, prerelease, worker_running);
+        // Until the worker writes its first word, the file still holds how the last run went: say this one has begun.
+        if let Some((time, state)) = started {
+            if status["busy"] != true && time.elapsed().is_ok_and(|e| e < Duration::from_secs(15)) && !source.written_since(time) {
+                let message = if state == "installing" { "Starting the update…" } else { "Checking for updates…" };
+                for (key, value) in [("state", json!(state)), ("message", json!(message)), ("busy", json!(true)), ("available", json!(false))] { status[key] = value; }
+            }
+        }
+        status
+    }
+
     /// For a copy from a git clone: hand `op` to the update worker.
     fn start_worker(&self, source: &SourceInstall, op: &str) -> Result<(), &'static str> {
-        if matches!(source.status(&installed(), 0, worker_running)["busy"].as_bool(), Some(true)) {
-            return Err("An update check or install is already running");
+        if source.busy() { return Err("An update check or install is already running"); }
+        let prerelease = self.inner.lock().unwrap().prerelease;
+        let time = SystemTime::now();
+        source.start(op, prerelease)?;
+        let mut inner = self.inner.lock().unwrap();
+        inner.run += 1;
+        inner.started = Some((time, if op == "install-update" { "installing" } else { "checking" }));
+        Ok(())
+    }
+
+    /// Turns pre-releases on or off. What the last check found came from the other choice, so it is set aside: the
+    /// page checks again straight away.
+    pub fn set_prerelease(&self, on: bool) -> Result<(), &'static str> {
+        if self.unsupported.is_some() { return Err("This copy of Farscape can’t update itself"); }
+        if self.source.as_ref().is_some_and(SourceInstall::busy) { return Err("An update check or install is already running"); }
+        let mut inner = self.inner.lock().unwrap();
+        if inner.busy { return Err("An update check or install is already running"); }
+        if inner.prerelease != on {
+            inner.prerelease = on;
+            inner.latest = None; inner.state = "idle"; inner.message = "Check for updates.".into();
+            self.save(&inner);
         }
-        source.start(op)?;
-        self.inner.lock().unwrap().run += 1;
         Ok(())
     }
 
@@ -235,7 +294,7 @@ impl Updater {
         json!({"state":state,"message":message,"installed":running.display(),"installedCommit":running.commit,
             "latest":inner.latest.as_ref().map(Build::display),"latestCommit":inner.latest.as_ref().map(|l|l.commit.clone()),
             "available":available,"changes":inner.changes,"changesFrom":inner.changes_from,
-            "busy":inner.busy,"run":inner.run})
+            "busy":inner.busy,"run":inner.run,"prerelease":inner.prerelease})
     }
 
     fn begin(&self, state: &'static str, message: String) -> Result<(), &'static str> {
@@ -257,12 +316,13 @@ impl Updater {
         if let Some(source) = &self.source { return self.start_worker(source, "check-update"); }
         self.begin("checking", "Checking for updates…".into())?;
         let this = Arc::clone(self);
+        let prerelease = self.inner.lock().unwrap().prerelease;
         std::thread::spawn(move || {
             let running = installed();
-            match find_release() {
-                Ok((_, build, changelog)) => {
+            match find_release(prerelease) {
+                Ok((release, build, changelog)) => {
                     let newer = build.newer_than(&running);
-                    let message = if newer { format!("Update available: {}.", build.display()) }
+                    let message = if newer { format!("Update available: {}{}.", build.display(), if release.prerelease { " (a pre-release)" } else { "" }) }
                         else if build.commit == running.commit { "Farscape is up to date.".to_string() }
                         else { format!("This copy is newer than the latest release ({}).", build.display()) };
                     let changes = if newer { changelog.map(|log| changes_since(&log, CHANGELOG)).unwrap_or_default() } else { Vec::new() };
@@ -306,7 +366,8 @@ impl Updater {
 
     fn download_and_replace(&self, exe: &Path, work: &Path) -> Result<Build, String> {
         let running = installed();
-        let (release, build, _) = find_release()?;
+        let prerelease = self.inner.lock().unwrap().prerelease;
+        let (release, build, _) = find_release(prerelease)?;
         if !build.newer_than(&running) { return Err("the newest build is no longer an update for this one; check again".into()); }
         let _ = std::fs::remove_dir_all(work);
         std::fs::create_dir_all(work).map_err(|e| format!("can’t make a folder for the download ({e})"))?;
@@ -333,17 +394,34 @@ impl Updater {
 }
 
 #[derive(Debug)]
-struct Release { archive_name: String, archive_url: String, sums_url: String }
+struct Release { archive_name: String, archive_url: String, sums_url: String, prerelease: bool }
 
-/// Reads the latest release: the archive for this platform, its checksums, the build it holds and its changelog.
-fn find_release() -> Result<(Release, Build, Option<String>), String> {
-    let text = curl_text(&latest_release_url()).map_err(|e| if e.contains("404") { "no release has been published yet".to_string() } else { e })?;
-    let json: Value = serde_json::from_str(&text).map_err(|_| "GitHub’s answer couldn’t be read".to_string())?;
-    let (release, build_url, changelog_url) = parse_release(&json, platform_suffix().unwrap_or("\u{0}"))?;
+/// Reads the latest release, or with `prerelease` the newest one including pre-releases: the archive for this
+/// platform, its checksums, the build it holds and its changelog.
+fn find_release(prerelease: bool) -> Result<(Release, Build, Option<String>), String> {
+    let read = |url: &str| -> Result<Value, String> {
+        let text = curl_text(url).map_err(|e| if e.contains("404") { "no release has been published yet".to_string() } else { e })?;
+        serde_json::from_str(&text).map_err(|_| "GitHub’s answer couldn’t be read".to_string())
+    };
+    let suffix = platform_suffix().unwrap_or("\u{0}");
+    let json = if prerelease { newest_release(&read(&releases_url())?, suffix)?.clone() } else { read(&latest_release_url())? };
+    let (release, build_url, changelog_url) = parse_release(&json, suffix)?;
     let build: Value = serde_json::from_str(&curl_text(&build_url)?).map_err(|_| "the build description couldn’t be read".to_string())?;
     let build = Build::from_json(&build).ok_or("the build description is incomplete")?;
     let changelog = changelog_url.and_then(|url| curl_text(&url).ok());
     Ok((release, build, changelog))
+}
+
+/// The most recently published release in GitHub's list that isn't a draft and has a download for this computer.
+fn newest_release<'a>(releases: &'a Value, suffix: &str) -> Result<&'a Value, String> {
+    let published: Vec<&Value> = releases.as_array().map(|list| list.iter().filter(|r| r["draft"] != true).collect()).unwrap_or_default();
+    let usable = published.iter().copied().filter(|r| parse_release(r, suffix).is_ok()).max_by_key(|r| r["published_at"].as_str().unwrap_or(""));
+    match (usable, published.first()) {
+        (Some(release), _) => Ok(release),
+        // None will do: say what is wrong with the newest.
+        (None, Some(newest)) => Err(parse_release(newest, suffix).err().unwrap_or_default()),
+        (None, None) => Err("no release has been published yet".into()),
+    }
 }
 
 fn parse_release(json: &Value, suffix: &str) -> Result<(Release, String, Option<String>), String> {
@@ -352,7 +430,7 @@ fn parse_release(json: &Value, suffix: &str) -> Result<(Release, String, Option<
     let (archive_name, archive_url) = assets.iter().find(|(n, _)| n.ends_with(suffix)).map(|(n, u)| (n.to_string(), u.to_string())).ok_or("this release has no download for this computer")?;
     let sums_url = url("SHA256SUMS.txt").ok_or("this release has no checksum list")?;
     let build_url = url("build.json").ok_or("this release was published before Farscape could update from releases")?;
-    Ok((Release { archive_name, archive_url, sums_url }, build_url, url("CHANGELOG.md")))
+    Ok((Release { archive_name, archive_url, sums_url, prerelease: json["prerelease"] == true }, build_url, url("CHANGELOG.md")))
 }
 
 fn curl() -> Command {
@@ -563,6 +641,50 @@ mod tests {
     }
 
     #[test]
+    fn pre_releases_are_offered_only_when_asked_for() {
+        let asset = |name: &str| json!({"name":name,"browser_download_url":format!("https://x/{name}")});
+        let release = |tag: &str, pre: bool, published: &str, platform: bool| {
+            let mut assets = vec![asset("SHA256SUMS.txt"), asset("build.json")];
+            if platform { assets.push(asset(&format!("farscape-{tag}-linux-x86_64.tar.gz"))); }
+            json!({"tag_name":tag,"prerelease":pre,"draft":false,"published_at":published,"assets":assets})
+        };
+        let suffix = "-linux-x86_64.tar.gz";
+        let tag = |r: Result<&Value, String>| r.map(|r| r["tag_name"].as_str().unwrap().to_string());
+        let list = json!([release("v1.1-rc1", true, "2026-12-10T00:00:00Z", true), release("v1.0", false, "2026-12-01T00:00:00Z", true)]);
+        assert_eq!(tag(newest_release(&list, suffix)), Ok("v1.1-rc1".into()));
+        assert!(parse_release(newest_release(&list, suffix).unwrap(), suffix).unwrap().0.prerelease);
+        // A release made after the pre-release wins, wherever GitHub lists it.
+        let list = json!([release("v1.1-rc1", true, "2026-12-10T00:00:00Z", true), release("v1.1", false, "2026-12-11T00:00:00Z", true)]);
+        assert_eq!(tag(newest_release(&list, suffix)), Ok("v1.1".into()));
+        // Drafts and releases with nothing for this computer are passed over.
+        let mut draft = release("v1.2", false, "2026-12-12T00:00:00Z", true); draft["draft"] = json!(true);
+        let list = json!([draft, release("v1.2-rc1", true, "2026-12-11T00:00:00Z", false), release("v1.0", false, "2026-12-01T00:00:00Z", true)]);
+        assert_eq!(tag(newest_release(&list, suffix)), Ok("v1.0".into()));
+        assert!(newest_release(&json!([release("v1.2-rc1", true, "2026-12-11T00:00:00Z", false)]), suffix).unwrap_err().contains("no download for this computer"));
+        assert_eq!(newest_release(&json!([]), suffix).unwrap_err(), "no release has been published yet");
+    }
+
+    #[test]
+    fn the_pre_release_choice_is_kept_and_sets_aside_the_last_check() {
+        let dir = temp("prerelease");
+        let file = dir.join("update.json");
+        let running = build('a', 100, "v0.9.5");
+        let updater = Updater::with(file.clone(), None, None, &running);
+        assert_eq!(updater.status_for(&running)["prerelease"], false, "releases only, to begin with");
+        updater.finish("ready", "Farscape is up to date.".into(), |i| { i.latest = Some(running.clone()); i.changes = vec![json!({"title":"t","items":["kept"]})]; });
+        updater.set_prerelease(true).unwrap();
+        let status = updater.status_for(&running);
+        assert_eq!((status["prerelease"].clone(), status["state"].clone(), status["latest"].clone()), (json!(true), json!("idle"), Value::Null));
+        assert_eq!(status["changes"][0]["items"][0], "kept", "what the last update brought stays");
+        assert_eq!(Updater::with(file.clone(), None, None, &running).status_for(&running)["prerelease"], true, "kept between runs");
+        updater.inner.lock().unwrap().busy = true;
+        assert!(updater.set_prerelease(false).is_err(), "not while checking or installing");
+        let unsupported = Updater::with(file, None, Some("not installed".into()), &running);
+        assert!(unsupported.set_prerelease(false).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn changes_are_the_lines_this_build_has_not_seen() {
         let known = "# Changelog\n\n## 2026-12-05 · 0.9\n\n- First.\n";
         let newer = "# Changelog\n\n## 2026-12-07\n\n- Newest.\n\n## 2026-12-05 · 0.9\n\n- First.\n- Late addition.\n";
@@ -625,21 +747,46 @@ mod tests {
         let (old, new) = ("a".repeat(40), "b".repeat(40));
         std::fs::write(dir.join("installed-commit"), format!("{old}\n")).unwrap();
         let running = build('a', 100, "source build");
-        let idle = source.status(&running, 0, || false);
+        let idle = source.status(&running, 0, true, || false);
         assert_eq!((idle["state"].clone(), idle["available"].clone(), idle["from"].clone()), (json!("idle"), json!(false), json!("git")));
         let write = |status: Value| std::fs::write(dir.join("update-status.json"), status.to_string()).unwrap();
         write(json!({"state":"ready","message":"Update available","latest":new,"changes":[{"title":"2026-12-11","items":["New"]}],"changesFrom":old}));
-        let ready = source.status(&running, 3, || false);
+        let ready = source.status(&running, 3, true, || false);
         assert_eq!((ready["available"].clone(), ready["latest"].clone(), ready["latestCommit"].clone(), ready["run"].clone()), (json!(true), json!("main · bbbbbbb"), json!(new), json!(3)));
         assert_eq!((ready["installedCommit"].clone(), ready["changesFrom"].clone(), ready["changes"][0]["items"][0].clone()), (json!(old), json!(old), json!("New")));
         write(json!({"state":"installing","message":"Building and restarting the service","latest":new}));
-        let busy = source.status(&running, 0, || true);
+        let busy = source.status(&running, 0, true, || true);
         assert_eq!((busy["state"].clone(), busy["busy"].clone(), busy["available"].clone()), (json!("installing"), json!(true), json!(false)));
-        let stopped = source.status(&running, 0, || false);
+        let stopped = source.status(&running, 0, true, || false);
         assert_eq!((stopped["state"].clone(), stopped["busy"].clone()), (json!("error"), json!(false)), "the worker stopped without saying how it went");
         std::fs::write(dir.join("installed-commit"), format!("{new}\n")).unwrap();
         write(json!({"state":"ready","message":"Update installed successfully","latest":new}));
-        assert_eq!(source.status(&running, 0, || false)["available"], json!(false), "installed now");
+        assert_eq!(source.status(&running, 0, true, || false)["available"], json!(false), "installed now");
+        // What the worker found for main isn't shown when following releases, and the other way round.
+        std::fs::write(dir.join("installed-commit"), format!("{old}\n")).unwrap();
+        let other = source.status(&running, 0, false, || false);
+        assert_eq!((other["state"].clone(), other["latest"].clone(), other["available"].clone(), other["prerelease"].clone()), (json!("idle"), Value::Null, json!(false), json!(false)));
+        write(json!({"state":"ready","message":"Update available: v1.0.","latest":new,"channel":"release","name":"v1.0","available":true}));
+        let release = source.status(&running, 0, false, || false);
+        assert_eq!((release["latest"].clone(), release["available"].clone()), (json!("v1.0"), json!(true)), "a release is named by its tag");
+        assert_eq!(source.status(&running, 0, true, || false)["state"], json!("idle"));
+        // A release older than this copy is not an update.
+        write(json!({"state":"ready","message":"This copy is newer than the latest release (v0.9).","latest":new,"channel":"release","name":"v0.9","available":false}));
+        assert_eq!(source.status(&running, 0, false, || false)["available"], json!(false));
+        // A check under way shows whichever it is for.
+        write(json!({"state":"checking","message":"Checking EastMesh main","channel":"main"}));
+        assert_eq!(source.status(&running, 0, false, || true)["busy"], json!(true));
+        // Just started, the worker has yet to write anything: the last result isn't shown as this run's.
+        write(json!({"state":"ready","message":"Farscape is up to date.","latest":old,"channel":"release","available":false}));
+        std::thread::sleep(Duration::from_millis(50));
+        let mut updater = Updater::with(dir.join("update.json"), None, None, &running);
+        updater.source = Some(SourceInstall { config: dir.clone(), worker: dir.join("update-worker.py") });
+        updater.inner.lock().unwrap().started = Some((SystemTime::now(), "checking"));
+        let starting = updater.source_status(updater.source.as_ref().unwrap(), &running, || true);
+        assert_eq!((starting["state"].clone(), starting["busy"].clone(), starting["message"].clone()), (json!("checking"), json!(true), json!("Checking for updates…")));
+        std::thread::sleep(Duration::from_millis(50));
+        write(json!({"state":"ready","message":"Farscape is up to date.","latest":old,"channel":"release","available":false}));
+        assert_eq!(updater.source_status(updater.source.as_ref().unwrap(), &running, || false)["message"], json!("Farscape is up to date."), "then what it wrote");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

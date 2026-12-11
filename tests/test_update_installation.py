@@ -1,4 +1,5 @@
 """Disposable end-to-end updater tests; no real systemd service or network."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -66,7 +67,7 @@ class UpdateInstallationTests(unittest.TestCase):
         self.stub("systemctl", 'echo "systemctl $*" >> "$TEST_LOG"\nif [[ "$*" == *MainPID* ]]; then echo $$; fi\n')
         self.stub("curl", 'echo "curl $*" >> "$TEST_LOG"\necho \'{"connection":{}}\'\n')
         self.stub("cmp", 'echo "cmp $*" >> "$TEST_LOG"\nexit 0\n')
-        self.stub("cargo", 'echo "cargo $*" >> "$TEST_LOG"\nif [[ ${FAIL_BUILD:-0} == 1 ]]; then exit 42; fi\nmkdir -p target/release\nprintf "new binary\\n" > target/release/farscape\n')
+        self.stub("cargo", 'echo "cargo $*${FARSCAPE_VERSION:+ as $FARSCAPE_VERSION}" >> "$TEST_LOG"\nif [[ ${FAIL_BUILD:-0} == 1 ]]; then exit 42; fi\nmkdir -p target/release\nprintf "new binary\\n" > target/release/farscape\n')
 
     def stub(self, name, body):
         path = self.bin / name
@@ -103,12 +104,12 @@ class UpdateInstallationTests(unittest.TestCase):
         with (self.config / 'update.lock').open('w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self.assertRaisesRegex((RuntimeError, OSError), 'update|lock'):
-                worker.run('check-update', self.config, str(self.remote))
+                worker.run('check-update', self.config, str(self.remote), channel='main')
         self.assertFalse((self.checkout / '.git/FETCH_HEAD').exists())
 
     def test_worker_install_inherits_lock_without_deadlock(self):
         (self.config / 'checkout').write_text(str(self.checkout))
-        result = subprocess.run(['python3', str(ROOT / 'scripts/update-worker.py'), 'install-update'],
+        result = subprocess.run(['python3', str(ROOT / 'scripts/update-worker.py'), 'install-update', 'main'],
                                 env=self.env, text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.config / 'installed-commit').read_text().strip(), self.new)
@@ -120,11 +121,64 @@ class UpdateInstallationTests(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.checkout).stdout.strip(), self.new)
         (self.config / "checkout").write_text(str(self.checkout))
         (self.config / "installed-commit").write_text(self.old + "\n")
-        result = subprocess.run(["python3", str(ROOT / "scripts/update-worker.py"), "install-update"],
+        result = subprocess.run(["python3", str(ROOT / "scripts/update-worker.py"), "install-update", "main"],
                                 env=self.env, text=True, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.config / "installed-commit").read_text().strip(), self.new)
         self.assertEqual(self.installed.read_text(), "new binary\n")
+
+    def _tag_release(self, tag):
+        """Tag the new commit as a release, then put a later commit on main after it."""
+        self.git("tag", "-a", tag, "-m", tag, self.new, cwd=self.seed)
+        (self.seed / "version").write_text("newest\n")
+        self.git("commit", "-am", "newest", cwd=self.seed)
+        self.newest = self.git("rev-parse", "HEAD", cwd=self.seed).stdout.strip()
+        self.git("push", str(self.remote), "main", tag, cwd=self.seed)
+        (self.config / "checkout").write_text(str(self.checkout))
+
+    def _run_worker(self, op, channel, tag="v1.0"):
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("worker_channel_test", ROOT / "scripts/update-worker.py")
+        worker = importlib.util.module_from_spec(spec); spec.loader.exec_module(worker)
+        # In this process, with the test's home, PATH and git settings, as systemd-run would start it.
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            worker.run(op, self.config, channel=channel, release_tag=lambda: tag)
+        return json.loads((self.config / "update-status.json").read_text())
+
+    def test_the_release_channel_installs_the_latest_release_not_main(self):
+        self._tag_release("v1.0")
+        status = self._run_worker("check-update", "release")
+        self.assertEqual((status["state"], status["latest"], status["name"], status["available"], status["channel"]), ("ready", self.new, "v1.0", True, "release"))
+        status = self._run_worker("install-update", "release")
+        self.assertEqual((status["state"], status["message"], status["available"]), ("ready", "Update installed successfully", False))
+        self.assertEqual((self.config / "installed-commit").read_text().strip(), self.new, "the release, not the later main")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.checkout).stdout.strip(), self.new)
+        self.assertEqual(self.installed.read_text(), "new binary\n")
+        self.assertIn("cargo build --release --locked as v1.0", self.log.read_text(), "named by its tag")
+        # Then following main again takes it on to the newest commit.
+        status = self._run_worker("check-update", "main")
+        self.assertEqual((status["latest"], status["name"], status["available"]), (self.newest, "main · " + self.newest[:7], True))
+
+    def test_a_copy_newer_than_the_latest_release_waits_for_a_newer_one(self):
+        self._tag_release("v1.0")
+        self.git("pull", "--ff-only", cwd=self.checkout)
+        (self.config / "installed-commit").write_text(self.newest + "\n")
+        status = self._run_worker("check-update", "release")
+        self.assertEqual((status["state"], status["available"]), ("ready", False))
+        self.assertIn("newer than the latest release (v1.0)", status["message"])
+        status = self._run_worker("install-update", "release")
+        self.assertEqual((self.config / "installed-commit").read_text().strip(), self.newest, "never goes back")
+        self.assertNotIn("cargo ", self.log.read_text() if self.log.exists() else "")
+
+    def test_only_known_channels_and_tags_are_accepted(self):
+        (self.config / "checkout").write_text(str(self.checkout))
+        with self.assertRaisesRegex(ValueError, "channel"):
+            self._run_worker("check-update", "nightly")
+        result = self.run_update("--ref", "refs/heads/other")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--ref", result.stderr)
+        self.assert_old()
 
     def test_fast_forward_build_and_activation(self):
         result = self.run_update("--expected", self.new)

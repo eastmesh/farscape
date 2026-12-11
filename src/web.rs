@@ -802,6 +802,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         let result = match text("op") {
             "check-update" => updater.check(),
             "install-update" => updater.install(),
+            "update-channel" => match value["prerelease"].as_bool() { Some(on) => updater.set_prerelease(on), None => Err("Say whether to offer pre-releases") },
             // A scan still listening carries on; one that has stopped (out of time, for a connection, or failed) starts afresh.
             "scan" => { if !scan.as_ref().is_some_and(Scanner::listening) { scan = Some(Scanner::start()); } Ok(()) }
             "connect" => {
