@@ -7,6 +7,14 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-12
+
+- On the timeline, R replies to the selected message (change it in Settings → Shortcuts).
+- With channel labels set to Emoji and name, a track taller than one line shows its name under the emoji when there is room.
+- Channel emojis are sized to fit inside their track: large emoji sizes no longer push a short track's buttons out of view, and Auto keeps a pixel spare so an emoji's edges aren't cut off.
+- A sun and moon button in the header switches the colour scheme between light and dark. Settings → Appearance → Color scheme now lists each scheme once.
+- Settings → Messages → Notifications can show a browser notification for direct messages and mentions, or for every new message, while Farscape is open. They need Farscape served over HTTPS (for example behind a reverse proxy with a certificate); on a plain `http://` address the settings are greyed out and say why.
+
 ## 2026-12-11
 
 - On Windows and Mac, the installer now lets your phones, tablets and other computers at home open Farscape, as on Linux: it prints the address to use on them. Windows may ask whether to let Farscape through its firewall; allow it on private networks. To keep Farscape to that one computer, set `FARSCAPE_BIND=127.0.0.1:8876` before running the installer. A copy you already have keeps working as before until you run the new installer again.
