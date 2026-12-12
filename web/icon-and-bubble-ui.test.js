@@ -5,7 +5,7 @@ test('single-click selects the message rather than opening the reader',()=>{asse
 test('floating and reply text bubbles have no send or close buttons',()=>{assert.doesNotMatch(html,/id="timelineComposeSend"|id="timelineComposeClose"/);assert.doesNotMatch(app,/id='messageReplySend'/);assert.match(keys,/handleComposerShortcut/);assert.match(html,/id="timelineComposeInput"[^>]*enterkeyhint="send"/i);});
 test('the e-reader view sits with the Chat and Timeline buttons and opens its /eink copy',()=>{
   const nav=html.slice(html.indexOf('<nav aria-label="View"'),html.indexOf('</nav>',html.indexOf('<nav aria-label="View"')));
-  assert.deepEqual([...nav.matchAll(/<button id="(\w+)"/g)].map(m=>m[1]),['chatTab','timelineTab','kindleTab','globalSearchButton']);
+  assert.deepEqual([...nav.matchAll(/<button id="(\w+)"/g)].map(m=>m[1]),['chatTab','timelineTab','kindleTab','globalSearchButton','colorModeToggle']);
   assert.match(app,/\$\('kindleTab'\)\.onclick = \(\) => \{ location\.href = '\/eink'; \};/);
   // Styled with the other header buttons in every rule that lists them.
   assert.equal((html.match(/#timelineTab,/g)||[]).length,(html.match(/#timelineTab,#kindleTab,/g)||[]).length);

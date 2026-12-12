@@ -484,6 +484,25 @@ function applyAppearance(theme=themeStyle,scheme=colorScheme) {
   document.documentElement.dataset.colorScheme=scheme;
 }
 applyAppearance();
+// Every colour scheme comes as a dark and a light version (…-dark, …-light; custom ones too). Settings picks the
+// scheme and the header's sun/moon button its version; the full id is what is saved and applied.
+const schemeFamily=id=>String(id||'').replace(/-(?:dark|light)$/,'');
+const schemeMode=id=>/-light$/.test(id||'')?'light':'dark';
+const knownSchemes=new Set(colorSchemes);
+// `family` in `mode`, or in its other version when it only has that one.
+function schemeVersion(family,mode){
+  const want=`${family}-${mode}`,other=`${family}-${mode==='light'?'dark':'light'}`;
+  return knownSchemes.has(want)||!knownSchemes.has(other)?want:other;
+}
+function syncColorSchemeControls(){
+  const select=$('colorScheme');if(select)select.value=schemeFamily(colorScheme);
+  const toggle=$('colorModeToggle');if(!toggle)return;
+  const light=schemeMode(colorScheme)==='light',pair=knownSchemes.has(`${schemeFamily(colorScheme)}-${light?'dark':'light'}`);
+  toggle.setAttribute('aria-pressed',String(light));toggle.disabled=!pair;
+  toggle.title=pair?`Switch to ${light?'dark':'light'} mode`:`This colour scheme only has a ${light?'light':'dark'} version`;
+}
+function setColorScheme(id){colorScheme=id;applyAppearance();syncColorSchemeControls();try{localStorage.setItem('colorScheme',id);}catch{}}
+function toggleColorMode(){setColorScheme(schemeVersion(schemeFamily(colorScheme),schemeMode(colorScheme)==='light'?'dark':'light'));}
 let timeFormat='24';
 try { if(localStorage.getItem('timeFormat')==='12') timeFormat='12'; } catch {}
 let clockLayout='seconds';
@@ -5463,29 +5482,37 @@ window.addEventListener('storage',event=>{
   if(trackGroupSettingsId && !trackGroupById(trackGroupSettingsId))$('trackGroupSettingsDialog').close();
 });
 $('themeStyle').value=themeStyle;
-$('colorScheme').value=colorScheme;
+syncColorSchemeControls();
 $('themeStyle').onchange=()=>{themeStyle=$('themeStyle').value;applyAppearance();try{localStorage.setItem('themeStyle',themeStyle);}catch{}};
-$('colorScheme').onchange=()=>{colorScheme=$('colorScheme').value;applyAppearance();try{localStorage.setItem('colorScheme',colorScheme);}catch{}};
+$('colorScheme').onchange=()=>setColorScheme(schemeVersion($('colorScheme').value,schemeMode(colorScheme)));
+$('colorModeToggle').onclick=toggleColorMode;
 fetch('custom-themes.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(custom=>{
   if(!custom||typeof custom!=='object'||Array.isArray(custom)||
      (custom.styles!==undefined&&!Array.isArray(custom.styles))||
      (custom.schemes!==undefined&&!Array.isArray(custom.schemes))) throw new Error('Invalid custom themes manifest');
-  const addCustom=(select,list,current,fallback,reset)=>{
-    const ids=[],group=document.createElement('optgroup');group.label='Custom';
+  // Custom colour schemes are listed once per scheme (valueOf gives its family), like the built-in ones.
+  const addCustom=(select,list,current,fallback,reset,valueOf=id=>id)=>{
+    const ids=[],values=new Set(),group=document.createElement('optgroup');group.label='Custom';
     for(const item of Array.isArray(list)?list:[]) {
       if(!customAppearance(item?.id)) continue;
-      const option=document.createElement('option');option.value=item.id;option.textContent=String(item.label||item.id);group.append(option);ids.push(item.id);
+      ids.push(item.id);
+      const value=valueOf(item.id);if(values.has(value)) continue;values.add(value);
+      const label=String(item.label||item.id),plain=value===item.id?label:label.replace(/\s*[·(–-]?\s*(?:dark|light)\)?\s*$/i,'')||value;
+      const option=document.createElement('option');option.value=value;option.textContent=plain;group.append(option);
     }
     if(ids.length) select.append(group);
-    if(customAppearance(current)) { if(ids.includes(current)) select.value=current; else { reset(fallback); select.value=fallback; } }
+    if(customAppearance(current)) { if(ids.includes(current)) select.value=valueOf(current); else { reset(fallback); select.value=valueOf(fallback); } }
+    return ids;
   };
   addCustom($('themeStyle'),custom.styles,themeStyle,'modern',value=>{themeStyle=value;applyAppearance();try{localStorage.setItem('themeStyle',value);}catch{}});
-  addCustom($('colorScheme'),custom.schemes,colorScheme,'standard-dark',value=>{colorScheme=value;applyAppearance();try{localStorage.setItem('colorScheme',value);}catch{}});
+  for(const item of Array.isArray(custom.schemes)?custom.schemes:[]) if(customAppearance(item?.id)) knownSchemes.add(item.id);
+  addCustom($('colorScheme'),custom.schemes,colorScheme,'standard-dark',setColorScheme,schemeFamily);
+  syncColorSchemeControls();
 }).catch(()=>{
   // A failed manifest cannot tell us whether saved custom IDs are invalid.
   // Use built-in defaults for this session, but leave the saved choices intact.
   if(customAppearance(themeStyle)) {themeStyle='modern';$('themeStyle').value=themeStyle;}
-  if(customAppearance(colorScheme)) {colorScheme='standard-dark';$('colorScheme').value=colorScheme;}
+  if(customAppearance(colorScheme)) {colorScheme='standard-dark';syncColorSchemeControls();}
   applyAppearance();
 });
 let vividTimeline=false;
