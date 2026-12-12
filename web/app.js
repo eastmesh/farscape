@@ -1826,7 +1826,7 @@ function fillTrackGroupLabel(toggle,group,collapsed) {
   if(!emoji){toggle.append(element('span',group.name,'track-group-name'));return;}
   toggle.classList?.add('has-track-emoji');
   toggle.append(trackEmojiMark(emoji));
-  if(channelLabelMode==='emoji-name')toggle.append(element('span',group.name,'track-group-name'));
+  if(channelLabelMode==='emoji-name'){toggle.classList?.add('emoji-with-name');toggle.append(element('span',group.name,'track-group-name'));}
 }
 function channelTrackLabel(kind,id,name) {
   const emoji=channelTrackEmoji(kind,id);
@@ -1879,7 +1879,7 @@ function fillChannelTrackLabel(title,kind,id,name) {
   title.classList?.add('has-track-emoji');
   title.replaceChildren(mark);
   // The name has its own box so the label can centre the emoji with flex layout and still cut a long name short.
-  if(channelLabelMode==='emoji-name')title.append(element('span',name,'track-name'));
+  if(channelLabelMode==='emoji-name'){title.classList?.add('emoji-with-name');title.append(element('span',name,'track-name'));}
 }
 // How far (in em) to move an emoji so its drawn shape, not its line box, is centred. Emoji fonts place their glyphs
 // differently (Apple Color Emoji sits high in its box), so each one is measured once with canvas text metrics. A
@@ -1925,29 +1925,45 @@ function trackEmojiMark(emoji){
 // Auto emoji size: each track emoji fills the height its header leaves free (all of a one-line
 // track's label; the space above the track buttons on taller tracks), then shrinks if it would be
 // wider than the label. In emoji-and-name mode up to half the label width stays for the name.
+// On a track taller than one line, emoji-and-name labels put the name under the emoji when there is
+// room for it there (an emoji at least as tall as the name above it); the emoji then fits what is left.
 function fitAutoTrackEmojis(trackRows) {
-  const auto=channelEmojiSize==='auto';
-  if(!auto&&CHANNEL_EMOJI_SIZES[channelEmojiSize]<=1)return;
+  const auto=channelEmojiSize==='auto',grown=auto||CHANNEL_EMOJI_SIZES[channelEmojiSize]>1,stacking=channelLabelMode==='emoji-name';
+  if(!grown&&!stacking)return;
   const px=value=>parseFloat(value)||0;
   for(const {lane} of trackRows) {
     const header=lane.previousElementSibling,label=header?.querySelector('.name'),mark=label?.querySelector('.track-emoji');
     if(!mark)continue;
-    mark.style.fontSize='';
+    mark.style.fontSize='';label.classList.remove('stacked-track-label');
     const headerStyle=getComputedStyle(header),labelStyle=getComputedStyle(label);
     const compact=header.parentElement.classList.contains('compact-track-row');
     const labelChrome=px(labelStyle.paddingTop)+px(labelStyle.paddingBottom)+px(labelStyle.borderTopWidth)+px(labelStyle.borderBottomWidth);
+    // A label taller than its track makes the header taller than its row, which then cuts the header off: measure
+    // against the row instead.
+    const headerLimit=Math.min(header.clientHeight,header.parentElement.clientHeight||header.clientHeight);
     let height;
     if(compact) height=label.getBoundingClientRect().height-labelChrome;
     else {
       const others=[...header.children].filter(child=>child!==label && !child.hidden && !['absolute','fixed'].includes(getComputedStyle(child).position) && child.getBoundingClientRect().height>0);
       const othersHeight=others.reduce((sum,child)=>{const cs=getComputedStyle(child);return sum+child.getBoundingClientRect().height+px(cs.marginTop)+px(cs.marginBottom);},0);
-      height=header.clientHeight-px(headerStyle.paddingTop)-px(headerStyle.paddingBottom)-othersHeight-px(headerStyle.rowGap)*others.length-labelChrome;
+      height=headerLimit-px(headerStyle.paddingTop)-px(headerStyle.paddingBottom)-othersHeight-px(headerStyle.rowGap)*others.length-labelChrome;
     }
-    // Space taken before the emoji: a DM/room icon, or a group's chevron and the gap after it.
-    const icon=label.querySelector('.track-type-icon,.track-group-chevron'),iconWidth=icon?icon.getBoundingClientRect().width+px(getComputedStyle(icon).marginLeft)+px(getComputedStyle(icon).marginRight)+(icon.nextSibling?px(labelStyle.columnGap):0):0;
+    let stacked=false;
+    const name=mark.nextElementSibling;
+    if(stacking && !compact && name && label.classList.contains('emoji-with-name')) {
+      label.classList.add('stacked-track-label');
+      const nameHeight=name.getBoundingClientRect().height,below=nameHeight+px(getComputedStyle(label).rowGap);
+      if(height-below>=nameHeight){stacked=true;height-=below;}
+      else label.classList.remove('stacked-track-label');
+    }
+    if(!grown&&!stacked)continue;
+    // Space taken before the emoji: a DM/room icon, or a group's chevron and the gap after it (a stacked group's
+    // chevron sits in the label's padding instead).
+    const icon=label.querySelector('.track-type-icon,.track-group-chevron'),iconStyle=icon&&getComputedStyle(icon);
+    const iconWidth=icon&&iconStyle.position!=='absolute'?icon.getBoundingClientRect().width+px(iconStyle.marginLeft)+px(iconStyle.marginRight)+(icon.nextSibling?px(labelStyle.columnGap):0):0;
     const contentWidth=label.clientWidth-px(labelStyle.paddingLeft)-px(labelStyle.paddingRight)-iconWidth;
     let nameWidth=0;
-    if(mark.nextSibling) {const range=document.createRange();range.setStartAfter(mark);range.setEndAfter(label.lastChild);nameWidth=range.getBoundingClientRect().width;}
+    if(mark.nextSibling && !stacked) {const range=document.createRange();range.setStartAfter(mark);range.setEndAfter(label.lastChild);nameWidth=range.getBoundingClientRect().width;}
     const width=contentWidth-Math.min(nameWidth,contentWidth/2);
     if(!(height>0 && width>0))continue;
     // A chosen size stays as it is where it fits, and shrinks to fit a track too short or narrow for it.
@@ -1958,7 +1974,7 @@ function fitAutoTrackEmojis(trackRows) {
     mark.style.fontSize=`${size}px`;
     // The label's line box can be a little taller than the emoji; trim any remaining overflow.
     for(let tries=0;tries<4;tries++) {
-      const over=Math.max(compact?label.scrollHeight-label.clientHeight:header.scrollHeight-header.clientHeight,mark.getBoundingClientRect().width-width);
+      const over=Math.max(compact?label.scrollHeight-label.clientHeight:header.scrollHeight-headerLimit,mark.getBoundingClientRect().width-width);
       if(over<=0 || size<=8)break;
       size=Math.max(8,size-Math.ceil(over));mark.style.fontSize=`${size}px`;
     }
@@ -1967,7 +1983,7 @@ function fitAutoTrackEmojis(trackRows) {
 // Refit after layout changes that do not redraw the timeline (window resizes) and once late
 // emoji or label fonts arrive: measuring with a fallback font leaves the emoji the wrong size.
 function refitAutoTrackEmojis() {
-  if(CHANNEL_EMOJI_SIZES[channelEmojiSize]<=1&&channelEmojiSize!=='auto' || mode!=='timeline')return;
+  if(CHANNEL_EMOJI_SIZES[channelEmojiSize]<=1&&channelEmojiSize!=='auto'&&channelLabelMode!=='emoji-name' || mode!=='timeline')return;
   const board=$('board');if(!board)return;
   fitAutoTrackEmojis([...board.querySelectorAll('.row[data-track-key] > .lane,.row[data-track-group-row] > .track-group-bar')].map(lane=>({lane})));
 }
@@ -3817,13 +3833,27 @@ function resizeMessageBubble(input){
 // Reply uses the normal floating composer, placed where the actions bubble was, with the reply mention filled in.
 messageActionReply.onclick=()=>{
   if(!actionBubbleMessage)return;
-  const message=actionBubbleMessage,rect=$('messageActionsBubble').getBoundingClientRect();
+  replyToMessage(actionBubbleMessage,$('messageActionsBubble').getBoundingClientRect());
+};
+function replyToMessage(message,rect){
   const initial=readerReplyDraft('','',message[2],trackKind(message[0]),message[7]===true||message[2]==='You');
   closeMessageActionsBubble();
   if($('messageZoomDialog').open){zoomMessage=message;openMessageZoomReply();return;}
   if(mode==='chat'){replyInChat(message);return;}
   openTimelineComposer(message[0],{clientX:rect.left-8,clientY:rect.top-8},{text:initial.text,autoPrefix:initial.autoPrefix,draftKey:messageKey(message),message});
-};
+}
+// The timeline's reply shortcut (R by default): the reply composer opens by the selected message's bubble, or mid-board
+// when that bubble is scrolled out of view. False when no message is selected, so the key does nothing.
+function replyToSelectedMessage(){
+  if(mode!=='timeline' || !selected)return false;
+  const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(selected));
+  let rect=clip?.getBoundingClientRect();
+  if(!rect || rect.bottom<0 || rect.top>window.innerHeight || rect.right<0 || rect.left>window.innerWidth){
+    const board=$('board').getBoundingClientRect();rect={left:board.left+board.width/2-150,top:Math.max(16,board.top+board.height/3)};
+  }
+  replyToMessage(selected,{left:rect.left+8,top:rect.top+8});
+  return true;
+}
 function styleTimelineComposer(destination,bubble) { styleAsOutgoingMessage(destination,bubble,[...outgoingLook,'width']); }
 // Copy the look of a message we send to `destination` (a hidden sample clip in its lane), so what we type matches what appears after sending.
 function styleAsOutgoingMessage(destination,bubble,properties) {

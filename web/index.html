@@ -525,6 +525,11 @@ body:not(.header-collapsed) #board .timeline-logo{display:none}
 @media(forced-colors:active){#board .timeline-logo{display:none}}
 #board .track-emoji{display:inline-block;flex:none;font-size:var(--channel-emoji-size,1em);line-height:normal;vertical-align:middle;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;transform:translateY(var(--emoji-ink-shift,0))}#board .track-header .name.has-track-emoji{display:flex;align-items:center;gap:.35em;overflow:visible}#board .track-header .name.has-track-emoji .track-type-icon{flex:none;margin-right:0}#board .track-header .name.has-track-emoji .track-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 html:is([data-channel-emoji-size="large"],[data-channel-emoji-size="xlarge"],[data-channel-emoji-size="huge"],[data-channel-emoji-size="auto"]) #board :is(.row[data-track-key],.row.track-group-row):not(.compact-track-row) .track-header .name.has-track-emoji{height:auto}
+/* On a track taller than one line, the app puts an emoji-and-name label's name under the emoji when it fits (stacked-track-label). */
+#board :is(.row[data-track-key],.row.track-group-row):not(.compact-track-row) .track-header .name.has-track-emoji.stacked-track-label{flex:1 1 auto;height:auto;flex-direction:column;justify-content:center;align-items:center;gap:.1em;text-align:center}
+#board .track-header .name.stacked-track-label :is(.track-name,.track-group-name){max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#board .row.track-group-row .track-header .name.stacked-track-label{position:relative;padding-left:22px;padding-right:22px}
+#board .track-header .name.stacked-track-label .track-group-chevron{position:absolute;left:8px;top:50%;transform:translateY(-50%)}
 #board .track-actions{padding:0 3px}
 #board .track-reorder,#board .track-hide,#board .track-color-button{min-height:32px}
 #board .row[data-track-key].compact-track-row .track-header .name{height:100%;min-height:0}
