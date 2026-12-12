@@ -1936,6 +1936,16 @@ function measureEmojiAt100px(emoji){
   if(top<0)return {};
   return {fontBoundingBoxAscent:font.fontBoundingBoxAscent,fontBoundingBoxDescent:font.fontBoundingBoxDescent,actualBoundingBoxAscent:baseline-top,actualBoundingBoxDescent:bottom+1-baseline};
 }
+// How tall the emoji is drawn, in em: some emoji fonts draw past the box their metrics give, and a header that
+// clips would cut those off, so Auto size fits whichever is taller. 0 when it cannot be measured.
+const emojiInkHeights=new Map();
+function emojiInkHeight(emoji,measure=measureEmojiAt100px){
+  if(emojiInkHeights.has(emoji))return emojiInkHeights.get(emoji);
+  let height=0;
+  try{const m=measure(emoji),ink=m.actualBoundingBoxAscent+m.actualBoundingBoxDescent;if(Number.isFinite(ink)&&ink>0&&ink<300)height=ink/100;}catch{}
+  emojiInkHeights.set(emoji,height);
+  return height;
+}
 function trackEmojiMark(emoji){
   const mark=element('span',emoji,'track-emoji'),shift=emojiInkShift(emoji,measureEmojiAt100px);
   if(shift)mark.style?.setProperty('--emoji-ink-shift',`${shift}em`);
@@ -1987,9 +1997,11 @@ function fitAutoTrackEmojis(trackRows) {
     if(!(height>0 && width>0))continue;
     // A chosen size stays as it is where it fits, and shrinks to fit a track too short or narrow for it.
     if(!auto){const natural=mark.getBoundingClientRect();if(natural.height<=height && natural.width<=width)continue;height=Math.min(height,parseFloat(getComputedStyle(mark).fontSize)||height);}
+    // One pixel is kept spare so rounding at fractional display scales never trims the edge of the emoji.
+    height=Math.max(1,height-1);
     mark.style.fontSize=`${height}px`;
-    const box=mark.getBoundingClientRect();
-    let size=Math.max(8,Math.floor(height*Math.min(1,width/box.width,height/box.height)));
+    const box=mark.getBoundingClientRect(),drawn=Math.max(box.height,emojiInkHeight(mark.textContent)*height);
+    let size=Math.max(8,Math.floor(height*Math.min(1,width/box.width,height/drawn)));
     mark.style.fontSize=`${size}px`;
     // The label's line box can be a little taller than the emoji; trim any remaining overflow.
     for(let tries=0;tries<4;tries++) {

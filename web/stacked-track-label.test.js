@@ -13,3 +13,13 @@ test('emojis are fitted to the row, not to a header the label has stretched past
  assert.match(fit,/headerLimit=Math\.min\(header\.clientHeight,header\.parentElement\.clientHeight\|\|header\.clientHeight\)/);
  assert.match(fit,/header\.scrollHeight-headerLimit/);
 });
+test('auto size fits the drawn emoji as well as its font box, with a pixel spare',()=>{
+ const fit=app.slice(app.indexOf('function fitAutoTrackEmojis('),app.indexOf('function refitAutoTrackEmojis('));
+ assert.match(fit,/height=Math\.max\(1,height-1\);/);
+ assert.match(fit,/drawn=Math\.max\(box\.height,emojiInkHeight\(mark\.textContent\)\*height\)/);
+ const vm=require('node:vm'),ctx={};vm.createContext(ctx);
+ vm.runInContext(app.slice(app.indexOf('const emojiInkHeights='),app.indexOf('function trackEmojiMark('))+'\nthis.f=emojiInkHeight;',ctx);
+ assert.equal(ctx.f('A',()=>({actualBoundingBoxAscent:100,actualBoundingBoxDescent:30})),1.3);
+ assert.equal(ctx.f('B',()=>({})),0);
+ assert.equal(ctx.f('C',()=>{throw Error('no canvas');}),0);
+});
