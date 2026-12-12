@@ -4516,6 +4516,7 @@ async function refresh() {
     } else syncComposer();
     const arrived=processChannelNotifications(state);
     if(arrived?.length)glowForArrivals(arrived,state);
+    if(arrived?.length)notifyArrivals(arrived);
   } catch(err) { channelAudioDetector.reset();radioReady=false; syncComposer(); setConnectionIndicator(err.message,false); $('connectionDetail').textContent=err.message; renderConnectionNow(null); }
   finally { refreshing=false; }
 }
@@ -5653,6 +5654,8 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
   CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','chatShowComposer','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
+// Notification choices travel with profiles; the browser's permission does not.
+PROFILE_KEYS.push('notificationMode','notifyBackgroundOnly','notifyShowText');
 // Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
 // what the conversation records hold.
 const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
@@ -5888,6 +5891,64 @@ for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderC
   control.checked=feature.get();
   control.onchange=()=>{try{localStorage.setItem(key,control.checked?'on':'off');}catch{}feature.set(control.checked);};
 }
+// Desktop notifications (Settings → Messages → Notifications): one per conversation for the messages that just arrived,
+// replacing that conversation's previous one. Clicking it brings Farscape forward at the latest message.
+const NOTIFY=window.MessageNotifications;
+let notificationMode='off',notifyBackgroundOnly=true,notifyShowText=true;
+try{
+  notificationMode=NOTIFY?NOTIFY.normaliseMode(localStorage.getItem('notificationMode')):'off';
+  notifyBackgroundOnly=localStorage.getItem('notifyBackgroundOnly')!=='off';
+  notifyShowText=localStorage.getItem('notifyShowText')!=='off';
+}catch{}
+function notifyArrivals(arrived){
+  if(!NOTIFY || notificationMode==='off' || !arrived?.messages || NOTIFY.availability(window)!=='granted')return;
+  if(notifyBackgroundOnly && document.visibilityState==='visible' && document.hasFocus())return;
+  const ownName=lastState?.radio?.name||'';
+  for(const key of arrived){
+    const fresh=arrived.messages.get(key)||[],id=fresh[0]?.[0];
+    if(id===undefined || !title(id))continue;
+    const kind=trackKind(id),muted=chatIsMuted(id);
+    const shown=fresh.filter(m=>NOTIFY.wanted(notificationMode,{kind,text:m[3],ownName,muted}));
+    if(!shown.length)continue;
+    const last=shown[shown.length-1];
+    const {title:heading,body}=NOTIFY.content({kind,conversation:title(id),sender:last[2],messages:shown,showText:notifyShowText});
+    NOTIFY.show(window,{title:heading,body,tag:`farscape:${key}`,icon:'/assets/farscape-app-192.png',onclick:()=>openNotifiedMessage(last)});
+  }
+}
+function openNotifiedMessage(message){
+  try{window.focus();}catch{}
+  const current=data.find(m=>m[0]===message[0] && m[4]===message[4])||message;
+  if(mode==='chat')showMessageInChat(current);else showMessageOnTimeline(current);
+}
+function syncNotificationSettings(){
+  const state=NOTIFY?NOTIFY.availability(window):'unsupported',usable=state==='default'||state==='granted';
+  $('notificationMode').value=notificationMode;
+  for(const id of ['notificationMode','notifyBackgroundOnly','notifyShowText'])$(id).disabled=!usable&&state!=='denied';
+  $('notifyBackgroundOnly').checked=notifyBackgroundOnly;$('notifyShowText').checked=notifyShowText;
+  $('notificationTest').disabled=!usable;
+  // While off, only say something when notifications could not be turned on as things stand.
+  $('notificationStatus').textContent=NOTIFY&&(notificationMode!=='off'||!usable||state==='denied')?NOTIFY.statusText(state):'';
+}
+async function ensureNotificationPermission(){
+  if(!NOTIFY)return 'unsupported';
+  const state=NOTIFY.availability(window);
+  return state==='default'?NOTIFY.requestPermission(window):state;
+}
+$('notificationMode').onchange=async()=>{
+  notificationMode=NOTIFY?NOTIFY.normaliseMode($('notificationMode').value):'off';
+  try{localStorage.setItem('notificationMode',notificationMode);}catch{}
+  if(notificationMode!=='off')await ensureNotificationPermission();
+  syncNotificationSettings();
+};
+$('notifyBackgroundOnly').onchange=()=>{notifyBackgroundOnly=$('notifyBackgroundOnly').checked;try{localStorage.setItem('notifyBackgroundOnly',notifyBackgroundOnly?'on':'off');}catch{}};
+$('notifyShowText').onchange=()=>{notifyShowText=$('notifyShowText').checked;try{localStorage.setItem('notifyShowText',notifyShowText?'on':'off');}catch{}};
+$('notificationTest').onclick=async()=>{
+  const state=await ensureNotificationPermission();
+  if(state==='granted' && !NOTIFY.show(window,{title:'Farscape',body:'Notifications are working.',tag:'farscape:test',icon:'/assets/farscape-app-192.png'}))
+    $('notificationStatus').textContent='The browser refused to show it. Some browsers (Android’s, for one) only allow notifications from installed apps.';
+  else syncNotificationSettings();
+};
+syncNotificationSettings();
 $('rulerDayNight').checked=rulerDayNight;
 $('rulerDayNight').onchange=()=>{rulerDayNight=$('rulerDayNight').checked;try{localStorage.setItem('rulerDayNight',rulerDayNight?'on':'off');}catch{}const ruler=$('board').querySelector('.row:first-child .lane');if(ruler)renderRulerTicks(ruler);};
 $('timeFormat').onchange=()=>{ timeFormat=$('timeFormat').value; try{localStorage.setItem('timeFormat',timeFormat);}catch{} updateSystemClock(); if(mode==='chat') chat(); else timeline(); };

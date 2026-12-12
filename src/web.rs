@@ -563,6 +563,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/", "text/html; charset=utf-8", include_bytes!("../web/index.html")),
     ("/compat.js", "text/javascript; charset=utf-8", include_bytes!("../web/compat.js")),
     ("/channel-audio.js", "text/javascript; charset=utf-8", include_bytes!("../web/channel-audio.js")),
+    ("/notifications.js", "text/javascript; charset=utf-8", include_bytes!("../web/notifications.js")),
     ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../web/app.js")),
     ("/button-shortcuts.js", "text/javascript; charset=utf-8", include_bytes!("../web/button-shortcuts.js")),
     ("/global-search.js", "text/javascript; charset=utf-8", include_bytes!("../web/global-search.js")),
