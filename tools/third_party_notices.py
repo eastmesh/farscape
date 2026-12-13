@@ -111,7 +111,7 @@ def generate():
         "THIRD-PARTY SOFTWARE NOTICES",
         "Farscape Web Service for MeshCore",
         "",
-        "This application is licensed under the GNU General Public License v3.0 (see LICENSE).",
+        "This application is licensed under the GNU General Public License v3.0 only (see LICENSE).",
         "It includes the open-source components listed below, each under its own licence.",
         "Where a component offers a choice of licences, any of them may apply. This list covers",
         "every platform (Linux, Windows and macOS), so a given build contains only a subset.",
