@@ -16,7 +16,7 @@
     // The message selected on the timeline: what its double-click menu does.
     'context:messageActions':'M','context:enlarge':'Z','context:showInChat':'O',
     // Writing to the selected track.
-    'context:compose':'N','context:composeLarge':'Shift+N',
+    'context:compose':'N','context:composeLarge':'Shift+N','context:hideTrack':'H',
     // The header's buttons, in Chat and on the timeline.
     'view:chat':'1','view:timeline':'2','view:eink':'3','view:settings':',','view:colorMode':'D',
     // The open chat.
@@ -91,7 +91,7 @@
     'height:selectedTaller':'Selected track: one line taller','height:selectedShorter':'Selected track: one line shorter',
     'compose:send':'Floating composer: send','compose:close':'Floating composer: close','reply:send':'Reply bubble: send','global:search':'Search messages',
     'context:messageActions':'Selected message: actions (copy, favourite, block…)','context:enlarge':'Selected message: enlarge','context:showInChat':'Selected message: show in Chat',
-    'context:compose':'Selected track: write a message (floating bubble)','context:composeLarge':'Selected track: write a message (large bubble)',
+    'context:compose':'Selected track: write a message (floating bubble)','context:composeLarge':'Selected track: write a message (large bubble)','context:hideTrack':'Selected track or group: hide (or unhide)',
     'view:chat':'Open Chat','view:timeline':'Open the timeline','view:eink':'Open the e-reader view','view:settings':'Open Settings','view:colorMode':'Switch between light and dark',
     'chat:mute':'Chat: mute or unmute','chat:favourite':'Chat: add to or remove from favourites','chat:region':'Chat: channel region',
     'chat:markRead':'Chat: mark every chat as read','chat:list':'Chat: find a chat','chat:newest':'Chat: jump to the newest message'
@@ -101,7 +101,7 @@
     'context:zoomIn':null,'alternate:zoomIn':null,'context:zoomOut':null,'alternate:zoomOut':null,
     'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,'reader:switchView':null,
     'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton',
-    'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,'context:compose':null,'context:composeLarge':null,
+    'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,'context:compose':null,'context:composeLarge':null,'context:hideTrack':null,
     'view:chat':'chatTab','view:timeline':'timelineTab','view:eink':'kindleTab','view:settings':'radioButton','view:colorMode':'colorModeToggle',
     'chat:mute':'chatMute','chat:favourite':'chatFavourite','chat:region':'chatRegion','chat:markRead':'chatMarkAllRead','chat:list':null,'chat:newest':'chatJumpBottom'
   };
@@ -110,8 +110,12 @@
   function baseLabel(button){return button.getAttribute('aria-label')||button.textContent.trim()||button.getAttribute('title')||button.getAttribute('data-tooltip-title')||'Toolbar button';}
   // While the page draws an element's tooltip, its title is held in data-tooltip-title (see app.js); write there then.
   function setTitle(el,text){const held=el.hasAttribute('data-tooltip-title')?'data-tooltip-title':'title';if(el.getAttribute(held)!==text)el.setAttribute(held,text);}
+  // Buttons whose own label changes with their state (or reads out the clock) get a steady name in Settings.
+  const steadyNames={'id:fullscreenToggle':'Fullscreen or focus mode','id:collapseHeader':'Hide or show the header','id:collapseToolbar':'Hide or show the toolbar',
+    'id:showAll':'Show or hide hidden tracks','id:exitTrackFocus':'Back to all tracks','id:playheadClock':'Clock detail','id:playToggle':'Play or pause',
+    'id:previousMessage':'Previous message','id:nextMessage':'Next message','id:followToggle':'Follow latest on or off','id:liveToggle':'Follow new messages on or off'};
   function actions(){
-    const buttons=toolbarButtons(),base=buttons.map(button=>({key:keyFor(button),label:baseLabel(button),button})).filter(a=>a.key);
+    const buttons=toolbarButtons(),base=buttons.map(button=>{const key=keyFor(button);return {key,label:steadyNames[key]||baseLabel(button),button};}).filter(a=>a.key);
     const special=Object.entries(labels).map(([key,label])=>({key,label,button:linked[key]?document.getElementById(linked[key]):null}));
     return [...base,...special];
   }
@@ -135,9 +139,39 @@
       const aria=shortcuts.join(' ');if(aria)button.setAttribute('aria-keyshortcuts',aria);else button.removeAttribute('aria-keyshortcuts');
     }
   }
+  // Settings shows the actions in these groups, as the README lists them.
+  const shortcutGroups=[['anywhere','Anywhere'],['timeline','Timeline'],['selected','Selected message or track'],['bubble','Big bubble'],['boxes','Text boxes'],['chat','Chat']];
+  const selectedKeys=['context:reply','context:messageActions','context:enlarge','context:showInChat','context:compose','context:composeLarge','context:hideTrack'];
+  function shortcutGroup(key){
+    if(key==='global:search'||key.startsWith('view:')||key==='id:fullscreenToggle'||key==='id:collapseHeader')return 'anywhere';
+    if(key.startsWith('chat:'))return 'chat';
+    if(key.startsWith('reader:'))return 'bubble';
+    if(key.startsWith('compose:')||key.startsWith('reply:'))return 'boxes';
+    return selectedKeys.includes(key)?'selected':'timeline';
+  }
+  function groupedActions(items){return shortcutGroups.map(([id,title])=>({id,title,items:items.filter(item=>shortcutGroup(item.key)===id)})).filter(group=>group.items.length);}
   function renderTargets(){
-    const current=target.value,bindings=toolbarBindings(),items=actions();
-    target.replaceChildren(...items.map(item=>{const option=document.createElement('option'),chord=effectiveBinding(bindings,item.key);option.value=item.key;option.textContent=`${item.label} — ${chord||'Unassigned'}${item.key==='global:search' && globalBindingConflict(chord)?' (conflicts with saved shortcut)':''}`;return option;}));
+    const current=target.value,bindings=toolbarBindings(),items=actions(),groups=groupedActions(items);
+    const conflict=(item,chord)=>item.key==='global:search' && globalBindingConflict(chord)?' (conflicts with saved shortcut)':'';
+    target.replaceChildren(...groups.map(group=>{
+      const optgroup=document.createElement('optgroup');optgroup.label=group.title;
+      optgroup.replaceChildren(...group.items.map(item=>{const option=document.createElement('option'),chord=effectiveBinding(bindings,item.key);option.value=item.key;option.textContent=`${item.label} — ${chord||'Unassigned'}${conflict(item,chord)}`;return option;}));
+      return optgroup;
+    }));
+    // Every shortcut at a glance, in the same groups; choosing a row picks it in the editor above.
+    const list=document.getElementById('shortcutList');
+    if(list)list.replaceChildren(...groups.map(group=>{
+      const section=document.createElement('section'),heading=document.createElement('h3'),table=document.createElement('table'),body=document.createElement('tbody');
+      heading.textContent=group.title;
+      body.replaceChildren(...group.items.map(item=>{
+        const row=document.createElement('tr'),name=document.createElement('th'),pick=document.createElement('button'),keyCell=document.createElement('td'),chord=effectiveBinding(bindings,item.key);
+        name.scope='row';pick.type='button';pick.className='shortcut-pick';pick.value=item.key;pick.textContent=item.label;name.replaceChildren(pick);
+        if(chord){const kbd=document.createElement('kbd');kbd.textContent=chord;keyCell.replaceChildren(kbd);}else keyCell.textContent='Unassigned';
+        if(conflict(item,chord))keyCell.title='Conflicts with a saved shortcut';
+        row.replaceChildren(name,keyCell);return row;
+      }));
+      table.replaceChildren(body);section.replaceChildren(heading,table);return section;
+    }));
     if(items.some(item=>item.key===current))target.value=current;
     capture.value=effectiveBinding(bindings,target.value);
   }
@@ -157,6 +191,11 @@
     try{localStorage.setItem(storageKey,JSON.stringify(updated));}catch{status.textContent='Unable to save shortcuts in this browser.';return;}
     saved=updated;renderTargets();refreshTooltips();status.textContent=mode==='clear'?'Shortcut cleared.':mode==='reset'?'Default restored.':'Shortcut saved.';
   }
+  document.getElementById('shortcutList')?.addEventListener('click',event=>{
+    const pick=event.target.closest?.('.shortcut-pick');if(!pick)return;
+    target.value=pick.value;capture.value=effectiveBinding(toolbarBindings(),target.value);status.textContent='Press the new key or keys, then Save shortcut.';
+    document.getElementById('shortcutMappingEditor').scrollIntoView?.({block:'nearest'});capture.focus({preventScroll:true});
+  });
   target.addEventListener('change',()=>{capture.value=effectiveBinding(toolbarBindings(),target.value);status.textContent='';});
   document.getElementById('shortcutSave').addEventListener('click',()=>store('save'));
   document.getElementById('shortcutClear').addEventListener('click',()=>store('clear'));
@@ -193,6 +232,7 @@
     else if(key==='context:next')playbackRunning?adjustPlaybackSpeed(1):seekPlayback(1);
     else if(key==='context:reply'){if(!replyToSelectedMessage())return false;}
     else if(key==='context:compose'||key==='context:composeLarge'){if(!composeOnSelectedTrack(key==='context:composeLarge'))return false;}
+    else if(key==='context:hideTrack'){if(!window.hideSelectedTrack?.())return false;}
     else if(key==='context:messageActions'||key==='context:enlarge'||key==='context:showInChat'){if(!selectedMessageAction(key.slice(8)))return false;}
     else if(key==='id:playToggle'||key==='alternate:playToggle')togglePlayback();
     else if(key==='id:previousMessage')seekPlayback(-1);

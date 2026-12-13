@@ -3984,6 +3984,16 @@ function selectedMessageAction(kind){
 }
 // Write to the selected track from the keyboard: the floating bubble beside its newest message in view (or at the
 // right of its lane), or the large bubble. Not for a group, which has no one conversation to write to.
+// H on the timeline: the selected group's or track's own hide button, so it hides it, or unhides it while hidden tracks
+// are shown.
+window.hideSelectedTrack=function(){
+  if(mode!=='timeline')return false;
+  const rows=[...$('board').querySelectorAll('.row')];let row=null;
+  if(selectedTrackGroup)row=rows.find(r=>r.dataset.trackGroupRow===String(selectedTrackGroup));
+  else if(Number.isInteger(activeChannel)&&title(activeChannel)){const key=trackKey(trackKind(activeChannel),activeChannel);row=rows.find(r=>r.dataset.trackKey===key);}
+  const hide=row?.querySelector('.track-header .track-hide');if(!hide)return false;
+  hide.click();return true;
+};
 function composeOnSelectedTrack(large){
   if(mode!=='timeline' || selectedTrackGroup || !Number.isInteger(activeChannel) || !title(activeChannel))return false;
   if(large){openMessageZoomCompose(activeChannel);return true;}
