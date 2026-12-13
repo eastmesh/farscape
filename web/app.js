@@ -3015,6 +3015,7 @@ fullscreenButton.onclick=async()=>{
       const request=document.documentElement.requestFullscreen||document.documentElement.webkitRequestFullscreen;
       if(typeof request!=='function'){toggleFocusMode();return;}
       await request.call(document.documentElement);
+      lockFullscreenEscape();
     }
     updateFullscreenButton();
   }catch(err){if(!activeFullscreenElement())toggleFocusMode();else {$('fullscreenNoticeText').textContent='Unable to exit fullscreen. Use your browser or device controls to exit.';$('fullscreenNotice').hidden=false;}}
@@ -3022,13 +3023,27 @@ fullscreenButton.onclick=async()=>{
 $('fullscreenNoticeClose').onclick=()=>{$('fullscreenNotice').hidden=true;};
 // Escape leaves fullscreen or focus mode, unless something on screen owns Escape (a dialog or an open bubble).
 // Browsers usually exit true fullscreen on Escape themselves; this also covers focus mode and browsers that don't.
+// Browsers leave fullscreen on Escape before the page sees it, which would also take an Escape meant for an open text
+// box out of fullscreen. Where the Keyboard Lock API is offered (Chromium on https or localhost), Escape is held for
+// the page while Farscape is fullscreen: an open box or bubble takes it, and otherwise exitFullscreenFromKeyboard
+// leaves fullscreen as the browser would have (holding Escape still leaves it too). Elsewhere the browser keeps Escape.
+let fullscreenEscapeLocked=false;
+function lockFullscreenEscape(){
+  const keyboard=globalThis.navigator?.keyboard;if(!keyboard || typeof keyboard.lock!=='function')return;
+  try{Promise.resolve(keyboard.lock(['Escape'])).then(()=>{fullscreenEscapeLocked=!!activeFullscreenElement();},()=>{});}catch{}
+}
+function unlockFullscreenEscape(){
+  if(activeFullscreenElement())return;
+  fullscreenEscapeLocked=false;try{globalThis.navigator?.keyboard?.unlock?.();}catch{}
+}
 function exitFullscreenFromKeyboard(){
   if(!focusModeRestore && !activeFullscreenElement()) return false;
   if(document.querySelector('dialog[open]') || !$('messageActionsBubble').hidden || !$('timelineComposeBubble').hidden) return false;
   fullscreenButton.click();return true;
 }
-document.addEventListener('fullscreenchange',updateFullscreenButton);
-document.addEventListener('webkitfullscreenchange',updateFullscreenButton);
+function fullscreenChanged(){unlockFullscreenEscape();updateFullscreenButton();}
+document.addEventListener('fullscreenchange',fullscreenChanged);
+document.addEventListener('webkitfullscreenchange',fullscreenChanged);
 updateFullscreenButton();
 const board = $('board');
 board.addEventListener('scroll',()=>{if(!liveTrack && !Number.isFinite(playheadTime)) updateTimeReadout();},{passive:true});
@@ -4544,6 +4559,8 @@ function keyboardTargetIsTextEntry(target) {
 }
 document.addEventListener('keydown',e=>{
   if($('messageZoomDialog').open) return;
+  // With Escape held for the page in fullscreen, an Escape no text box took still leaves fullscreen.
+  if(!e.repeat && keyboardTargetIsTextEntry(e.target) && fullscreenEscapeLocked && e.key==='Escape' && !e.defaultPrevented && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && exitFullscreenFromKeyboard()){e.preventDefault();return;}
   if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;
   if(window.handleViewShortcut && window.handleViewShortcut(e)) return;
   if(mode==='timeline' && window.handleTimelineShortcut && window.handleTimelineShortcut(e)) return;
