@@ -77,3 +77,39 @@ test('stepping every track keeps custom heights in proportion, between 1 and 40 
   c.selectedTrackGroup='gone';assert.equal(c.api.changeSelectedTrackHeight(1),false,'a deleted group is not selected');
 });
 test('R replies to the selected timeline message and can be changed',()=>{const {defaults,validateShortcut}=api;assert.equal(defaults['context:reply'],'R');assert.match(validateShortcut({},'id:liveToggle','R'),/already assigned/i);assert.equal(validateShortcut({'context:reply':''},'id:liveToggle','R'),'');assert.match(source,/key==='context:reply'\)\{if\(!replyToSelectedMessage\(\)\)return false;\}/);const app=fs.readFileSync(__dirname+'/app.js','utf8');const fn=app.slice(app.indexOf('function replyToSelectedMessage('));assert.match(fn,/if\(mode!=='timeline' \|\| !selected\)return false;/);assert.match(fn,/replyToMessage\(selected,/);});
+
+test('every action has a default key, and no two keys that can be pressed in the same place clash',()=>{
+  const {defaults,shortcutScopesOverlap,validateShortcut}=api,entries=Object.entries(defaults);
+  for(const key of ['id:timelineNewChat','id:showAll','id:exitTrackFocus','id:stopPlayback','id:playheadClock','op:later','id:singleLineTracks',
+    'context:messageActions','context:enlarge','context:showInChat','view:chat','view:timeline','view:eink','view:settings','view:colorMode',
+    'chat:mute','chat:favourite','chat:region','chat:markRead','chat:list','chat:newest'])assert.ok(defaults[key],`${key} has a key`);
+  for(const [a,x] of entries)for(const [b,y] of entries)if(a<b && x===y)assert.equal(shortcutScopesOverlap(a,b),false,`${a} and ${b} both use ${x}`);
+  for(const [key,chord] of entries)assert.equal(validateShortcut({},key,chord),'',`${key}: ${chord}`);
+});
+test('Chat’s keys can reuse the timeline’s, but not the header’s or the ones that work in both views',()=>{
+  const {shortcutScopesOverlap,validateShortcut}=api;
+  assert.equal(shortcutScopesOverlap('chat:mute','context:messageActions'),false);
+  assert.equal(shortcutScopesOverlap('chat:mute','view:chat'),true);
+  assert.equal(shortcutScopesOverlap('chat:mute','id:fullscreenToggle'),true);
+  assert.equal(shortcutScopesOverlap('view:chat','id:playToggle'),true);
+  assert.match(validateShortcut({},'chat:mute','E'),/already assigned/);
+  assert.match(validateShortcut({},'view:settings','K'),/already assigned/);
+  assert.equal(validateShortcut({},'chat:region','K'),'');
+});
+test('comma can be a shortcut, as Settings’ default',()=>{
+  assert.equal(api.shortcutFromKey({code:'Comma',key:','}),',');
+  assert.equal(api.shortcutFromKey({code:'Comma',key:'<',shiftKey:true}),'Shift+,');
+  assert.equal(api.defaults['view:settings'],',');
+});
+test('a new default gives way to a key someone already saved for another action',()=>{
+  const store={'farscape.button-shortcuts.v1':JSON.stringify({'id:playToggle':'N'})};
+  const el=()=>({value:'',addEventListener(){},replaceChildren(){},setAttribute(){},removeAttribute(){},hasAttribute(){return false},getAttribute(){return null},classList:{contains(){return false}}});
+  const elements={shortcutTarget:el(),shortcutCapture:el(),shortcutEditStatus:el()};
+  const ctx={module:{exports:{}},localStorage:{getItem:k=>store[k]??null,setItem(){}},window:{},
+    document:{getElementById:id=>elements[id]||(elements[id]=el()),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){},createElement:el},
+    MutationObserver:class{observe(){}},setTimeout};
+  // Run the browser half as a page would, then read the bindings it settled on.
+  vm.createContext(ctx);vm.runInContext(source.replace("refreshTooltips();renderTargets();\n})();","window.bindings=toolbarBindings;window.saved=()=>saved;\n})();"),ctx);
+  assert.equal(ctx.window.saved()['id:timelineNewChat'],'','the new N for a new chat stays unassigned');
+  assert.equal(ctx.window.saved()['id:playToggle'],'N');
+});

@@ -3951,6 +3951,30 @@ function replyToMessage(message,rect){
 }
 // The timeline's reply shortcut (R by default): the reply composer opens by the selected message's bubble, or mid-board
 // when that bubble is scrolled out of view. False when no message is selected, so the key does nothing.
+// What a double-click on the selected timeline message offers, from the keyboard: its actions menu (focused, so Tab
+// moves through it and Escape closes it), the enlarged message, or the message in Chat.
+function selectedMessageAction(kind){
+  if(mode!=='timeline' || !selected)return false;
+  if(kind==='enlarge'){openMessageZoom(selected);return true;}
+  if(kind==='showInChat'){if(!title(selected[0]))return false;showMessageInChat(selected);return true;}
+  revealSelectedClip();
+  const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(selected));if(!clip)return false;
+  showMessageActionsBubble(selected,clip);
+  $('messageActionsBubble').querySelector('button')?.focus();
+  return true;
+}
+// Chat's keys for finding a chat and going back to the newest message.
+window.findChat=()=>{
+  if(mode!=='chat')return false;
+  const search=$('chatSidebarSearch');
+  if(search && search.getClientRects().length && !search.closest('dialog:not([open])')){search.focus();search.select();return true;}
+  $('chatPickerOpen').click();return true;
+};
+window.jumpToNewestChatMessage=()=>{
+  if(mode!=='chat')return false;
+  if(!$('chatJumpBottom').hidden){$('chatJumpBottom').click();return true;}
+  const log=$('messages');log.scrollTop=log.scrollHeight;return true;
+};
 function replyToSelectedMessage(){
   if(mode!=='timeline' || !selected)return false;
   const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(selected));
@@ -4473,6 +4497,7 @@ function keyboardTargetIsTextEntry(target) {
 document.addEventListener('keydown',e=>{
   if($('messageZoomDialog').open) return;
   if(e.repeat || keyboardTargetIsTextEntry(e.target)) return;
+  if(window.handleViewShortcut && window.handleViewShortcut(e)) return;
   if(mode==='timeline' && window.handleTimelineShortcut && window.handleTimelineShortcut(e)) return;
   if(mode==='chat' && window.handleChatShortcut && window.handleChatShortcut(e)) return;
   if(e.key==='Escape' && !e.defaultPrevented && !$('messageActionsBubble').hidden){closeMessageActionsBubble();e.preventDefault();return;}

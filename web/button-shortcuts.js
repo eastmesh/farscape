@@ -10,7 +10,15 @@
     'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
     'height:allTaller':'Alt+=','height:allShorter':'Alt+-','height:selectedTaller':'Alt++','height:selectedShorter':'Alt+_',
-    'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space'
+    'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space',
+    // Toolbar buttons that had no key of their own.
+    'id:timelineNewChat':'N','id:showAll':'A','id:exitTrackFocus':'X','id:stopPlayback':'S','id:playheadClock':'C','op:later':'PageDown','id:singleLineTracks':'Alt+1',
+    // The message selected on the timeline: what its double-click menu does.
+    'context:messageActions':'M','context:enlarge':'Z','context:showInChat':'O',
+    // The header's buttons, in Chat and on the timeline.
+    'view:chat':'1','view:timeline':'2','view:eink':'3','view:settings':',','view:colorMode':'D',
+    // The open chat.
+    'chat:mute':'M','chat:favourite':'F','chat:region':'G','chat:markRead':'Shift+M','chat:list':'P','chat:newest':'End'
   });
   function effectiveBinding(bindings,key){return Object.prototype.hasOwnProperty.call(bindings,key)?bindings[key]:(defaults[key]||'');}
   function shortcutFromKey(event){
@@ -22,6 +30,7 @@
     else if(code==='Space'||key===' ')name='Space';
     else if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','Escape','Enter'].includes(key))name=key;
     else if(['+','=','-','_'].includes(key))name=key;
+    else if(code==='Comma')name=',';
     // macOS turns Option with these keys into other characters (≠, –, ±, —): read the key itself instead.
     else if(event.altKey && (code==='Equal'||code==='Minus'))name=code==='Equal'?(event.shiftKey?'+':'='):(event.shiftKey?'_':'-');
     else return null;
@@ -29,10 +38,17 @@
     return [...modifiers,name].join('+');
   }
   function shortcutMayActivate(event){return !event.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');}
-  function shortcutScope(key){return ['global','reader','track','compose','reply'].find(scope=>key.startsWith(`${scope}:`))||'timeline';}
-  function shortcutScopesOverlap(a,b){const x=shortcutScope(a),y=shortcutScope(b);return x==='global'||y==='global'||x===y || (['timeline','track'].includes(x)&&['timeline','track'].includes(y));}
+  function shortcutScope(key){return ['global','reader','track','compose','reply','view','chat'].find(scope=>key.startsWith(`${scope}:`))||'timeline';}
+  // Which keys can clash: the timeline's own and its tracks'; the header's ('view') with both the timeline and Chat.
+  function shortcutScopesOverlap(a,b){
+    const x=shortcutScope(a),y=shortcutScope(b),board=s=>s==='timeline'||s==='track';
+    // Hiding the header and fullscreen are toolbar keys that work in Chat too.
+    const inChat=(key,scope)=>scope==='chat'||scope==='view'||key==='id:collapseHeader'||key==='id:fullscreenToggle';
+    if((x==='chat'&&inChat(b,y))||(y==='chat'&&inChat(a,x)))return true;
+    return x==='global'||y==='global'||x===y || (board(x)&&board(y)) || (x==='view'&&board(y)) || (y==='view'&&board(x));
+  }
   function validateShortcut(bindings,key,chord,actionKeys){
-    if(!/^(?:(?:Ctrl|Alt|Shift|Meta)\+)*(?:[A-Z0-9]|Space|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown|Escape|Enter|\+|=|-|_)$/.test(chord||''))return 'Press a supported key or key combination.';
+    if(!/^(?:(?:Ctrl|Alt|Shift|Meta)\+)*(?:[A-Z0-9]|Space|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown|Escape|Enter|\+|=|-|_|,)$/.test(chord||''))return 'Press a supported key or key combination.';
     if(shortcutScope(key)==='global' && !/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord))return 'Use a key with Ctrl, Alt or Meta for the global search shortcut.';
     if(['compose','reply'].includes(shortcutScope(key)) && !['Enter','Shift+Enter','Escape'].includes(chord) && !/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord))return 'Use Enter, Escape, or a key with Ctrl, Alt or Meta for composer actions.';
     const keys=actionKeys||[...new Set([...Object.keys(defaults),...Object.keys(bindings)])];
@@ -51,13 +67,17 @@
   }
   function requiresBinding(key){return key==='compose:send'||key==='reply:send';}
   function shortcutHint(label,shortcuts){const value=Array.isArray(shortcuts)?shortcuts.filter(Boolean).join(' / '):shortcuts;return value?`${label}\nShortcut: ${value}`:label;}
-  if(typeof module!=='undefined' && module.exports)module.exports={defaults,effectiveBinding,shortcutFromKey,shortcutMayActivate,validateShortcut,legacyButtonKey,requiresBinding,shortcutHint};
+  if(typeof module!=='undefined' && module.exports)module.exports={defaults,effectiveBinding,shortcutFromKey,shortcutMayActivate,validateShortcut,legacyButtonKey,requiresBinding,shortcutHint,shortcutScopesOverlap};
   if(typeof document==='undefined')return;
   const storageKey='farscape.button-shortcuts.v1',target=document.getElementById('shortcutTarget'),capture=document.getElementById('shortcutCapture'),status=document.getElementById('shortcutEditStatus');
   let saved={};try{const value=JSON.parse(localStorage.getItem(storageKey)||'{}');if(value && typeof value==='object' && !Array.isArray(value))saved=value;}catch{}
   const legacyAliases=[['id:timelineComposeSend','compose:send'],['id:timelineComposeClose','compose:close'],['id:messageReplySend','reply:send'],['id:readerPrevious','reader:previous'],['id:readerNext','reader:next'],['id:close','reader:close']];
   for(const [oldKey,newKey] of legacyAliases){
     if(!Object.prototype.hasOwnProperty.call(saved,newKey) && typeof saved[oldKey]==='string' && (!saved[oldKey]||!validateShortcut({},newKey,saved[oldKey],[])))saved[newKey]=saved[oldKey];
+  }
+  // A default added since someone saved their own keys stays unassigned where one of theirs already uses its key.
+  for(const [key,chord] of Object.entries(defaults)){
+    if(!Object.prototype.hasOwnProperty.call(saved,key) && Object.entries(saved).some(([other,value])=>other!==key && value===chord && shortcutScopesOverlap(other,key)))saved[key]='';
   }
   const labels={
     'context:previous':'Previous message / slower playback','context:next':'Next message / faster playback',
@@ -67,13 +87,20 @@
     'track:up':'Focused track: move up','track:down':'Focused track: move down',
     'height:allTaller':'All tracks: one line taller','height:allShorter':'All tracks: one line shorter',
     'height:selectedTaller':'Selected track: one line taller','height:selectedShorter':'Selected track: one line shorter',
-    'compose:send':'Floating composer: send','compose:close':'Floating composer: close','reply:send':'Reply bubble: send','global:search':'Search messages'
+    'compose:send':'Floating composer: send','compose:close':'Floating composer: close','reply:send':'Reply bubble: send','global:search':'Search messages',
+    'context:messageActions':'Selected message: actions (copy, favourite, block…)','context:enlarge':'Selected message: enlarge','context:showInChat':'Selected message: show in Chat',
+    'view:chat':'Open Chat','view:timeline':'Open the timeline','view:eink':'Open the e-reader view','view:settings':'Open Settings','view:colorMode':'Switch between light and dark',
+    'chat:mute':'Chat: mute or unmute','chat:favourite':'Chat: add to or remove from favourites','chat:region':'Chat: channel region',
+    'chat:markRead':'Chat: mark every chat as read','chat:list':'Chat: find a chat','chat:newest':'Chat: jump to the newest message'
   };
   const linked={
     'context:previous':'previousMessage','context:next':'nextMessage','context:reply':null,'alternate:playToggle':'playToggle',
     'context:zoomIn':null,'alternate:zoomIn':null,'context:zoomOut':null,'alternate:zoomOut':null,
     'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,
-    'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton'
+    'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton',
+    'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,
+    'view:chat':'chatTab','view:timeline':'timelineTab','view:eink':'kindleTab','view:settings':'radioButton','view:colorMode':'colorModeToggle',
+    'chat:mute':'chatMute','chat:favourite':'chatFavourite','chat:region':'chatRegion','chat:markRead':'chatMarkAllRead','chat:list':null,'chat:newest':'chatJumpBottom'
   };
   function toolbarButtons(){return [...document.querySelectorAll('#controls button'),document.getElementById('fullscreenToggle'),document.getElementById('collapseToolbar'),document.getElementById('collapseHeader')].filter(Boolean);}
   function keyFor(button){return button.id?`id:${button.id}`:button.dataset.op?`op:${button.dataset.op}`:null;}
@@ -93,7 +120,7 @@
     if(speed)setTitle(speed,speedKeys.length?`Playback speed · ${speedKeys.join(' / ')} adjust while playing`:'Playback speed');
     const slider=document.getElementById('trackHeightSlider'),heightKeys=['height:allShorter','height:allTaller'].map(key=>effectiveBinding(bindings,key)).filter(Boolean);
     if(slider)setTitle(slider,heightKeys.length?`Track height in lines · ${heightKeys.join(' / ')} change every track`:'Track height in lines');
-    const extra=['messageZoomPrevious','messageZoomNext','globalSearchButton'].map(id=>document.getElementById(id)).filter(Boolean);
+    const extra=[...new Set(['messageZoomPrevious','messageZoomNext',...Object.values(linked).filter(Boolean)])].map(id=>document.getElementById(id)).filter(Boolean);
     for(const [selector,sendKey,closeKey] of [['#timelineComposeInput','compose:send','compose:close'],['.message-reply-compose textarea','reply:send',null],['#messageZoomReplyInput','reply:send',null]]){
       const input=document.querySelector(selector);if(!input)continue;
       const send=effectiveBinding(bindings,sendKey)||'unassigned',close=closeKey?effectiveBinding(bindings,closeKey):'';
@@ -162,6 +189,7 @@
     if(key==='context:previous')playbackRunning?adjustPlaybackSpeed(-1):seekPlayback(-1);
     else if(key==='context:next')playbackRunning?adjustPlaybackSpeed(1):seekPlayback(1);
     else if(key==='context:reply'){if(!replyToSelectedMessage())return false;}
+    else if(key==='context:messageActions'||key==='context:enlarge'||key==='context:showInChat'){if(!selectedMessageAction(key.slice(8)))return false;}
     else if(key==='id:playToggle'||key==='alternate:playToggle')togglePlayback();
     else if(key==='id:previousMessage')seekPlayback(-1);
     else if(key==='id:nextMessage')seekPlayback(1);
@@ -175,12 +203,27 @@
     else return false;
     event.preventDefault();return true;
   };
-  // Chat has no toolbar, but its header can be hidden and the page made fullscreen: those two keys work there too.
+  // A button a shortcut presses, if it can be pressed now.
+  function usable(button){return !!button && !button.disabled && !button.hidden && !button.closest('[hidden],[inert]') && !!button.getClientRects().length;}
+  // Chat has no toolbar, but its header can be hidden and the page made fullscreen: those two keys work there too, with
+  // the chat's own keys.
   window.handleChatShortcut=function(event){
     if(!shortcutMayActivate(event)||document.querySelector('dialog[open]'))return false;
     const chord=shortcutFromKey(event),bindings=toolbarBindings();if(!chord)return false;
     const key=['id:collapseHeader','id:fullscreenToggle'].find(key=>chord===effectiveBinding(bindings,key)),button=key&&document.getElementById(key.slice(3));
-    if(!button)return false;
+    if(button){button.click();event.preventDefault();return true;}
+    const own=Object.keys(labels).find(key=>shortcutScope(key)==='chat' && chord===effectiveBinding(bindings,key));if(!own)return false;
+    if(own==='chat:list'){if(!window.findChat?.())return false;}
+    else if(own==='chat:newest'){if(!window.jumpToNewestChatMessage?.())return false;}
+    else{const target=document.getElementById(linked[own]);if(!usable(target))return false;target.click();}
+    event.preventDefault();return true;
+  };
+  // The header's buttons, in either view.
+  window.handleViewShortcut=function(event){
+    if(!shortcutMayActivate(event)||document.querySelector('dialog[open]'))return false;
+    const chord=shortcutFromKey(event),bindings=toolbarBindings();if(!chord)return false;
+    const key=Object.keys(labels).find(key=>shortcutScope(key)==='view' && chord===effectiveBinding(bindings,key)),button=key&&document.getElementById(linked[key]);
+    if(!usable(button))return false;
     button.click();event.preventDefault();return true;
   };
   // The 'reader:*' keys (kept so saved bindings carry over) now drive the enlarged message view.
