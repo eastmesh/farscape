@@ -12,11 +12,11 @@
     'height:allTaller':'Alt+=','height:allShorter':'Alt+-','height:selectedTaller':'Alt++','height:selectedShorter':'Alt+_',
     'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space',
     // Toolbar buttons that had no key of their own.
-    'id:timelineNewChat':'N','id:showAll':'A','id:exitTrackFocus':'X','id:stopPlayback':'S','id:playheadClock':'C','op:later':'PageDown','id:singleLineTracks':'Alt+1',
+    'id:timelineNewChat':'Alt+N','id:showAll':'A','id:exitTrackFocus':'X','id:stopPlayback':'S','id:playheadClock':'C','op:later':'PageDown','id:singleLineTracks':'Alt+1',
     // The message selected on the timeline: what its double-click menu does.
     'context:messageActions':'M','context:enlarge':'Z','context:showInChat':'O',
     // Writing to the selected track.
-    'context:compose':'B','context:composeLarge':'Shift+B',
+    'context:compose':'N','context:composeLarge':'Shift+N',
     // The header's buttons, in Chat and on the timeline.
     'view:chat':'1','view:timeline':'2','view:eink':'3','view:settings':',','view:colorMode':'D',
     // The open chat.
@@ -99,7 +99,7 @@
   const linked={
     'context:previous':'previousMessage','context:next':'nextMessage','context:reply':null,'alternate:playToggle':'playToggle',
     'context:zoomIn':null,'alternate:zoomIn':null,'context:zoomOut':null,'alternate:zoomOut':null,
-    'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,'reader:switchView':'messageZoomSwitchView',
+    'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,'reader:switchView':null,
     'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton',
     'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,'context:compose':null,'context:composeLarge':null,
     'view:chat':'chatTab','view:timeline':'timelineTab','view:eink':'kindleTab','view:settings':'radioButton','view:colorMode':'colorModeToggle',

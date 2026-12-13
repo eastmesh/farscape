@@ -110,6 +110,6 @@ test('a new default gives way to a key someone already saved for another action'
     MutationObserver:class{observe(){}},setTimeout};
   // Run the browser half as a page would, then read the bindings it settled on.
   vm.createContext(ctx);vm.runInContext(source.replace("refreshTooltips();renderTargets();\n})();","window.bindings=toolbarBindings;window.saved=()=>saved;\n})();"),ctx);
-  assert.equal(ctx.window.saved()['id:timelineNewChat'],'','the new N for a new chat stays unassigned');
+  assert.equal(ctx.window.saved()['context:compose'],'','the new N for writing to the selected track stays unassigned');
   assert.equal(ctx.window.saved()['id:playToggle'],'N');
 });

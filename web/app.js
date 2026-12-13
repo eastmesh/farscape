@@ -2658,7 +2658,7 @@ const VIEW_KEY='farscape.view.v1';
 function savedView(storage){try{return storage.getItem(VIEW_KEY)==='chat'?'chat':'timeline';}catch{return 'timeline';}}
 // A link can ask for a view (the e-ink page's Back to timeline opens /?view=timeline); otherwise the remembered one.
 function startView(search,storage){const asked=new URLSearchParams(search).get('view');return asked==='chat'||asked==='timeline'?asked:savedView(storage);}
-// keepBubble leaves the big bubble open over the other view (Alt+V or its button, see switchViewKeepingBubble).
+// keepBubble leaves the big bubble open over the other view (Alt+V, see switchViewKeepingBubble).
 function view(next,{keepBubble=false}={}) {
   if(mode in headerCollapsedIn)headerCollapsedIn[mode]=document.body.classList.contains('header-collapsed');
   if(next!=='timeline' && !keepBubble) closeMessageZoom();
@@ -2678,7 +2678,6 @@ function view(next,{keepBubble=false}={}) {
   syncChatComposerShown();
   if(mode === 'chat') {chat();syncChatComposerLift();} else { syncComposer(); timeline(); }
   fitDraft();
-  syncMessageZoomSwitch();
 }
 $('chatTab').onclick = () => view('chat');
 $('timelineTab').onclick = () => view('timeline');
@@ -3524,14 +3523,6 @@ function switchViewKeepingBubble(){
   if(zoomReplying)$('messageZoomReplyInput').focus({preventScroll:true});
   return true;
 }
-function syncMessageZoomSwitch(){
-  const button=$('messageZoomSwitchView');if(!button)return;
-  const label=mode==='chat'?'Show on the timeline':'Show in Chat';
-  $('messageZoomSwitchText').textContent=mode==='chat'?'Timeline':'Chat';
-  button.setAttribute('aria-label',label);
-  if(!button.hasAttribute('data-tooltip-title'))button.title=label;
-}
-$('messageZoomSwitchView').onclick=e=>{e.stopPropagation();switchViewKeepingBubble();};
 // On phones the lanes are wider than the screen and scroll sideways: bring the selected message into view, right of
 // the track names.
 function revealSelectedClip(){
