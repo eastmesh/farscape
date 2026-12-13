@@ -113,3 +113,21 @@ test('a new default gives way to a key someone already saved for another action'
   assert.equal(ctx.window.saved()['context:compose'],'','the new N for writing to the selected track stays unassigned');
   assert.equal(ctx.window.saved()['id:playToggle'],'N');
 });
+test('the reply key answers the enlarged message in the big bubble, but not while typing',()=>{
+  const el=(id='')=>({id,value:'',textContent:'',dataset:{},addEventListener(){},replaceChildren(){},setAttribute(){},removeAttribute(){},hasAttribute(){return false},getAttribute(){return null},classList:{contains(){return false}}});
+  const dialog=el(),elements={messageZoomDialog:dialog,shortcutTarget:el(),shortcutCapture:el(),shortcutEditStatus:el()};
+  let replies=0,canReply=true;
+  const ctx={module:{exports:{}},localStorage:{getItem:()=>null,setItem(){}},
+    window:{replyInMessageZoom(){if(!canReply)return false;replies++;return true;}},
+    document:{getElementById:id=>elements[id]||(elements[id]=el(id)),querySelectorAll:q=>q==='dialog[open]'?[dialog]:[],querySelector:()=>null,addEventListener(){},createElement:el},
+    MutationObserver:class{observe(){}},setTimeout};
+  // Only the key handling is under test: skip drawing the Settings list and tooltips.
+  vm.createContext(ctx);vm.runInContext(source.replace("refreshTooltips();renderTargets();\n})();","})();"),ctx);
+  const press=target=>{let prevented=false;const handled=ctx.window.handleReaderShortcut({code:'KeyR',key:'r',target,preventDefault(){prevented=true}});return handled&&prevented;};
+  assert.equal(press({closest:()=>null}),true);
+  assert.equal(replies,1);
+  assert.equal(press({closest:()=>({})}),false,'R is typed in a text box');
+  canReply=false;
+  assert.equal(press({closest:()=>null}),false,'nothing to answer, such as a new message');
+  assert.equal(replies,1);
+});

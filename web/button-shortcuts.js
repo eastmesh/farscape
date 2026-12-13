@@ -237,6 +237,8 @@
     if(chord===effectiveBinding(bindings,'reader:close') && (shortcutMayActivate(event)||chord==='Escape'))dismissMessageZoom();
     // With Ctrl, Alt or Meta it works while typing in the big bubble too.
     else if(chord===effectiveBinding(bindings,'reader:switchView') && (shortcutMayActivate(event)||/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord)))switchViewKeepingBubble();
+    // The reply key answers the enlarged message in the big bubble, as its Reply button does.
+    else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'context:reply') && window.replyInMessageZoom?.()){}
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:previous'))navigateMessageZoom(-1);
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:next'))navigateMessageZoom(1);
     else return false;

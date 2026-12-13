@@ -3729,6 +3729,8 @@ function openMessageZoomReply(){
   syncMessageZoomReplyHint();resizeMessageZoomReply();
   input.focus({preventScroll:true});input.setSelectionRange(input.value.length,input.value.length);
 }
+// The reply key while a message is enlarged (see handleReaderShortcut): false when there is nothing to answer.
+window.replyInMessageZoom=()=>{if(!$('messageZoomDialog').open||!zoomMessage||zoomReplying)return false;openMessageZoomReply();return true;};
 function closeMessageZoomReply(restore=true){
   const form=$('messageZoomReply'),{drafts,key}=zoomDraftStore(),composing=!!form.dataset.compose;
   if(zoomReplying && key!==undefined)drafts.set(key,$('messageZoomReplyInput').value);
