@@ -81,9 +81,12 @@ test('R replies to the selected timeline message and can be changed',()=>{const 
 test('every action has a default key, and no two keys that can be pressed in the same place clash',()=>{
   const {defaults,shortcutScopesOverlap,validateShortcut}=api,entries=Object.entries(defaults);
   for(const key of ['id:timelineNewChat','id:showAll','id:exitTrackFocus','id:stopPlayback','id:playheadClock','op:later','id:singleLineTracks',
-    'context:messageActions','context:enlarge','context:showInChat','context:compose','context:composeLarge','context:hideTrack','view:chat','view:timeline','view:settings','view:colorMode',
+    'context:messageActions','context:enlarge','context:showInChat','context:compose','context:composeLarge','context:hideTrack','view:chat','view:settings','view:colorMode',
     'chat:mute','chat:favourite','chat:region','chat:markRead','chat:list','chat:newest'])assert.ok(defaults[key],`${key} has a key`);
   assert.equal(defaults['view:eink'],'','the e-reader view has no key unless one is chosen');
+  assert.equal(defaults['view:timeline'],'','the view keys open the timeline');
+  assert.equal(defaults['view:chat'],'~');
+  assert.equal(api.shortcutFromKey({key:'`',code:'Backquote'}),'~','the key left of 1 is ~');
   for(let n=1;n<=10;n++)assert.equal(defaults[`view:timelineView${n}`],String(n%10),`timeline view ${n} is on ${n%10}`);
   for(const [a,x] of entries)for(const [b,y] of entries)if(a<b && x && x===y)assert.equal(shortcutScopesOverlap(a,b),false,`${a} and ${b} both use ${x}`);
   for(const [key,chord] of entries)if(chord)assert.equal(validateShortcut({},key,chord),'',`${key}: ${chord}`);

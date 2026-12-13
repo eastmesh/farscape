@@ -18,7 +18,7 @@
     // Writing to the selected track.
     'context:compose':'N','context:composeLarge':'Shift+N','context:hideTrack':'H',
     // The header's buttons, in Chat and on the timeline.
-    'view:chat':'Shift+1','view:timeline':'Shift+2','view:eink':'',
+    'view:chat':'~','view:timeline':'','view:eink':'',
     // Saved timeline views: 1 to 9, and 0 for the tenth.
     'view:timelineView1':'1','view:timelineView2':'2','view:timelineView3':'3','view:timelineView4':'4','view:timelineView5':'5',
     'view:timelineView6':'6','view:timelineView7':'7','view:timelineView8':'8','view:timelineView9':'9','view:timelineView10':'0','view:settings':',','view:colorMode':'D',
@@ -36,6 +36,8 @@
     else if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End','PageUp','PageDown','Escape','Enter'].includes(key))name=key;
     else if(['+','=','-','_'].includes(key))name=key;
     else if(code==='Comma')name=',';
+    // The key left of 1 (` and ~ on US keyboards), read by position so other layouts have it in the same place.
+    else if(code==='Backquote')name='~';
     // macOS turns Option with these keys into other characters (≠, –, ±, —): read the key itself instead.
     else if(event.altKey && (code==='Equal'||code==='Minus'))name=code==='Equal'?(event.shiftKey?'+':'='):(event.shiftKey?'_':'-');
     else return null;
@@ -53,7 +55,7 @@
     return x==='global'||y==='global'||x===y || (board(x)&&board(y)) || (x==='view'&&board(y)) || (y==='view'&&board(x));
   }
   function validateShortcut(bindings,key,chord,actionKeys){
-    if(!/^(?:(?:Ctrl|Alt|Shift|Meta)\+)*(?:[A-Z0-9]|Space|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown|Escape|Enter|\+|=|-|_|,)$/.test(chord||''))return 'Press a supported key or key combination.';
+    if(!/^(?:(?:Ctrl|Alt|Shift|Meta)\+)*(?:[A-Z0-9]|Space|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown|Escape|Enter|\+|=|-|_|,|~)$/.test(chord||''))return 'Press a supported key or key combination.';
     if(shortcutScope(key)==='global' && !/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord))return 'Use a key with Ctrl, Alt or Meta for the global search shortcut.';
     if(['compose','reply'].includes(shortcutScope(key)) && !['Enter','Shift+Enter','Escape'].includes(chord) && !/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord))return 'Use Enter, Escape, or a key with Ctrl, Alt or Meta for composer actions.';
     const keys=actionKeys||[...new Set([...Object.keys(defaults),...Object.keys(bindings)])];
