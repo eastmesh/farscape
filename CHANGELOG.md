@@ -7,7 +7,7 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
-## 2026-12-13
+## 2026-12-13 · 0.9.7
 
 - In fullscreen, **Escape** closes an open text box or enlarged message without leaving fullscreen; with nothing open it leaves fullscreen as before. This works in Chrome, Edge and other Chromium browsers on `localhost` or `https://`; other browsers still leave fullscreen on any Escape.
 - **Timeline views:** keys **1** to **9** and **0** switch between ten timeline views, each with its own hidden tracks, track order and heights, collapsed groups, focused track or group and time scale. Changes are kept in the view as you make them, with nothing to save, and a view you open for the first time starts as a copy of the one you were on. The **View** box on the toolbar switches too, and a view key in Chat opens the timeline on that view. Chat moves to **~** (the key left of 1); the timeline and the e-reader view no longer have keys of their own (one can be set in Settings → Shortcuts).
