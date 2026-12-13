@@ -149,4 +149,4 @@ See [INSTALL.md](INSTALL.md) for setup and [EASTMESH.md](EASTMESH.md) for servic
 
 ## License
 
-Farscape is licensed under the [GNU General Public License v3.0 only](LICENSE). It includes modified code from meshcore-rust-client, also GPL-3.0.
+Farscape is licensed under the [GNU General Public License v3.0 only](LICENSE).
