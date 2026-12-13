@@ -27,6 +27,8 @@ function trackHeightForLines(lines,mobile) {
   return lines*(mobile?44:32);
 }
 const ADDED_TRACKS_STORAGE = 'meshcore.timeline.added-tracks.v1';
+// Saved timeline views (keys 1 to 0): {active, views:{"1":{…},…}}. The layout keys above always hold the active view.
+const TIMELINE_VIEWS_STORAGE = 'farscape.timeline-views.v1';
 let addedTimelineTracks=new Set();
 try { const saved=JSON.parse(localStorage.getItem(ADDED_TRACKS_STORAGE)||'[]'); if(Array.isArray(saved)) addedTimelineTracks=new Set(saved.filter(k=>typeof k==='string' && /^(channel|dm|room):[0-9]+$/.test(k))); } catch {}
 let trackColorOverrides = {}, hiddenTracks = new Set(), trackOrder=[], showAllOverride=false;
@@ -4553,6 +4555,69 @@ view(startView(location.search,localStorage));
 // Drop ?view= from the address once used, so a later refresh returns to whichever view is in use then.
 if(new URLSearchParams(location.search).has('view')){const params=new URLSearchParams(location.search);params.delete('view');const rest=params.toString();try{history.replaceState(null,'',location.pathname+(rest?`?${rest}`:'')+location.hash);}catch{}}
 
+// Timeline views: ten layouts, on keys 1 to 9 and 0 (and the toolbar's view box). A view keeps which tracks are hidden,
+// their order and heights, which groups are collapsed, the focused track or group and the time scale. The layout keys
+// always hold the view in use, so every change is saved as it is made; switching stores the view being left in
+// TIMELINE_VIEWS_STORAGE and loads the next one. A view used for the first time starts as a copy of the one left.
+const TIMELINE_VIEW_COUNT=10;
+function readTimelineViews(storage=localStorage){
+  let data=null;try{data=JSON.parse(storage.getItem(TIMELINE_VIEWS_STORAGE)||'null');}catch{}
+  const active=Number.isInteger(data?.active)&&data.active>=1&&data.active<=TIMELINE_VIEW_COUNT?data.active:1;
+  const views={};
+  if(data?.views && typeof data.views==='object' && !Array.isArray(data.views))
+    for(const [n,v] of Object.entries(data.views))if(/^(?:[1-9]|10)$/.test(n) && v && typeof v==='object' && !Array.isArray(v))views[n]=v;
+  return {active,views};
+}
+let timelineViews=readTimelineViews();
+function persistTimelineViews(){try{localStorage.setItem(TIMELINE_VIEWS_STORAGE,JSON.stringify(timelineViews));}catch{}}
+function snapshotTimelineView(){
+  return {hidden:[...hiddenTracks].sort(),order:[...trackOrder],lines:trackHeightLines,overrides:{...trackHeightOverrides},
+    collapsed:[...collapsedTrackGroups],groupHeights:Object.fromEntries(trackGroups.filter(g=>g.heightLines!==null).map(g=>[g.id,g.heightLines])),
+    groupMessages:showCollapsedGroupMessages,focus:focusedTrackKey,span};
+}
+const TIMELINE_VIEW_TRACK_KEY=/^(channel|dm|room):[0-9]+$/;
+function applyTimelineView(v){
+  const keys=list=>Array.isArray(list)?list.filter(k=>typeof k==='string' && TIMELINE_VIEW_TRACK_KEY.test(k)):[];
+  hiddenTracks=new Set(keys(v.hidden));trackOrder=[...new Set(keys(v.order))];
+  trackHeightLines=normalizeTrackHeight(Number.isInteger(v.lines)?v.lines:trackHeightLines);
+  trackHeightOverrides=v.overrides && typeof v.overrides==='object' && !Array.isArray(v.overrides)?Object.fromEntries(Object.entries(v.overrides).filter(([k,h])=>/^(channel|dm|room)(-stable)?:[A-Za-z0-9:_-]+$/.test(k)&&Number.isInteger(h)&&h>=1)):{};
+  const ids=new Set(trackGroups.map(g=>g.id)),heights=v.groupHeights && typeof v.groupHeights==='object'?v.groupHeights:{};
+  collapsedTrackGroups=new Set(Array.isArray(v.collapsed)?v.collapsed.filter(id=>ids.has(id)):[]);
+  for(const g of trackGroups)g.heightLines=trackGroupLines(heights[g.id]);
+  showCollapsedGroupMessages=!!v.groupMessages;
+  const focus=typeof v.focus==='string'?v.focus:null;
+  focusedTrackKey=focus && (focus.startsWith('group:')?ids.has(focus.slice(6)):TIMELINE_VIEW_TRACK_KEY.test(focus))?focus:null;
+  if(Number.isFinite(v.span))zoom(v.span);
+  try{localStorage.setItem(TRACK_HEIGHT_LINES_STORAGE,String(trackHeightLines));}catch{}
+  persistHiddenTracks();persistTrackOrder();persistTrackHeights();persistTrackGroups();setShowCollapsedGroupMessages(showCollapsedGroupMessages);
+}
+function syncTimelineViewSelect(){const select=$('timelineViewSelect');if(select)select.value=String(timelineViews.active);}
+let timelineViewNoticeTimer=0;
+function switchTimelineView(n){
+  if(!Number.isInteger(n) || n<1 || n>TIMELINE_VIEW_COUNT)return false;
+  timelineViews=readTimelineViews();
+  if(n!==timelineViews.active){
+    const leaving=snapshotTimelineView();
+    timelineViews.views[timelineViews.active]=leaving;
+    const next=timelineViews.views[n]||leaving;
+    timelineViews.active=n;timelineViews.views[n]=next;persistTimelineViews();
+    showAllOverride=false;selectedTrackGroup=null;
+    applyTimelineView(next);
+    $('exitTrackFocus').hidden=!focusedTrackKey;
+    updateTrackVisibilityControls();syncTrackHeightSlider();
+  }
+  syncTimelineViewSelect();
+  if(mode!=='timeline')view('timeline');else timeline();
+  refreshPlaybackQueue();
+  const notice=$('timelineNotice'),text=`Timeline view ${n}`;
+  notice.textContent=text;notice.hidden=false;clearTimeout(timelineViewNoticeTimer);
+  timelineViewNoticeTimer=setTimeout(()=>{if(notice.textContent===text)notice.hidden=true;},1500);
+  return true;
+}
+window.switchTimelineView=switchTimelineView;
+syncTimelineViewSelect();
+$('timelineViewSelect').onchange=()=>{switchTimelineView(Number($('timelineViewSelect').value));$('timelineViewSelect').blur();};
+
 async function action(op, fields={}) {
   const response = await fetch('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,...fields})});
   const result = await response.json(); if (!response.ok) {const err=Error(result.error);err.serverRejected=true;throw err;} return result;
@@ -5801,7 +5866,7 @@ $('showTrackHeightButtons').checked=showTrackHeightButtons;
 // to its default) and reloads, so every value passes through the same validation as at start-up. Older track-layout
 // files still import, replacing only the layout. Resetting returns everything to its default the same way.
 const TRACK_LAYOUT_FORMAT='farscape-track-layout',PROFILE_FORMAT='farscape-profile';
-const TRACK_LAYOUT_KEYS=[TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_STORAGE,TRACK_HEIGHT_LINES_STORAGE,TRACK_HEIGHT_OVERRIDES_STORAGE,ADDED_TRACKS_STORAGE,
+const TRACK_LAYOUT_KEYS=[TIMELINE_VIEWS_STORAGE,TRACK_COLOR_STORAGE,HIDDEN_TRACKS_STORAGE,TRACK_ORDER_STORAGE,TRACK_HEIGHT_LINES_STORAGE,TRACK_HEIGHT_OVERRIDES_STORAGE,ADDED_TRACKS_STORAGE,
   TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE,COLLAPSED_GROUP_MESSAGES_STORAGE,
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',

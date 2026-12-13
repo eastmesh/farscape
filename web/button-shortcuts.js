@@ -18,7 +18,10 @@
     // Writing to the selected track.
     'context:compose':'N','context:composeLarge':'Shift+N','context:hideTrack':'H',
     // The header's buttons, in Chat and on the timeline.
-    'view:chat':'1','view:timeline':'2','view:eink':'3','view:settings':',','view:colorMode':'D',
+    'view:chat':'Shift+1','view:timeline':'Shift+2','view:eink':'',
+    // Saved timeline views: 1 to 9, and 0 for the tenth.
+    'view:timelineView1':'1','view:timelineView2':'2','view:timelineView3':'3','view:timelineView4':'4','view:timelineView5':'5',
+    'view:timelineView6':'6','view:timelineView7':'7','view:timelineView8':'8','view:timelineView9':'9','view:timelineView10':'0','view:settings':',','view:colorMode':'D',
     // The open chat.
     'chat:mute':'M','chat:favourite':'F','chat:region':'G','chat:markRead':'Shift+M','chat:list':'P','chat:newest':'End'
   });
@@ -93,6 +96,7 @@
     'context:messageActions':'Selected message: actions (copy, favourite, block…)','context:enlarge':'Selected message: enlarge','context:showInChat':'Selected message: show in Chat',
     'context:compose':'Selected track: write a message (floating bubble)','context:composeLarge':'Selected track: write a message (large bubble)','context:hideTrack':'Selected track or group: hide (or unhide)',
     'view:chat':'Open Chat','view:timeline':'Open the timeline','view:eink':'Open the e-reader view','view:settings':'Open Settings','view:colorMode':'Switch between light and dark',
+    ...Object.fromEntries(Array.from({length:10},(_,i)=>[`view:timelineView${i+1}`,`Timeline view ${i+1}`])),
     'chat:mute':'Chat: mute or unmute','chat:favourite':'Chat: add to or remove from favourites','chat:region':'Chat: channel region',
     'chat:markRead':'Chat: mark every chat as read','chat:list':'Chat: find a chat','chat:newest':'Chat: jump to the newest message'
   };
@@ -103,6 +107,7 @@
     'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton',
     'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,'context:compose':null,'context:composeLarge':null,'context:hideTrack':null,
     'view:chat':'chatTab','view:timeline':'timelineTab','view:eink':'kindleTab','view:settings':'radioButton','view:colorMode':'colorModeToggle',
+    ...Object.fromEntries(Array.from({length:10},(_,i)=>[`view:timelineView${i+1}`,null])),
     'chat:mute':'chatMute','chat:favourite':'chatFavourite','chat:region':'chatRegion','chat:markRead':'chatMarkAllRead','chat:list':null,'chat:newest':'chatJumpBottom'
   };
   function toolbarButtons(){return [...document.querySelectorAll('#controls button'),document.getElementById('fullscreenToggle'),document.getElementById('collapseToolbar'),document.getElementById('collapseHeader')].filter(Boolean);}
@@ -266,7 +271,10 @@
   window.handleViewShortcut=function(event){
     if(!shortcutMayActivate(event)||document.querySelector('dialog[open]'))return false;
     const chord=shortcutFromKey(event),bindings=toolbarBindings();if(!chord)return false;
-    const key=Object.keys(labels).find(key=>shortcutScope(key)==='view' && chord===effectiveBinding(bindings,key)),button=key&&document.getElementById(linked[key]);
+    const key=Object.keys(labels).find(key=>shortcutScope(key)==='view' && chord===effectiveBinding(bindings,key));
+    const viewNumber=/^view:timelineView(\d+)$/.exec(key||'');
+    if(viewNumber){if(!window.switchTimelineView?.(Number(viewNumber[1])))return false;event.preventDefault();return true;}
+    const button=key&&document.getElementById(linked[key]);
     if(!usable(button))return false;
     button.click();event.preventDefault();return true;
   };
