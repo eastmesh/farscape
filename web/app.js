@@ -2658,9 +2658,10 @@ const VIEW_KEY='farscape.view.v1';
 function savedView(storage){try{return storage.getItem(VIEW_KEY)==='chat'?'chat':'timeline';}catch{return 'timeline';}}
 // A link can ask for a view (the e-ink page's Back to timeline opens /?view=timeline); otherwise the remembered one.
 function startView(search,storage){const asked=new URLSearchParams(search).get('view');return asked==='chat'||asked==='timeline'?asked:savedView(storage);}
-function view(next) {
+// keepBubble leaves the big bubble open over the other view (Alt+V or its button, see switchViewKeepingBubble).
+function view(next,{keepBubble=false}={}) {
   if(mode in headerCollapsedIn)headerCollapsedIn[mode]=document.body.classList.contains('header-collapsed');
-  if(next!=='timeline') closeMessageZoom();
+  if(next!=='timeline' && !keepBubble) closeMessageZoom();
   if(next!=='chat'){chatShown=null;chatRendered={look:'',items:[]};}
   mode = next;
   // A refresh returns to the view last used; the first visit opens on the timeline.
@@ -2677,6 +2678,7 @@ function view(next) {
   syncChatComposerShown();
   if(mode === 'chat') {chat();syncChatComposerLift();} else { syncComposer(); timeline(); }
   fitDraft();
+  syncMessageZoomSwitch();
 }
 $('chatTab').onclick = () => view('chat');
 $('timelineTab').onclick = () => view('timeline');
@@ -3486,11 +3488,11 @@ function showMessageActionsBubble(message,clip){
 // The last action shows the message in the other view: from the timeline it opens its chat scrolled to it, and from
 // Chat it opens the timeline at the message, with its track shown and the message selected.
 messageActionOpen.onclick=()=>{const message=actionBubbleMessage;closeMessageActionsBubble();if(!message)return;if(mode==='chat')showMessageOnTimeline(message);else showMessageInChat(message);};
-function showMessageInChat(message){
+function showMessageInChat(message,options){
   const id=message[0];activeChannel=id;lastChatPending=false;
   window.repeaterAdmin?.close?.();
   if(live)rememberLastChat(localStorage,id,channelPreferenceIds.get(id)||contactPreferenceIds.get(id)||null);
-  view('chat');
+  view('chat',options);
   const item=chatMessageArticle(message),log=$('messages');if(!item)return;
   const box=log.getBoundingClientRect(),at=item.getBoundingClientRect();
   log.scrollTop+=at.top-box.top-Math.max(0,(log.clientHeight-at.height)/2);
@@ -3498,14 +3500,38 @@ function showMessageInChat(message){
   for(const old of log.querySelectorAll('article.located'))old.classList.remove('located');
   item.classList.add('located');setTimeout(()=>item.classList.remove('located'),2000);
 }
-function showMessageOnTimeline(message){
-  view('timeline');
+function showMessageOnTimeline(message,options){
+  view('timeline',options);
   if(playbackRunning)pausePlayback();
   showConversationTrack(message[0]);
   moveCueToMessage(message);playbackQueue=[];playbackIndex=-1;
   inspect([message],message);syncPlaybackControls();
   revealSelectedClip();
 }
+// The big bubble stays open while the view behind it changes: an enlarged message is shown in the other view (its
+// chat scrolled to it, or its track with it selected), and a new message's conversation is opened there.
+function switchViewKeepingBubble(){
+  if(!$('messageZoomDialog').open)return false;
+  const form=$('messageZoomReply'),next=mode==='chat'?'timeline':'chat';
+  const message=zoomMessage,id=message?message[0]:form.dataset.compose?Number(form.dataset.destination):null;
+  if(message){if(next==='chat')showMessageInChat(message,{keepBubble:true});else showMessageOnTimeline(message,{keepBubble:true});}
+  else if(Number.isInteger(id)&&title(id)){
+    activeChannel=id;
+    if(next==='chat'){lastChatPending=false;if(live)rememberLastChat(localStorage,id,channelPreferenceIds.get(id)||contactPreferenceIds.get(id)||null);view('chat',{keepBubble:true});}
+    else{view('timeline',{keepBubble:true});showConversationTrack(id);}
+  }else view(next,{keepBubble:true});
+  // Typing carries on where it was.
+  if(zoomReplying)$('messageZoomReplyInput').focus({preventScroll:true});
+  return true;
+}
+function syncMessageZoomSwitch(){
+  const button=$('messageZoomSwitchView');if(!button)return;
+  const label=mode==='chat'?'Show on the timeline':'Show in Chat';
+  $('messageZoomSwitchText').textContent=mode==='chat'?'Timeline':'Chat';
+  button.setAttribute('aria-label',label);
+  if(!button.hasAttribute('data-tooltip-title'))button.title=label;
+}
+$('messageZoomSwitchView').onclick=e=>{e.stopPropagation();switchViewKeepingBubble();};
 // On phones the lanes are wider than the screen and scroll sideways: bring the selected message into view, right of
 // the track names.
 function revealSelectedClip(){
@@ -3961,6 +3987,23 @@ function selectedMessageAction(kind){
   const clip=[...$('board').querySelectorAll('.clip')].find(b=>b.messages?.includes(selected));if(!clip)return false;
   showMessageActionsBubble(selected,clip);
   $('messageActionsBubble').querySelector('button')?.focus();
+  return true;
+}
+// Write to the selected track from the keyboard: the floating bubble beside its newest message in view (or at the
+// right of its lane), or the large bubble. Not for a group, which has no one conversation to write to.
+function composeOnSelectedTrack(large){
+  if(mode!=='timeline' || selectedTrackGroup || !Number.isInteger(activeChannel) || !title(activeChannel))return false;
+  if(large){openMessageZoomCompose(activeChannel);return true;}
+  const key=trackKey(trackKind(activeChannel),activeChannel),board=$('board').getBoundingClientRect();
+  const row=[...$('board').querySelectorAll('.row[data-track-key]')].find(r=>r.dataset.trackKey===key);
+  const lane=row?.querySelector('.lane')?.getBoundingClientRect();
+  const shown=lane && lane.bottom>board.top && lane.top<board.bottom;
+  const clips=shown?[...row.querySelectorAll('.clip')].map(c=>c.getBoundingClientRect()).filter(r=>r.right>lane.left && r.left<lane.right):[];
+  const last=clips.sort((a,b)=>a.left-b.left).at(-1);
+  const point=last?{clientX:Math.min(last.right,lane.right-24),clientY:last.top}
+    :shown?{clientX:lane.right-320,clientY:lane.top}
+    :{clientX:board.left+board.width/2-150,clientY:board.top+board.height/3};
+  openTimelineComposer(activeChannel,point);
   return true;
 }
 // Chat's keys for finding a chat and going back to the newest message.

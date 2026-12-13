@@ -7,7 +7,7 @@
     'context:next':'L','id:nextMessage':'ArrowRight',
     'context:reply':'R','op:earlier':'Home','op:reset':'End','id:liveToggle':'T','id:followToggle':'F','id:fullscreenToggle':'E','id:collapseToolbar':'W','id:collapseHeader':'Q',
     'context:zoomIn':'+','alternate:zoomIn':'=','context:zoomOut':'-','alternate:zoomOut':'_',
-    'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape',
+    'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape','reader:switchView':'Alt+V',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
     'height:allTaller':'Alt+=','height:allShorter':'Alt+-','height:selectedTaller':'Alt++','height:selectedShorter':'Alt+_',
     'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space',
@@ -15,6 +15,8 @@
     'id:timelineNewChat':'N','id:showAll':'A','id:exitTrackFocus':'X','id:stopPlayback':'S','id:playheadClock':'C','op:later':'PageDown','id:singleLineTracks':'Alt+1',
     // The message selected on the timeline: what its double-click menu does.
     'context:messageActions':'M','context:enlarge':'Z','context:showInChat':'O',
+    // Writing to the selected track.
+    'context:compose':'B','context:composeLarge':'Shift+B',
     // The header's buttons, in Chat and on the timeline.
     'view:chat':'1','view:timeline':'2','view:eink':'3','view:settings':',','view:colorMode':'D',
     // The open chat.
@@ -83,12 +85,13 @@
     'context:previous':'Previous message / slower playback','context:next':'Next message / faster playback',
     'context:reply':'Reply to the selected message','alternate:playToggle':'Play or pause (alternate)','context:zoomIn':'Zoom in','alternate:zoomIn':'Zoom in (alternate)',
     'context:zoomOut':'Zoom out','alternate:zoomOut':'Zoom out (alternate)',
-    'reader:previous':'Enlarged message: previous','reader:next':'Enlarged message: next','reader:close':'Enlarged message: close',
+    'reader:previous':'Enlarged message: previous','reader:next':'Enlarged message: next','reader:close':'Enlarged message: close','reader:switchView':'Big bubble: switch between Chat and the timeline',
     'track:up':'Focused track: move up','track:down':'Focused track: move down',
     'height:allTaller':'All tracks: one line taller','height:allShorter':'All tracks: one line shorter',
     'height:selectedTaller':'Selected track: one line taller','height:selectedShorter':'Selected track: one line shorter',
     'compose:send':'Floating composer: send','compose:close':'Floating composer: close','reply:send':'Reply bubble: send','global:search':'Search messages',
     'context:messageActions':'Selected message: actions (copy, favourite, block…)','context:enlarge':'Selected message: enlarge','context:showInChat':'Selected message: show in Chat',
+    'context:compose':'Selected track: write a message (floating bubble)','context:composeLarge':'Selected track: write a message (large bubble)',
     'view:chat':'Open Chat','view:timeline':'Open the timeline','view:eink':'Open the e-reader view','view:settings':'Open Settings','view:colorMode':'Switch between light and dark',
     'chat:mute':'Chat: mute or unmute','chat:favourite':'Chat: add to or remove from favourites','chat:region':'Chat: channel region',
     'chat:markRead':'Chat: mark every chat as read','chat:list':'Chat: find a chat','chat:newest':'Chat: jump to the newest message'
@@ -96,9 +99,9 @@
   const linked={
     'context:previous':'previousMessage','context:next':'nextMessage','context:reply':null,'alternate:playToggle':'playToggle',
     'context:zoomIn':null,'alternate:zoomIn':null,'context:zoomOut':null,'alternate:zoomOut':null,
-    'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,
+    'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,'reader:switchView':'messageZoomSwitchView',
     'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton',
-    'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,
+    'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,'context:compose':null,'context:composeLarge':null,
     'view:chat':'chatTab','view:timeline':'timelineTab','view:eink':'kindleTab','view:settings':'radioButton','view:colorMode':'colorModeToggle',
     'chat:mute':'chatMute','chat:favourite':'chatFavourite','chat:region':'chatRegion','chat:markRead':'chatMarkAllRead','chat:list':null,'chat:newest':'chatJumpBottom'
   };
@@ -189,6 +192,7 @@
     if(key==='context:previous')playbackRunning?adjustPlaybackSpeed(-1):seekPlayback(-1);
     else if(key==='context:next')playbackRunning?adjustPlaybackSpeed(1):seekPlayback(1);
     else if(key==='context:reply'){if(!replyToSelectedMessage())return false;}
+    else if(key==='context:compose'||key==='context:composeLarge'){if(!composeOnSelectedTrack(key==='context:composeLarge'))return false;}
     else if(key==='context:messageActions'||key==='context:enlarge'||key==='context:showInChat'){if(!selectedMessageAction(key.slice(8)))return false;}
     else if(key==='id:playToggle'||key==='alternate:playToggle')togglePlayback();
     else if(key==='id:previousMessage')seekPlayback(-1);
@@ -231,6 +235,8 @@
     const open=[...document.querySelectorAll('dialog[open]')];if(open.at(-1)!==document.getElementById('messageZoomDialog'))return false;
     const chord=shortcutFromKey(event),bindings=toolbarBindings();if(!chord)return false;
     if(chord===effectiveBinding(bindings,'reader:close') && (shortcutMayActivate(event)||chord==='Escape'))dismissMessageZoom();
+    // With Ctrl, Alt or Meta it works while typing in the big bubble too.
+    else if(chord===effectiveBinding(bindings,'reader:switchView') && (shortcutMayActivate(event)||/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord)))switchViewKeepingBubble();
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:previous'))navigateMessageZoom(-1);
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:next'))navigateMessageZoom(1);
     else return false;

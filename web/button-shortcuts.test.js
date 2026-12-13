@@ -81,7 +81,7 @@ test('R replies to the selected timeline message and can be changed',()=>{const 
 test('every action has a default key, and no two keys that can be pressed in the same place clash',()=>{
   const {defaults,shortcutScopesOverlap,validateShortcut}=api,entries=Object.entries(defaults);
   for(const key of ['id:timelineNewChat','id:showAll','id:exitTrackFocus','id:stopPlayback','id:playheadClock','op:later','id:singleLineTracks',
-    'context:messageActions','context:enlarge','context:showInChat','view:chat','view:timeline','view:eink','view:settings','view:colorMode',
+    'context:messageActions','context:enlarge','context:showInChat','context:compose','context:composeLarge','view:chat','view:timeline','view:eink','view:settings','view:colorMode',
     'chat:mute','chat:favourite','chat:region','chat:markRead','chat:list','chat:newest'])assert.ok(defaults[key],`${key} has a key`);
   for(const [a,x] of entries)for(const [b,y] of entries)if(a<b && x===y)assert.equal(shortcutScopesOverlap(a,b),false,`${a} and ${b} both use ${x}`);
   for(const [key,chord] of entries)assert.equal(validateShortcut({},key,chord),'',`${key}: ${chord}`);
