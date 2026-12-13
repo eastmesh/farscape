@@ -1,8 +1,17 @@
 # Bundled fonts
 
+The web service embeds two of these fonts and serves them at `/fonts/` (see `src/web.rs`):
+
 | File | Font | Licence |
 |---|---|---|
-| `Ubuntu-Light.ttf` | Ubuntu Light (from egui) | Ubuntu Font Licence 1.0 (`UFL.txt`) |
+| `Lora-Variable.ttf` | Lora, © 2011 The Lora Project Authors | SIL Open Font Licence 1.1 (`Lora-OFL.txt`) |
+| `Ubuntu-Light.ttf` | Ubuntu Light | Ubuntu Font Licence 1.0 (`UFL.txt`) |
+
+The other fonts here are not used by Farscape any more. They were for the earlier desktop interface, which drew text
+with egui, and are not built into the program:
+
+| File | Font | Licence |
+|---|---|---|
 | `Hack-Regular.ttf` | Hack (from egui) | MIT / Bitstream Vera (`Hack-Regular.txt`) |
 | `emoji-icon-font.ttf` | emoji-icon-font (from egui) | MIT (`emoji-icon-font-mit-license.txt`) |
 | `NotoEmoji-Regular.ttf` | Noto Emoji, © 2013 Google LLC | SIL Open Font Licence 1.1 (`NotoEmoji-OFL.txt`) |

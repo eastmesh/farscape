@@ -1,6 +1,6 @@
 //! The e-ink page at /eink: the timeline for e-ink readers (Kindle Paperwhite and similar), with replies.
 //!
-//! It began as a copy of the read-only /eink page and is kept separate so it can grow on its own. Like that
+//! It began as a copy of the read-only /kindle page and is kept separate so it can grow on its own. Like that
 //! page it is plain server-rendered HTML with no animation and no colour, so it works in old e-reader browsers and
 //! doesn't make e-ink flash. Newest messages appear first; the reader pages through them with large Earlier /
 //! Later links.
@@ -22,7 +22,7 @@ const WATCH_SECS: u32 = 10;
 /// Refresh interval for browsers without script (latest page only).
 const AUTO_REFRESH_SECS: u32 = 60;
 
-// The page is drawn from the same snapshot of the service as /eink.
+// The page is drawn from the same snapshot of the service as /kindle.
 pub use crate::kindle::{Entry, Kind, Snapshot, Track};
 
 /// Position in the timeline: (time, message id).

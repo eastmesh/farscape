@@ -19,7 +19,7 @@ try:
     ipaddress.IPv4Address(host)
     assert 1 <= int(port) <= 65535 and str(int(port)) == port
 except Exception:
-    raise SystemExit('FARSACPE_BIND must be IPv4:PORT, e.g. 127.0.0.1:8876')
+    raise SystemExit('FARSCAPE_BIND must be IPv4:PORT, e.g. 127.0.0.1:8876')
 PY
 systemctl --user show-environment >/dev/null || { echo 'A systemd user session is required.' >&2; exit 1; }
 step(){ printf '\n==> %s\n' "$*"; }
@@ -82,4 +82,4 @@ systemctl --user enable --now meshcore-web-preview.service
 step 'Install complete'
 echo "Open http://${BIND/#0.0.0.0/127.0.0.1}/ in a browser."
 echo 'Farscape has no login or TLS; use only on a trusted network.'
-echo 'Configuration and history remain in ~/.local/state/meshcore-web on reinstall; uninstall removes the service and binary but keeps that data.'
+echo 'Configuration and history stay in ~/.local/state/meshcore-web when you reinstall or update. INSTALL.md explains how to uninstall.'

@@ -10,6 +10,6 @@ cargo run --locked                          # Web service on all IPv4 interfaces
 cargo run --locked -- --bind 127.0.0.1:8876 # Loopback only
 ```
 
-Fresh Linux installs use a systemd user service with lingering so it starts at boot. Updates preserve companion profiles, saved room credentials, and message history. New installs listen on all IPv4 interfaces; choose loopback or another specific bind address if the LAN exposure is not wanted.
+Linux installs use a systemd user service. The source installer (`scripts/install.sh`) turns on lingering so it starts at boot; the release installer starts it at login unless you turn lingering on yourself (see [INSTALL.md](INSTALL.md)). Updates preserve companion profiles, saved room credentials, and message history. New installs listen on all IPv4 interfaces; choose loopback or another specific bind address if the LAN exposure is not wanted.
 
 There is no login or TLS. Treat the service as trusted-network-only: anyone able to reach it can operate the attached companion and access its conversations and settings.
