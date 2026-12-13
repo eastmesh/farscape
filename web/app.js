@@ -33,6 +33,10 @@ let trackColorOverrides = {}, hiddenTracks = new Set(), trackOrder=[], showAllOv
 const channelPreferenceIds=new Map();
 // Radio slot of each channel track, for removing a channel from the radio.
 const channelSlots=new Map();
+// Each channel's region, by channel id: a name, '*' for no region, or absent for the radio's default. Farscape keeps
+// it and sets it on the radio just before each of the channel's messages goes out.
+const channelRegions=new Map();
+let regionSupport={supported:false,everywhere:false,default:null};
 let channelEmojis={},channelSoundKeys={},channelSoundModes={};
 let channelLabelMode='emoji';
 try {const saved=localStorage.getItem('channelLabelMode');if(['name','emoji-name','emoji'].includes(saved))channelLabelMode=saved;}catch{}
@@ -1105,6 +1109,76 @@ function renderChatMute(){
   button.setAttribute('aria-label',label);button.title=label;
 }
 function isOutgoingMessage(m){return !!(m[7] ?? (!live && m[2]==='You'));}
+// Channel regions. A region keeps a channel's messages to the repeaters set up for it, so a local channel doesn't flood
+// the whole mesh. Messages you receive are not affected.
+function regionLabel(region){
+  if(region==='*')return 'No region';
+  if(region)return `#${region}`;
+  return regionSupport.default?`Default (#${regionSupport.default})`:'Default';
+}
+function regionDescription(region){
+  if(region==='*')return 'Messages on this channel go everywhere, whatever the radio’s default region.';
+  if(region)return `Messages on this channel go only to repeaters that carry #${region}.`;
+  return regionSupport.default?`Messages on this channel use the radio’s default region, #${regionSupport.default} (Settings → Advanced).`:'Messages on this channel use the radio’s default region. It has none, so they go everywhere.';
+}
+// The same control in the palette dialog and in Chat: which region, a name for one, and Save.
+function renderRegionControl(box,id,onSaved){
+  box.replaceChildren();
+  const current=channelRegions.has(id)?channelRegions.get(id):'';
+  const fields=element('div','','region-fields'),status=element('small','','setting-help');
+  status.setAttribute('role','status');status.setAttribute('aria-live','polite');
+  const modeLabel=element('label','Send messages'),mode=element('select','');
+  const option=(value,text)=>{const o=element('option',text);o.value=value;mode.append(o);};
+  option('',regionSupport.default?`In the radio’s default region (#${regionSupport.default})`:'In the radio’s default region');
+  option('region','In a region of their own…');
+  if(regionSupport.everywhere||current==='*')option('*','With no region (everywhere)');
+  mode.value=current==='*'?'*':current?'region':'';
+  modeLabel.append(mode);
+  const nameLabel=element('label','Region name'),name=element('input','');
+  name.type='text';name.maxLength=31;name.autocomplete='off';name.placeholder='e.g. au-nsw';name.spellcheck=false;
+  name.value=current&&current!=='*'?`#${current}`:'';
+  nameLabel.append(name);
+  const save=element('button','Save region');save.type='button';
+  fields.append(modeLabel,nameLabel,save);
+  const show=()=>{nameLabel.hidden=mode.value!=='region';status.textContent=regionDescription(mode.value==='region'?(name.value.trim().replace(/^#+/,'')||'…'):mode.value);};
+  mode.onchange=()=>{show();if(mode.value==='region')name.focus();};
+  name.oninput=show;
+  save.onclick=async()=>{
+    const region=mode.value==='region'?name.value.trim().replace(/^#+/,'').trim():mode.value;
+    if(mode.value==='region'&&!region){status.textContent='Type the region’s name, as the repeaters have it.';name.focus();return;}
+    if(new TextEncoder().encode(region).length>30){status.textContent='A region name is at most 30 characters.';return;}
+    save.disabled=true;status.textContent='Saving…';
+    try{
+      await action('channel-region',{channel:id,region});
+      if(region)channelRegions.set(id,region);else channelRegions.delete(id);
+      status.textContent=`Saved. ${regionDescription(region)}`;
+      renderChatRegion();if(onSaved)onSaved();refresh();
+    }catch(error){status.textContent=`Couldn’t save the region: ${error.message||error}`;}
+    finally{save.disabled=false;}
+  };
+  box.append(fields,status);
+  if(!regionSupport.supported){
+    mode.disabled=name.disabled=save.disabled=true;
+    status.textContent=radioReady?'This radio’s firmware can’t give a channel a region of its own. Update the companion firmware to use regions.':'Connect the radio to set a region.';
+  }else show();
+}
+function renderChatRegion(){
+  const button=$('chatRegion');if(!button)return;
+  const id=channel(),shown=id!=null&&!contacts.has(id)&&channelSlots.has(id)&&live&&regionSupport.supported;
+  button.hidden=!shown;if(!shown)return;
+  const region=channelRegions.get(id)||'';
+  $('chatRegionText').textContent=regionLabel(region);
+  button.classList.toggle('region-set',!!region);
+  const label=`Region: ${regionLabel(region)}. Select to change where this channel’s messages go.`;
+  button.setAttribute('aria-label',label);button.title=label;
+}
+function openChannelRegion(id){
+  $('channelRegionName').textContent=title(id)||'';
+  renderRegionControl($('channelRegionBox'),id);
+  $('channelRegionDialog').showModal();
+}
+$('chatRegion').onclick=()=>{const id=channel();if(id!=null&&!contacts.has(id))openChannelRegion(id);};
+$('channelRegionClose').onclick=()=>$('channelRegionDialog').close();
 // Favourite contacts: when its contact list is full, the radio replaces the oldest contact that is not a favourite,
 // so a favourite stays. The chat heading's star and the chat menu set it here; Settings → Contacts and the repeater page
 // set it too. The radio answers in a moment, so the star shows the change at once and the next poll confirms it.
@@ -1194,7 +1268,7 @@ function chat() {
   if(same)saveChatScroll(id);
   const titleKind=contacts.has(id)?contacts.get(id).kind||'dm':'channel',titleEmoji=title(id)?trackChosenEmoji(titleKind,id):'';
   $('chatTitle').textContent = title(id) ? `${titleEmoji?`${titleEmoji} `:''}${nameBesideTrackEmoji(titleKind,id,title(id),titleEmoji)}` : 'No conversation';
-  renderChatMute();renderChatFavourite();
+  renderChatMute();renderChatFavourite();renderChatRegion();
   const messages=trackMessages(id),record=chatRecord(id);
   // The conversation's track colour and kind, for the track-coloured background and the timeline's bubble colours.
   const kind=contacts.has(id)?contacts.get(id).kind||'dm':'channel',color=trackColor(kind,id);
@@ -3042,6 +3116,8 @@ async function openChannelSettings(id,name,kind='channel'){
   $('channelSettingsClearHistory').hidden=!conversationMessageCount(kind,id);
   $('channelSettingsTitle').textContent=kind==='channel'?'Channel appearance and sound':kind==='room'?'Room appearance and sound':'Direct message appearance and sound';
   $('channelSettingsDialog').querySelectorAll('[data-channel-only]').forEach(el=>el.hidden=false);channelSoundRemovePending=false;
+  $('channelSettingsRegion').hidden=kind!=='channel'||!channelSlots.has(id);
+  if(kind==='channel'&&channelSlots.has(id))renderRegionControl($('channelSettingsRegionBox'),id);
   const nameEmoji=firstNameEmoji(name);
   $('channelSettingsEmoji').placeholder=nameEmoji?`Leave blank to use ${nameEmoji} from the name`:'Leave blank to show name';
   $('channelSettingsName').textContent=name;$('channelSettingsEmoji').value='';$('channelSettingsColor').value=trackColor(kind,id);$('channelSettingsColor').disabled=kind!=='channel'&&!identity;
@@ -4477,6 +4553,7 @@ async function refresh() {
     $('forget').hidden=!state.remembered;
     radioReady=state.connection==='Connected' && !!state.radio;
     if(state.limits) byteLimits={...byteLimits,...state.limits}; else if(Number.isFinite(state.limit)) byteLimits.channel=state.limit;
+    regionSupport=state.regions&&typeof state.regions==='object'?state.regions:{supported:false,everywhere:false,default:null};
     $('radioSettings').hidden=!radioReady;
     $('deviceSettings').hidden=!radioReady;
     for(const tab of $('radioTabs').querySelectorAll('[data-settings-tab]')) tab.disabled=!radioReady && hardwareSettingsPage(tab.dataset.settingsTab);
@@ -4498,8 +4575,8 @@ async function refresh() {
     if (next!==signature) {
       const prior=selected, priorZoom=zoomMessage;
       channels.length=0;
-      channelPreferenceIds.clear();channelSlots.clear();
-      state.channels.forEach(ch=>{if(Number.isInteger(ch.slot))channelSlots.set(ch.id,ch.slot);channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
+      channelPreferenceIds.clear();channelSlots.clear();channelRegions.clear();
+      state.channels.forEach(ch=>{if(Number.isInteger(ch.slot))channelSlots.set(ch.id,ch.slot);if(typeof ch.region==='string')channelRegions.set(ch.id,ch.region);channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
       resetDefaultTrackColors();contacts.clear();contactPreferenceIds.clear(); (state.contacts||[]).forEach(c=>{contacts.set(c.id,c);if(c.preferenceId)contactPreferenceIds.set(c.id,c.preferenceId);});
       data=[...state.channels,...contacts.values()].flatMap(ch=>ch.messages).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
       if (prior) selected=data.find(m=>m[0]===prior[0] && m[4]===prior[4]) || null;
@@ -4824,6 +4901,7 @@ function renderContacts(){
   const count=data.contacts.length,histories=data.histories||[];
   pruneSelection(contactSelection,data.contacts.map(c=>c.key));pruneSelection(heardSelection,data.heard.map(c=>c.key));pruneSelection(historySelection,histories.map(h=>h.history));
   $('contactsSummary').textContent=data.connected?`${count} contact${count===1?'':'s'} on the radio${data.max?` (room for ${data.max})`:''}.${data.max && count>=data.max?(data.manualAdd && data.autoadd && data.autoadd.config&1?' The list is full: new contacts replace the oldest non-favourites.':' The list is full: the radio cannot save new contacts until some are removed.'):''}`:'Connect a companion to manage its contacts.';
+  if(typeof data.keepChats==='boolean'&&!$('contactsKeepChats').disabled)$('contactsKeepChats').checked=data.keepChats;
   const rule=autoAddText(data);$('contactsAutoAdd').textContent=rule.text;$('contactsAutoAdd').hidden=!rule.text;$('contactsAutoAdd').classList.toggle('limited',rule.limited);
   $('contactsHeard').hidden=!data.heard.length;
   $('contactsHeardTitle').textContent=`Heard, not added (${data.heard.length})`;
@@ -4863,6 +4941,12 @@ async function contactAction(op,fields,pending){
   loadContacts();setTimeout(loadContacts,800);setTimeout(loadContacts,2500);
 }
 setInterval(()=>{if($('radio').open && $('radio').dataset.page==='contacts')loadContacts();},5000);
+$('contactsKeepChats').onchange=async()=>{
+  const box=$('contactsKeepChats'),on=box.checked;box.disabled=true;
+  try{await action('keep-chats',{on});contactsSignature='';loadContacts();}
+  catch(err){box.checked=!on;$('contactsStatus').textContent=err.message||String(err);}
+  finally{box.disabled=false;}
+};
 // Settings → Connection → Activity log: what Farscape and the radio did recently, read while it is open.
 let activityLogLoading=false;
 async function loadActivityLog(){

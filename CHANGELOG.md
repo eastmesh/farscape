@@ -7,6 +7,11 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-13
+
+- Each channel can have its own region, so its messages only go to the repeaters that carry that region. Set it from the track's palette button on the timeline, or from the region button beside a channel's name in Chat. A channel can also use the radio's default region, or no region at all. Messages you receive are not affected. This needs companion firmware that supports regions.
+- Companions and rooms you write to are now favourites on the radio, so it keeps them when its contact list is full. If the radio drops one anyway, Farscape adds it back as a favourite. Taking a contact off the favourites yourself stops this for that contact, and Settings → Contacts → **Keep my conversations on the radio** turns it off.
+
 ## 2026-12-12
 
 - On the timeline, R replies to the selected message (change it in Settings → Shortcuts).
