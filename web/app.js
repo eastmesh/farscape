@@ -385,6 +385,53 @@ function messageLengthState(destination,text){
 function markMessageLength(box,destination,text){
   const state=messageLengthState(destination,text);
   if(state)box.dataset.length=state;else delete box.dataset.length;
+  showPacketDots(box,destination,text);
+}
+// Packet dots: below a compose box, one dot for each message a long text will go out as (none while it fits in one).
+// Once sent, the dots stay while the parts go out, and each fades away as its part has been sent.
+function packetDotsHost(box){return box.tagName==='TEXTAREA'?box.parentElement:box;}
+function packetDotsRow(box,create){
+  const host=packetDotsHost(box);
+  let row=[...host.children].find(child=>child.classList.contains('packet-dots'));
+  if(!row && create){row=document.createElement('div');row.className='packet-dots';row.setAttribute('aria-hidden','true');host.append(row);}
+  return row;
+}
+// Under a box that is the text area itself (the bottom composer), its form makes room below it while the dots show, and
+// the row is placed under the text area once it has grown or shrunk to fit the text.
+function placePacketDots(box,row){
+  if(box.tagName!=='TEXTAREA')return;
+  requestAnimationFrame(()=>{row.style.left=`${box.offsetLeft}px`;row.style.width=`${box.offsetWidth}px`;row.style.top=`${box.offsetTop+box.offsetHeight+2}px`;});
+}
+function renderPacketDots(box,count){
+  const row=packetDotsRow(box,count>1);if(!row)return null;
+  row.hidden=count<2;
+  if(box.tagName==='TEXTAREA')packetDotsHost(box).classList.toggle('has-packet-dots',count>1);
+  if(row.children.length!==count || row.querySelector('.sent'))row.replaceChildren(...Array.from({length:count},()=>document.createElement('i')));
+  if(count>1)placePacketDots(box,row);
+  row.title=count>1?`Sends as ${count} messages`:'';
+  return row;
+}
+// The room the dots take under a box, so a bubble kept on screen keeps its dots there too.
+function packetDotsSpace(box){const row=packetDotsRow(box,false);return row && !row.hidden?16:0;}
+function showPacketDots(box,destination,text){
+  if(box.dataset.packetsSending)return;
+  const limit=messageByteLimit(destination);
+  renderPacketDots(box,limit>0?splitMessage(text,limit).length:0);
+}
+// Shows the dots of a send that is starting from `box` and returns the onSent callback for sendMessageParts, which
+// fades each part's dot as it goes. Its `done()` puts the dots back to what the box holds by then (`current()`).
+let packetSendCount=0;
+function packetDotsSending(box,destination,text,current){
+  const total=splitMessage(text,messageByteLimit(destination)).length;
+  const sent=part=>{if(box.dataset.packetsSending===token)row?.children[part-1]?.classList.add('sent');};
+  const token=String(++packetSendCount),row=total>1?renderPacketDots(box,total):null;
+  if(row)box.dataset.packetsSending=token;
+  // The last dot fades out before the row shows the box's own count again.
+  sent.done=()=>setTimeout(()=>{
+    if(box.dataset.packetsSending!==token)return;
+    delete box.dataset.packetsSending;const now=current();showPacketDots(box,now.destination,now.text);
+  },row?400:0);
+  return sent;
 }
 // A message longer than the destination's byte limit is sent as several messages, in order. Each part breaks after
 // the last space or line break that fits (a word too long for one part is cut between characters), and is trimmed.
@@ -409,13 +456,20 @@ function splitMessage(text,limit){
 // A long message goes out as several, five seconds apart, so the mesh carries each before the next.
 const SPLIT_PART_GAP_MS=5000;
 const splitPartGap=()=>new Promise(resolve=>setTimeout(resolve,SPLIT_PART_GAP_MS));
-// `onPart(part,total)` is told before each part goes out, and with part>total once all have.
-async function sendMessageParts(destination,text,onPart) {
+// `onPart(part,total)` is told before each part goes out, and with part>total once all have. `onSent(part,total)` is
+// told as each part has gone out.
+// Sends in progress, which a reload (layout sync) must wait for: it would stop the parts still to go.
+let messageSendsInFlight=0;
+async function sendMessageParts(destination,text,onPart,onSent) {
   const parts=splitMessage(text,messageByteLimit(destination));
-  for(let i=0;i<parts.length;i++){
-    try{if(i)await splitPartGap();if(onPart)onPart(i+1,parts.length);await action('send',{destination,text:parts[i]});}
-    catch(err){if(i)err.unsent=parts.slice(i).join(' ');if(onPart)onPart(parts.length+1,parts.length);throw err;}
-  }
+  messageSendsInFlight++;
+  try{
+    for(let i=0;i<parts.length;i++){
+      try{if(i)await splitPartGap();if(onPart)onPart(i+1,parts.length);await action('send',{destination,text:parts[i]});}
+      catch(err){if(i)err.unsent=parts.slice(i).join(' ');if(onPart)onPart(parts.length+1,parts.length);throw err;}
+      if(onSent)onSent(i+1,parts.length);
+    }
+  }finally{messageSendsInFlight--;}
   if(onPart)onPart(parts.length+1,parts.length);
   return parts.length;
 }
@@ -2926,6 +2980,7 @@ for(const id of ['draft','messageZoomReplyInput','timelineComposeInput']){
 window.addEventListener('resize',()=>{if(mentionState)placeMentions(mentionState.input);});
 window.visualViewport?.addEventListener('resize',()=>{if(mentionState)placeMentions(mentionState.input);});
 window.addEventListener('resize',()=>fitDraft());
+window.addEventListener('resize',()=>{const row=packetDotsRow($('draft'),false);if(row && !row.hidden)placePacketDots($('draft'),row);});
 function syncByteNotice() {
   if(!live) return;
   $('demoNotice').textContent=radioReady ? '' : 'Connect a companion to send and receive.';
@@ -2944,10 +2999,11 @@ $('composer').onsubmit = async e => {
     if (composerSending) return;
     composerSending = true;
     // A long message takes seconds to go out in parts, so the box empties at once; anything unsent comes back.
+    const dots=packetDotsSending(draft,ch,text,()=>({destination:channel(),text:draft.value}));
     if (drafts[ch]?.trim() === text) { drafts[ch]=''; syncComposer(); }
-    try { await sendMessageParts(ch,text,sendProgress(ch)); await refresh(); }
+    try { await sendMessageParts(ch,text,sendProgress(ch),dots); await refresh(); }
     catch (err) { if (!drafts[ch]?.trim()) { drafts[ch]=err.unsent || draftText; syncComposer(); } $('demoNotice').textContent = err.message; }
-    finally { composerSending = false; }
+    finally { composerSending = false; dots.done(); }
     return;
   }
   const atLatest = start + span >= latest - 1 && start <= latest;
@@ -3766,7 +3822,7 @@ function resizeMessageZoomReply(){
   // the text gets smaller to fit, down to a readable minimum; only past that does the bubble scroll.
   input.style.removeProperty('font-size');input.style.height='auto';
   const chrome=Math.max(0,form.offsetHeight-input.offsetHeight),screen=window.visualViewport?.height||window.innerHeight;
-  const limit=Math.max(60,screen-24-chrome),base=Number.parseFloat(getComputedStyle(input).fontSize)||26;
+  const limit=Math.max(60,screen-24-chrome-packetDotsSpace(form)),base=Number.parseFloat(getComputedStyle(input).fontSize)||26;
   if(input.scrollHeight>limit){
     const fits=size=>{input.style.fontSize=`${size}px`;return input.scrollHeight<=limit;};
     let low=Math.min(MIN_ZOOM_TEXT_PX,base),high=base;
@@ -3785,8 +3841,9 @@ async function sendMessageZoomReply(){
   // Byte limits come from the radio, which splits long replies; demo mode has none (the bottom composer behaves the same).
   if(live && !splitMessage(text,messageByteLimit(destination)).length)return;
   zoomReplySending=true;syncMessageZoomReplyHint();
+  const dots=live?packetDotsSending(form,destination,text,()=>({destination:Number(form.dataset.destination),text:input.value})):null;
   try{
-    if(live)await sendMessageParts(destination,text,sendProgress(destination));
+    if(live)await sendMessageParts(destination,text,sendProgress(destination),dots);
     else{const atLatest=start+span>=latest-1 && start<=latest;data.push([destination,latest++,'You',text]);if(atLatest)start=latest+span*.18-span;timeline();}
     if(drafts.get(key)===original)drafts.delete(key);
     if(same()){input.value='';drafts.delete(key);closeMessageZoomReply();}
@@ -3796,7 +3853,7 @@ async function sendMessageZoomReply(){
     if(err.unsent && same() && input.value===original){input.value=err.unsent;resizeMessageZoomReply();}
     if(same()){input.setCustomValidity(err.message||'Unable to send');input.reportValidity();}
     else{const notice=$('timelineNotice');notice.textContent=err.message||'Unable to send';notice.hidden=false;}
-  }finally{zoomReplySending=false;syncMessageZoomReplyHint();}
+  }finally{zoomReplySending=false;syncMessageZoomReplyHint();dots?.done();}
 }
 $('messageZoomReply').addEventListener('submit',e=>{e.preventDefault();sendMessageZoomReply();});
 // The view fills the visible viewport, so an on-screen keyboard pushes the reply bubble up instead of covering it.
@@ -3970,7 +4027,7 @@ function keepActionsBubbleOnScreen(bubble){
 function markTimelineComposerLength(){const box=$('timelineComposeBubble');markMessageLength(box,Number(box.dataset.destination),$('timelineComposeInput').value);}
 function resizeMessageBubble(input){
   input.style.height='auto';
-  const borders=input.offsetHeight-input.clientHeight,limit=Math.max(32,(window.innerHeight||0)-16),height=input.scrollHeight+borders;
+  const borders=input.offsetHeight-input.clientHeight,limit=Math.max(32,(window.innerHeight||0)-16-packetDotsSpace(input.parentElement)),height=input.scrollHeight+borders;
   input.style.height=`${Math.min(height,limit)}px`;input.style.overflowY=height>limit?'auto':'hidden';
 }
 // Reply uses the normal floating composer, placed where the actions bubble was, with the reply mention filled in.
@@ -4061,7 +4118,7 @@ function styleAsOutgoingMessage(destination,bubble,properties) {
 const outgoingLook=['background','color','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','font-family','font-size','font-weight','line-height'];
 function keepTimelineComposerVisible(bubble,viewportHeight) {
   const top=Number.parseFloat(bubble.style.top)||8;
-  bubble.style.top=`${Math.max(8,Math.min(top,viewportHeight-bubble.offsetHeight-8))}px`;
+  bubble.style.top=`${Math.max(8,Math.min(top,viewportHeight-bubble.offsetHeight-8-packetDotsSpace(bubble)))}px`;
 }
 const timelineComposerDrafts=new Map();
 function saveTimelineComposerDraft(){
@@ -4076,9 +4133,10 @@ async function sendTimelineComposer(){
   if(!splitMessage(text,messageByteLimit(Number(destination))).length)return;
   saveTimelineComposerDraft();
   input.dataset.sending='1';
-  try{await sendMessageParts(Number(destination),text,sendProgress(Number(destination)));const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.delete(key);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
+  const dots=packetDotsSending(bubble,Number(destination),text,()=>({destination:Number(bubble.dataset.destination),text:input.value}));
+  try{await sendMessageParts(Number(destination),text,sendProgress(Number(destination)),dots);const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.delete(key);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){bubble.hidden=true;input.value='';}await refresh();}
   catch(err){const error=err.message||'Unable to send';if(err.unsent){const drafts=replyKey!==undefined?timelineReplyDrafts:timelineComposerDrafts,key=replyKey!==undefined?replyKey:destination;if(drafts.get(key)===original)drafts.set(key,err.unsent);if(bubble.dataset.destination===destination && bubble.dataset.replyKey===replyKey && input.value===original){input.value=err.unsent;resizeMessageBubble(input);}}if(!bubble.hidden && bubble.dataset.destination===destination){input.setCustomValidity(error);input.reportValidity();}else{const notice=$('timelineNotice');notice.textContent=error;notice.hidden=false;}}
-  finally{delete input.dataset.sending;}
+  finally{delete input.dataset.sending;dots.done();}
 }
 function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
   // Settings → Messages → Write and reply in the large bubble only: the small floating bubble is never used.
@@ -4697,7 +4755,7 @@ async function refresh() {
       }
     } catch(err) { throw abort.signal.aborted ? Error('Farscape isn’t answering; trying again') : err; }
     finally { clearTimeout(timer); }
-    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span; selected=null; closeMessageZoom(); drafts.fill(''); refreshServerProfiles(); }
+    if (!live) { live=true; latest=Math.floor(Date.now()/1000); start=latest-span; selected=null; closeMessageZoom(); drafts.fill(''); refreshServerProfiles(); startLayoutSync(); }
     $('liveToggle').disabled=!live;
     const channelNotice=state.connection==='Connected' && state.channelSyncReady===false ? ' · verifying channels; message sync paused' : '';
     setConnectionIndicator(state.connection+channelNotice, state.connection==='Connected' && !channelNotice, channelNotice ? 'Waiting for radio channel verification; retrying automatically before fetching messages.' : '');
@@ -5893,9 +5951,9 @@ const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colo
   CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','chatShowComposer','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
 // Notification choices travel with profiles; the browser's permission does not.
 PROFILE_KEYS.push('notificationMode','notifyBackgroundOnly','notifyShowText');
-// Kept by export, import and reset alike: messages are not settings, and the rest are signals or older copies of
-// what the conversation records hold.
-const PROFILE_EXCLUDED_KEYS=['farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
+// Kept by export, import and reset alike: messages are not settings, whether this device syncs its layout is its own
+// choice, and the rest are signals or older copies of what the conversation records hold.
+const PROFILE_EXCLUDED_KEYS=['farscape.layout-sync.v1','farscape.favorite-messages.v1','farscape.conversation-records.changed.v1','farscape.channel-emojis.v1','farscape.channel-sounds.v1','farscape.channel-sound-modes.v1'];
 let profileReloading=false;
 function profileExport(storage=localStorage,conversations={}){
   const settings={};
@@ -6072,6 +6130,169 @@ $('profileReset').onclick=async()=>{
   try{applyProfileSettings({});}catch{$('profileStatus').textContent='Reset failed: the settings could not be cleared in this browser.';return;}
   profileReloading=true;location.reload();
 };
+// Layout sync (Settings → Profile): a device that opts in keeps its track layout in Farscape (order, colours, heights,
+// hidden and added tracks, groups, timeline views, label settings and emojis: what a track layout file holds) and takes
+// up whatever another opted-in device saved there, so moving between devices carries the layout along. It is off until
+// turned on, and each device opts in for itself: the choice, the revision it last synced and a fingerprint of that
+// layout stay in LAYOUT_SYNC_STORAGE, which no profile carries. A change from elsewhere is applied, with a reload, while
+// the page is in the background or once it has been left alone for a moment, never while a message is being written
+// or sent.
+const LAYOUT_SYNC_STORAGE='farscape.layout-sync.v1',LAYOUT_SYNC_POLL_MS=4000,LAYOUT_SYNC_HIDDEN_POLL_MS=30000,LAYOUT_SYNC_IDLE_MS=8000;
+function readLayoutSync(storage=localStorage){
+  let v=null;try{v=JSON.parse(storage.getItem(LAYOUT_SYNC_STORAGE)||'null');}catch{}
+  if(!v || v.on!==true)return null;
+  return {on:true,revision:Number.isSafeInteger(v.revision)?v.revision:null,hash:typeof v.hash==='string'?v.hash:'',changed:Number.isFinite(v.changed)?v.changed:0};
+}
+function writeLayoutSync(state,storage=localStorage){
+  try{if(state)storage.setItem(LAYOUT_SYNC_STORAGE,JSON.stringify(state));else storage.removeItem(LAYOUT_SYNC_STORAGE);}catch{}
+}
+// The layout as synced: the same settings and emojis as a track layout file.
+function layoutSyncSnapshot(storage=localStorage,emojis=channelEmojis){
+  const settings={};
+  for(const key of TRACK_LAYOUT_KEYS){const value=storage.getItem(key);if(value!==null)settings[key]=value;}
+  return {format:TRACK_LAYOUT_FORMAT,version:1,settings,emojis:sanitizeTrackLayoutEmojis(emojis)};
+}
+// A short fingerprint of a layout's settings and emojis (in any key order), to notice changes without keeping a copy.
+function layoutSyncHash(settings,emojis){
+  const sorted=o=>Object.keys(o||{}).sort().map(k=>[k,o[k]]);
+  const text=JSON.stringify([sorted(settings),sorted(emojis)]);
+  let h1=0xdeadbeef,h2=0x41c6ce57;
+  for(let i=0;i<text.length;i++){const c=text.charCodeAt(i);h1=Math.imul(h1^c,2654435761);h2=Math.imul(h2^c,1597334677);}
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return `${text.length.toString(36)}-${(h2>>>0).toString(36)}-${(h1>>>0).toString(36)}`;
+}
+// What to do with this device's sync state, its layout's fingerprint now, and the server's revision (null when nothing
+// is synced yet) with the fingerprint of its layout (null when the server only said the revision is unchanged).
+// upload: send this layout; adopt: the server already holds this layout; apply: take up the server's; none.
+// When both changed since they last matched, the later change wins (revisions are the time of the save).
+function layoutSyncDecision(state,localHash,remote){
+  const localChanged=localHash!==state.hash;
+  if(remote.revision===null)return 'upload';
+  if(remote.revision===state.revision)return localChanged?'upload':'none';
+  if(remote.hash===null)return 'none';
+  if(remote.hash===localHash)return 'adopt';
+  if(!localChanged)return 'apply';
+  return state.changed && state.changed>remote.revision?'upload':'apply';
+}
+// Parses the server's layout as a layout file is parsed, with its fingerprint.
+function incomingSyncedLayout(layout){
+  if(!layout || typeof layout!=='object')return null;
+  let parsed;try{parsed=parseProfile(JSON.stringify(layout));}catch{return null;}
+  if(parsed.kind!=='layout')return null;
+  const emojis=Object.fromEntries(Object.entries(parsed.conversations||{}).map(([key,{emoji}])=>[key,emoji]));
+  return {...parsed,conversations:parsed.conversations||{},hash:layoutSyncHash(parsed.settings,emojis)};
+}
+let layoutSyncTimer=0,layoutSyncRunning=false,layoutSyncPending=null,layoutSyncActivity=0,layoutSyncError='';
+for(const type of ['pointerdown','pointermove','keydown','wheel','touchstart'])document.addEventListener(type,()=>{layoutSyncActivity=Date.now();},{capture:true,passive:true});
+// Typed text that a reload would lose. A reply holding only the name it answers is not worth keeping a layout back for.
+function unsentTypedText(){
+  const typed=value=>String(value??'').trim().replace(/^@\[[^\]]*\]|^@\S+/,'').trim().length>0;
+  if(drafts.some(typed))return true;
+  for(const store of [timelineComposerDrafts,timelineReplyDrafts])for(const value of store.values())if(typed(value))return true;
+  return ['draft','timelineComposeInput','messageZoomReplyInput'].some(id=>typed($(id)?.value));
+}
+function layoutSyncCanApply(){
+  if(messageSendsInFlight || unsentTypedText())return false;
+  if(document.hidden)return true;
+  return Date.now()-layoutSyncActivity>=LAYOUT_SYNC_IDLE_MS && !document.querySelector('dialog[open]');
+}
+function layoutSyncStatus(){
+  const state=readLayoutSync(),status=$('layoutSyncStatus');if(!status)return;
+  $('layoutSync').checked=!!state;
+  status.textContent=!state?'Off: this device keeps its own layout.'
+    :layoutSyncError?`On, but ${layoutSyncError}. Trying again…`
+    :layoutSyncPending?'A newer layout from another device is waiting: it loads once this page is left alone for a moment.'
+    :state.revision?`On: in sync with Farscape (layout saved ${new Date(state.revision).toLocaleString()}).`:'On.';
+}
+function scheduleLayoutSync(delay){
+  clearTimeout(layoutSyncTimer);
+  if(readLayoutSync())layoutSyncTimer=setTimeout(layoutSyncTick,delay??(document.hidden?LAYOUT_SYNC_HIDDEN_POLL_MS:LAYOUT_SYNC_POLL_MS));
+}
+async function uploadSyncedLayout(layout,hash){
+  const body=JSON.stringify({layout});
+  const response=await fetch('/api/layout-sync',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:body.length<60000});
+  if(!response.ok)throw new Error(await serverProfileError(response,`Farscape answered with error ${response.status}`));
+  const {revision}=await response.json();
+  if(readLayoutSync())writeLayoutSync({on:true,revision,hash,changed:0});
+}
+// Takes up a layout from the server: its settings replace this device's layout, emojis included (sounds stay), then
+// the page reloads so every value passes through the same checks as at start-up.
+async function applySyncedLayout(revision,incoming){
+  layoutSyncPending=null;
+  await applyProfileConversations(incoming.conversations,false);
+  applyProfileSettings(incoming.settings,incoming.keys);
+  writeLayoutSync({on:true,revision,hash:incoming.hash,changed:0});
+  try{sessionStorage.setItem('farscape.layout-sync.applied','1');}catch{}
+  profileReloading=true;location.reload();
+}
+async function layoutSyncTick(){
+  clearTimeout(layoutSyncTimer);
+  let state=readLayoutSync();
+  if(!state || !live || layoutSyncRunning){if(state)scheduleLayoutSync();return;}
+  layoutSyncRunning=true;
+  try{
+    if(layoutSyncPending){
+      if(layoutSyncCanApply()){await applySyncedLayout(layoutSyncPending.revision,layoutSyncPending.incoming);return;}
+    }
+    // Layout changes are saved to storage as they are made, so the snapshot reads storage as it is (writing this tab's
+    // copy back first could put an older order from a stale tab over a newer one).
+    const local=layoutSyncSnapshot(),localHash=layoutSyncHash(local.settings,local.emojis);
+    // Note when this device's layout first differs from the last synced one, to settle a change made on both.
+    if(localHash!==state.hash && !state.changed){state.changed=Date.now();writeLayoutSync(state);}
+    const response=await fetch(`/api/layout-sync${state.revision!==null?`?since=${state.revision}`:''}`,{cache:'no-store'});
+    if(!response.ok)throw new Error(await serverProfileError(response,`Farscape answered with error ${response.status}`));
+    const remote=await response.json(),revision=Number.isSafeInteger(remote?.revision)?remote.revision:null;
+    const incoming=remote?.layout?incomingSyncedLayout(remote.layout):null;
+    state=readLayoutSync();if(!state)return;
+    const decision=layoutSyncDecision(state,localHash,{revision,hash:incoming?incoming.hash:null});
+    if(decision==='upload')await uploadSyncedLayout(local,localHash);
+    else if(decision==='adopt')writeLayoutSync({on:true,revision,hash:localHash,changed:0});
+    else if(decision==='apply'){
+      layoutSyncPending={revision,incoming};
+      if(layoutSyncCanApply()){await applySyncedLayout(revision,incoming);return;}
+    }
+    else if(decision==='none' && revision===state.revision)layoutSyncPending=null;
+    layoutSyncError='';
+  }catch(err){layoutSyncError=err instanceof TypeError?'Farscape couldn’t be reached':String(err.message||err).replace(/\.$/,'');}
+  finally{layoutSyncRunning=false;layoutSyncStatus();if(!profileReloading)scheduleLayoutSync();}
+}
+// Called once the page is connected to Farscape (see the state poll).
+function startLayoutSync(){layoutSyncStatus();if(readLayoutSync())layoutSyncTick();}
+// Leaving the device sends its latest changes at once; coming back to it fetches the latest at once.
+document.addEventListener('visibilitychange',()=>{if(live && readLayoutSync())layoutSyncTick();});
+window.addEventListener('pageshow',()=>{if(live && readLayoutSync())layoutSyncTick();});
+// Another tab on this device turning sync on or off.
+window.addEventListener('storage',event=>{if(event.key===LAYOUT_SYNC_STORAGE||event.key===null){layoutSyncStatus();scheduleLayoutSync(0);}});
+$('layoutSync').onchange=async()=>{
+  const box=$('layoutSync');
+  if(!box.checked){clearTimeout(layoutSyncTimer);layoutSyncPending=null;layoutSyncError='';writeLayoutSync(null);layoutSyncStatus();return;}
+  if(!live){box.checked=false;$('layoutSyncStatus').textContent='Layout sync isn’t available in the demo.';return;}
+  box.disabled=true;$('layoutSyncStatus').textContent='Checking Farscape for a synced layout…';
+  try{
+    saveProfileState();
+    const local=layoutSyncSnapshot(),localHash=layoutSyncHash(local.settings,local.emojis);
+    const response=await fetch('/api/layout-sync',{cache:'no-store'});
+    if(!response.ok)throw new Error(await serverProfileError(response,`Farscape answered with error ${response.status}`));
+    const remote=await response.json(),incoming=remote?.layout?incomingSyncedLayout(remote.layout):null;
+    if(!incoming || !Number.isSafeInteger(remote.revision)){writeLayoutSync({on:true,revision:null,hash:'',changed:0});await uploadSyncedLayout(local,localHash);}
+    else if(incoming.hash===localHash)writeLayoutSync({on:true,revision:remote.revision,hash:localHash,changed:0});
+    else if(confirm(`Another device synced its layout to Farscape on ${new Date(remote.revision).toLocaleString()}. Use that layout on this device? The page will reload.\n\nChoose Cancel to keep this device’s layout and send it to the other devices instead.`)){
+      writeLayoutSync({on:true,revision:null,hash:'',changed:0});
+      await applySyncedLayout(remote.revision,incoming);return;
+    }
+    else{writeLayoutSync({on:true,revision:null,hash:'',changed:0});await uploadSyncedLayout(local,localHash);}
+    layoutSyncError='';
+  }catch(err){
+    writeLayoutSync(null);
+    layoutSyncStatus();
+    $('layoutSyncStatus').textContent=`Couldn’t turn on layout sync: ${err instanceof TypeError?'Farscape couldn’t be reached':String(err.message||err).replace(/\.$/,'')}.`;
+    return;
+  }finally{box.disabled=false;}
+  layoutSyncStatus();scheduleLayoutSync();
+};
+layoutSyncStatus();
+try{if(sessionStorage.getItem('farscape.layout-sync.applied')){sessionStorage.removeItem('farscape.layout-sync.applied');const notice=$('timelineNotice');notice.textContent='Layout updated from another device';notice.hidden=false;setTimeout(()=>{if(notice.textContent==='Layout updated from another device')notice.hidden=true;},3000);}}catch{}
 $('showCollapsedGroupMessages').checked=showCollapsedGroupMessages;
 $('showCollapsedGroupMessages').onchange=()=>{setShowCollapsedGroupMessages($('showCollapsedGroupMessages').checked);timeline();refreshPlaybackQueue();};
 $('showTrackHeightButtons').onchange=()=>{showTrackHeightButtons=$('showTrackHeightButtons').checked;try{localStorage.setItem('showTrackHeightButtons',showTrackHeightButtons?'on':'off');}catch{};timeline();};

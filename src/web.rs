@@ -476,6 +476,38 @@ fn update_profile(dir:&std::path::Path, body:&[u8]) -> Result<(), &'static str> 
     save_json(&path,&profile).map_err(|_| "Farscape couldn’t save the profile")
 }
 
+/// The largest synced layout the server keeps (track layout, timeline views, groups and emojis).
+const MAX_LAYOUT_BYTES: usize = 4 * 1024 * 1024;
+/// The layout that browsers which turned on layout sync share. Each save gets a new revision, which only grows (it is
+/// the save's time in milliseconds, or one more than the last), so a browser can tell whether it has the latest.
+/// Only the outline is checked here; the page validates every value again when it applies one, as it does for a file.
+fn synced_layout(path:&std::path::Path) -> Option<Value> {
+    let bytes=std::fs::read(path).ok().filter(|b|b.len()<=MAX_LAYOUT_BYTES+64)?;
+    let value: Value=serde_json::from_slice(&bytes).ok()?;
+    (value["revision"].is_u64() && value["layout"].is_object()).then_some(value)
+}
+/// What GET /api/layout-sync?since=<revision> answers: just the revision when the browser has it, else the layout too.
+fn layout_sync_reply(path:&std::path::Path, since:Option<u64>) -> Value {
+    match synced_layout(path) {
+        Some(value) if since.is_some() && value["revision"].as_u64()==since => json!({"revision":value["revision"]}),
+        Some(value) => value,
+        None => json!({"revision":null}),
+    }
+}
+/// Saves the layout from the body {"layout": {...}} as the new synced layout and returns its revision.
+fn save_synced_layout(path:&std::path::Path, body:&[u8], now_ms:u64) -> Result<u64, &'static str> {
+    let mut value: Value=serde_json::from_slice(body).map_err(|_| "That is not a Farscape layout")?;
+    let layout=value["layout"].take();
+    if layout["format"] != "farscape-track-layout" || layout["version"] != 1 || !layout["settings"].is_object() {
+        return Err("That is not a Farscape layout");
+    }
+    let last=synced_layout(path).and_then(|v|v["revision"].as_u64()).unwrap_or(0);
+    let revision=now_ms.max(last+1);
+    if let Some(dir)=path.parent() { std::fs::create_dir_all(dir).map_err(|_| "Farscape couldn’t save the layout")?; }
+    save_json(path,&json!({"revision":revision,"layout":layout})).map_err(|_| "Farscape couldn’t save the layout")?;
+    Ok(revision)
+}
+
 fn load_target(path:&std::path::Path)->Option<Target>{
     let f=std::fs::File::open(path).ok()?;
     let mut bytes=Vec::new(); f.take(4097).read_to_end(&mut bytes).ok()?;
@@ -618,6 +650,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     if legacy_profile.is_file() && std::fs::create_dir_all(&profile_dir).is_ok() && !profile_path(&profile_dir,"Default").exists() {
         let _=std::fs::rename(&legacy_profile,profile_path(&profile_dir,"Default"));
     }
+    let layout_file=crate::util::data_dir().join("web-layout-sync.json");
     let mut saved=load_target(&profile);
     let mut pending:Option<Target>=None;
     let mut paused=false;
@@ -723,6 +756,10 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 }
                 continue;
             }
+            if path == "/api/layout-sync" {
+                let since=req.url().split_once("?since=").and_then(|(_,n)|n.parse().ok());
+                reply(req, 200, layout_sync_reply(&layout_file, since)); continue;
+            }
             if path == "/custom-themes.css" { respond(req, 200, "text/css; charset=utf-8", crate::themes::css().into_bytes()); continue; }
             if path == "/custom-themes.json" { reply(req, 200, crate::themes::list_json()); continue; }
             let value = match path {
@@ -768,6 +805,24 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             }
             match update_profile(&profile_dir,&body) {
                 Ok(()) => reply(req,200,json!({"ok":true})),
+                Err(e) => reply(req,400,json!({"error":e})),
+            }
+            continue;
+        }
+        if req.method() == &Method::Post && path == "/api/layout-sync" {
+            if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") {
+                reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
+            }
+            if !matches!(req.body_length(), Some(1..=MAX_LAYOUT_BYTES)) {
+                reply(req,413,json!({"error":"The layout is too big to sync"})); continue;
+            }
+            let mut body = Vec::new();
+            if req.as_reader().take(MAX_LAYOUT_BYTES as u64).read_to_end(&mut body).is_err() {
+                reply(req,400,json!({"error":"The layout did not arrive in full"})); continue;
+            }
+            let now_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0,|d|d.as_millis() as u64);
+            match save_synced_layout(&layout_file,&body,now_ms) {
+                Ok(revision) => reply(req,200,json!({"revision":revision})),
                 Err(e) => reply(req,400,json!({"error":e})),
             }
             continue;
@@ -1315,6 +1370,27 @@ mod tests {
         check(&app, "history deleted");
     }
 
+    #[test]
+    fn synced_layout_saves_with_growing_revisions() {
+        let dir=std::env::temp_dir().join(format!("farscape-layout-sync-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&dir);
+        let path=dir.join("web-layout-sync.json");
+        assert_eq!(layout_sync_reply(&path,None),json!({"revision":null}),"nothing synced yet");
+        let good=br#"{"layout":{"format":"farscape-track-layout","version":1,"settings":{"channelLabelMode":"name"},"emojis":{}}}"#;
+        let first=save_synced_layout(&path,good,5000).unwrap();
+        assert_eq!(first,5000);
+        let full=layout_sync_reply(&path,None);
+        assert_eq!(full["layout"]["settings"]["channelLabelMode"],"name");
+        assert_eq!(layout_sync_reply(&path,Some(5000)),json!({"revision":5000}),"a browser with the latest gets only the revision");
+        assert!(layout_sync_reply(&path,Some(4000))["layout"].is_object());
+        assert_eq!(save_synced_layout(&path,good,100).unwrap(),5001,"the revision grows even if the clock went back");
+        assert_eq!(save_synced_layout(&path,good,9000).unwrap(),9000);
+        assert!(save_synced_layout(&path,br#"{"layout":{"format":"farscape-profile","version":1,"settings":{}}}"#,9999).is_err());
+        assert!(save_synced_layout(&path,br#"{"layout":{"format":"farscape-track-layout","version":1,"settings":[]}}"#,9999).is_err());
+        assert!(save_synced_layout(&path,b"nope",9999).is_err());
+        assert_eq!(layout_sync_reply(&path,None)["revision"],9000,"rejected saves change nothing");
+        let _=std::fs::remove_dir_all(&dir);
+    }
     #[test]
     fn named_profiles_save_list_and_delete() {
         let dir=std::env::temp_dir().join(format!("farscape-profiles-{}",std::process::id()));

@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-14
 
+- **Layout sync:** Settings → Profile → **Sync this device’s layout through Farscape** keeps the track layout (order, colours, heights, hidden tracks, groups, timeline views, label settings and emojis) the same on every device that turns it on: changes are saved in Farscape as you make them, and another syncing device takes them up when you switch to it, or once it has been left alone for a few seconds (never while you are writing or sending a message). It is off by default and chosen on each device; a device that doesn’t sync keeps its own layout. Turning it on when another device has already synced asks which layout to keep.
+- A message too long for one MeshCore message shows a dot under its text box for each message it will go out as. Once sent, each dot fades away as its part goes out.
 - The timeline's **View** box shows a small screen and the view's number (it said View 1 to View 10).
 - On the timeline, **B** enlarges the selected message (it was **Z**), and **Ctrl+S** switches between Chat and the timeline while an enlarged message or the large text box is open (it was **Alt+V**). Both can be changed in Settings → Shortcuts.
 
