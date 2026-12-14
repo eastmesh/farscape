@@ -61,8 +61,7 @@ test('big bubbles follow the finger and fly off, or spring back',()=>{
 });
 test('every big bubble keeps a drop shadow, length colours included',()=>{
  assert.match(html,/\.message-zoom-bubble\{[^}]*--zoom-drop:0 14px 44px #000a;box-shadow:var\(--zoom-drop\)/);
- assert.match(html,/#messageZoomReply\[data-length=room\]\{box-shadow:0 0 0 2px #30a46c99,var\(--zoom-drop\)!important\}/);
- assert.match(html,/#messageZoomReply\[data-length=near\]\{box-shadow:0 0 0 2px #e5484d99,var\(--zoom-drop\)!important\}/);
+ assert.match(html,/#messageZoomReply\[data-length\]\{box-shadow:0 0 0 2px var\(--length-glow,rgba\(48,164,108,\.6\)\),var\(--zoom-drop\)!important\}/);
  assert.match(html,/<form id="messageZoomReply" class="message-zoom-bubble message-zoom-reply"/,'writing and replying are big bubbles too');
 });
 test('an automatic mention alone is not a sendable reply',()=>{

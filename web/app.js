@@ -373,18 +373,45 @@ const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
 function messageByteLimit(destination) { const kind=trackKind(destination); return kind==='room' ? byteLimits.room : kind==='channel' ? byteLimits.channel : byteLimits.dm; }
 // What is sent is the trimmed text, so that is what counts toward the limit.
 function messageBytes(destination,text) { const used=utf8Length(String(text ?? '').trim()), limit=messageByteLimit(destination); return {used,limit,left:limit-used,over:used>limit}; }
-// A compose box is green while there is room, and red as its text nears the next split point: the last 15% (at least
-// 20 bytes) of the part being typed. Once a part is full the text carries on in a new part, and the box is green
-// again until that one nears its end too.
-function messageLengthState(destination,text){
+// The packet margin: how far before the end of each part a compose box starts to warn, as a share of the part
+// (Settings → Messages, or drag the marker on the big bubble's ruler). A box is green while there is room; from the
+// margin it turns through amber to red, reaching red as the part being typed fills. Once a part is full the text
+// carries on in a new part, and the box is green again until that one nears its end too.
+const PACKET_MARGIN_STORAGE='packetMargin',PACKET_MARGIN_MIN=5,PACKET_MARGIN_MAX=60,PACKET_MARGIN_DEFAULT=15;
+function sanitizePacketMargin(value){
+  const n=value===null||value===undefined||value===''?NaN:Math.round(Number(value));
+  return Number.isFinite(n)?Math.min(PACKET_MARGIN_MAX,Math.max(PACKET_MARGIN_MIN,n)):PACKET_MARGIN_DEFAULT;
+}
+let packetMargin=PACKET_MARGIN_DEFAULT;
+try{packetMargin=sanitizePacketMargin(localStorage.getItem(PACKET_MARGIN_STORAGE));}catch{}
+// Where the part being typed stands: its limit, the bytes used in it, the byte where the margin begins, which part it
+// is, and how far through the margin it is (0 at the margin or before it, 1 when the part is full). Null with no limit.
+function messageLengthMeasure(destination,text){
   const limit=messageByteLimit(destination);
-  if(!(limit>0))return ''; // no limit known (demo mode, or before the radio reports one)
-  const parts=splitMessage(text,limit),last=parts.length?utf8Length(parts[parts.length-1]):0;
-  return last>=limit-Math.max(20,Math.round(limit*.15))?'near':'room';
+  if(!(limit>0))return null; // no limit known (demo mode, or before the radio reports one)
+  const parts=splitMessage(text,limit),used=parts.length?utf8Length(parts[parts.length-1]):0;
+  const margin=Math.max(1,Math.round(limit*packetMargin/100)),from=limit-margin;
+  return {limit,used,from,part:Math.max(1,parts.length),parts:parts.length,progress:Math.min(1,Math.max(0,(used-from)/margin))};
+}
+function messageLengthState(destination,text){
+  const measure=messageLengthMeasure(destination,text);
+  return !measure?'':measure.used>=measure.from?'near':'room';
+}
+// Green at the margin, amber halfway, red at the end of the part. Plain rgb() so it needs no color-mix().
+const PACKET_COLOUR_STOPS=[[48,164,108],[245,165,36],[229,72,77]];
+function packetColour(progress,alpha=1){
+  const t=Math.min(1,Math.max(0,Number(progress)||0))*(PACKET_COLOUR_STOPS.length-1),i=Math.min(PACKET_COLOUR_STOPS.length-2,Math.floor(t)),f=t-i;
+  const [r,g,b]=PACKET_COLOUR_STOPS[i].map((c,k)=>Math.round(c+(PACKET_COLOUR_STOPS[i+1][k]-c)*f));
+  return alpha<1?`rgba(${r},${g},${b},${alpha})`:`rgb(${r},${g},${b})`;
 }
 function markMessageLength(box,destination,text){
-  const state=messageLengthState(destination,text);
-  if(state)box.dataset.length=state;else delete box.dataset.length;
+  const measure=messageLengthMeasure(destination,text);
+  if(measure){
+    box.dataset.length=measure.used>=measure.from?'near':'room';
+    box.style.setProperty?.('--length-colour',packetColour(measure.progress));
+    box.style.setProperty?.('--length-glow',packetColour(measure.progress,.6));
+    box.style.setProperty?.('--length-tint',packetColour(measure.progress,.16+.1*measure.progress));
+  }else delete box.dataset.length;
   showPacketDots(box,destination,text);
 }
 // Packet dots: below a compose box, one dot for each message a long text will go out as (none while it fits in one).
@@ -3818,6 +3845,7 @@ const MIN_ZOOM_TEXT_PX=16;
 function resizeMessageZoomReply(){
   const input=$('messageZoomReplyInput'),form=$('messageZoomReply');
   markMessageLength(form,Number(form.dataset.destination),input.value);
+  renderPacketRuler();
   // The bubble grows with the text until it reaches the edges of the visible screen (above an on-screen keyboard), then
   // the text gets smaller to fit, down to a readable minimum; only past that does the bubble scroll.
   input.style.removeProperty('font-size');input.style.height='auto';
@@ -3833,6 +3861,74 @@ function resizeMessageZoomReply(){
   // Short text can be swiped away in any direction; text long enough to scroll keeps vertical drags for scrolling.
   form.style.touchAction=input.style.overflowY==='auto'?'pan-y':'none';
 }
+// The packet ruler at the top of the large bubble (Settings → Messages, or its shortcut, Alt+R by default): the part
+// being typed from its first byte to its last, how much of it is used, and the margin, whose marker can be dragged
+// (by mouse or touch) to move it for every message box. Hidden when no byte limit is known.
+let packetRulerShown=true;
+try{packetRulerShown=localStorage.getItem('packetRulerShown')!=='off';}catch{}
+function packetRulerParts(ruler){
+  if(!ruler.firstChild){
+    const part=cls=>{const el=document.createElement('div');el.className=cls;return el;};
+    const track=part('packet-ruler-track');track.append(part('packet-ruler-ticks'),part('packet-ruler-zone'),part('packet-ruler-fill'),part('packet-ruler-caret'));
+    ruler.append(track,part('packet-ruler-handle'),part('packet-ruler-label packet-ruler-used'),part('packet-ruler-label packet-ruler-margin'));
+  }
+  const find=cls=>ruler.querySelector('.'+cls);
+  return {ticks:find('packet-ruler-ticks'),zone:find('packet-ruler-zone'),fill:find('packet-ruler-fill'),caret:find('packet-ruler-caret'),handle:find('packet-ruler-handle'),used:find('packet-ruler-used'),margin:find('packet-ruler-margin')};
+}
+function renderPacketRuler(){
+  const ruler=$('packetRuler'),form=$('messageZoomReply');
+  const measure=zoomReplying && packetRulerShown?messageLengthMeasure(Number(form.dataset.destination),$('messageZoomReplyInput').value):null;
+  ruler.hidden=!measure;
+  if(!measure)return;
+  const {limit,used,from,part,parts}=measure,at=bytes=>`${Math.min(100,Math.max(0,bytes/limit*100))}%`,el=packetRulerParts(ruler);
+  el.ticks.style.backgroundSize=`${10/limit*100}% 100%`;
+  el.zone.style.width=at(limit-from);el.fill.style.width=at(used);el.caret.style.left=at(used);el.handle.style.left=at(from);
+  el.used.textContent=`${parts>1?`Packet ${part} of ${parts} · `:''}${used} of ${limit} bytes`;
+  el.margin.textContent=`Margin ${limit-from} bytes (${packetMargin}%)`;
+}
+function setPacketMargin(value,persist=true){
+  packetMargin=sanitizePacketMargin(value);
+  if(persist)try{localStorage.setItem(PACKET_MARGIN_STORAGE,String(packetMargin));}catch{}
+  $('packetMargin').value=String(packetMargin);$('packetMarginValue').textContent=`${packetMargin}%`;
+  // Every open message box takes the new margin at once.
+  markMessageLength($('draft'),channel(),$('draft').value);
+  if(!$('timelineComposeBubble').hidden)markTimelineComposerLength();
+  if(zoomReplying)resizeMessageZoomReply();
+}
+function setPacketRulerShown(on){
+  packetRulerShown=!!on;$('packetRulerShown').checked=packetRulerShown;
+  try{localStorage.setItem('packetRulerShown',packetRulerShown?'on':'off');}catch{}
+  if(zoomReplying)resizeMessageZoomReply();
+}
+window.togglePacketRuler=()=>{setPacketRulerShown(!packetRulerShown);return true;};
+$('packetMargin').value=String(packetMargin);$('packetMarginValue').textContent=`${packetMargin}%`;
+$('packetMargin').oninput=()=>setPacketMargin($('packetMargin').value);
+$('packetRulerShown').checked=packetRulerShown;
+$('packetRulerShown').onchange=()=>setPacketRulerShown($('packetRulerShown').checked);
+// Dragging on the ruler moves the margin to where the pointer is. It keeps the text box focused (so an on-screen
+// keyboard stays up) and does not start the bubble's swipe.
+let packetRulerDrag=null;
+function packetRulerMarginAt(clientX){
+  const box=$('packetRuler').getBoundingClientRect();
+  return box.width>0?(1-(clientX-box.left)/box.width)*100:packetMargin;
+}
+$('packetRuler').addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  e.stopPropagation();e.preventDefault();
+  packetRulerDrag=e.pointerId;$('packetRuler').classList.add('adjusting');
+  try{$('packetRuler').setPointerCapture(e.pointerId);}catch{}
+  setPacketMargin(packetRulerMarginAt(e.clientX),false);
+});
+$('packetRuler').addEventListener('pointermove',e=>{if(packetRulerDrag===e.pointerId)setPacketMargin(packetRulerMarginAt(e.clientX),false);});
+const endPacketRulerDrag=e=>{
+  if(packetRulerDrag!==e.pointerId)return;
+  packetRulerDrag=null;$('packetRuler').classList.remove('adjusting');setPacketMargin(packetMargin);
+};
+$('packetRuler').addEventListener('pointerup',endPacketRulerDrag);
+$('packetRuler').addEventListener('pointercancel',endPacketRulerDrag);
+$('packetRuler').addEventListener('mousedown',e=>e.preventDefault());
+$('packetRuler').addEventListener('touchstart',e=>{if(e.cancelable)e.preventDefault();},{passive:false});
+$('packetRuler').addEventListener('click',e=>e.stopPropagation());
 async function sendMessageZoomReply(){
   const form=$('messageZoomReply'),input=$('messageZoomReplyInput'),original=input.value,text=original.trim();
   const destination=Number(form.dataset.destination),{drafts,key}=zoomDraftStore(),same=()=>zoomReplying && zoomDraftStore().drafts===drafts && zoomDraftStore().key===key;
@@ -4631,7 +4727,8 @@ view(startView(location.search,localStorage));
 if(new URLSearchParams(location.search).has('view')){const params=new URLSearchParams(location.search);params.delete('view');const rest=params.toString();try{history.replaceState(null,'',location.pathname+(rest?`?${rest}`:'')+location.hash);}catch{}}
 
 // Timeline views: ten layouts, on keys 1 to 9 and 0 (and the toolbar's view box). A view keeps which tracks are hidden,
-// their order and heights, which groups are collapsed, the focused track or group and the time scale. The layout keys
+// their order and heights, which groups are collapsed, the focused track or group, the time scale and where the tracks
+// were scrolled to. The layout keys
 // always hold the view in use, so every change is saved as it is made; switching stores the view being left in
 // TIMELINE_VIEWS_STORAGE and loads the next one. A view used for the first time starts as a copy of the one left.
 const TIMELINE_VIEW_COUNT=10;
@@ -4648,7 +4745,17 @@ function persistTimelineViews(){try{localStorage.setItem(TIMELINE_VIEWS_STORAGE,
 function snapshotTimelineView(){
   return {hidden:[...hiddenTracks].sort(),order:[...trackOrder],lines:trackHeightLines,overrides:{...trackHeightOverrides},
     collapsed:[...collapsedTrackGroups],groupHeights:Object.fromEntries(trackGroups.filter(g=>g.heightLines!==null).map(g=>[g.id,g.heightLines])),
-    groupMessages:showCollapsedGroupMessages,focus:focusedTrackKey,span};
+    groupMessages:showCollapsedGroupMessages,focus:focusedTrackKey,span,scrollTop:boardScroll.top,scrollLeft:boardScroll.left};
+}
+// Where the tracks were last scrolled to while they showed: a hidden board (in Chat) reads as scrolled to the top.
+const boardScroll={top:0,left:0};
+$('board').addEventListener('scroll',()=>{const board=$('board');if(board.clientHeight>0){boardScroll.top=board.scrollTop;boardScroll.left=board.scrollLeft;}},{passive:true});
+// Back to where the view's tracks were scrolled, once they are drawn (the browser keeps it within the board).
+function restoreTimelineViewScroll(v){
+  const board=$('board');
+  if(Number.isFinite(v.scrollTop))board.scrollTop=Math.max(0,v.scrollTop);
+  if(Number.isFinite(v.scrollLeft))board.scrollLeft=Math.max(0,v.scrollLeft);
+  boardScroll.top=board.scrollTop||0;boardScroll.left=board.scrollLeft||0;
 }
 const TIMELINE_VIEW_TRACK_KEY=/^(channel|dm|room):[0-9]+$/;
 function applyTimelineView(v){
@@ -4671,7 +4778,8 @@ let timelineViewNoticeTimer=0;
 function switchTimelineView(n){
   if(!Number.isInteger(n) || n<1 || n>TIMELINE_VIEW_COUNT)return false;
   timelineViews=readTimelineViews();
-  if(n!==timelineViews.active){
+  const switching=n!==timelineViews.active;
+  if(switching){
     const leaving=snapshotTimelineView();
     timelineViews.views[timelineViews.active]=leaving;
     const next=timelineViews.views[n]||leaving;
@@ -4683,6 +4791,7 @@ function switchTimelineView(n){
   }
   syncTimelineViewSelect();
   if(mode!=='timeline')view('timeline');else timeline();
+  if(switching)restoreTimelineViewScroll(timelineViews.views[n]);
   refreshPlaybackQueue();
   const notice=$('timelineNotice'),text=`Timeline view ${n}`;
   notice.textContent=text;notice.hidden=false;clearTimeout(timelineViewNoticeTimer);
@@ -5946,7 +6055,7 @@ const TRACK_LAYOUT_KEYS=[TIMELINE_VIEWS_STORAGE,TRACK_COLOR_STORAGE,HIDDEN_TRACK
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones','headerClockLandscape',
-  'showBottomComposer','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
+  'showBottomComposer',PACKET_MARGIN_STORAGE,'packetRulerShown','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
   CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','chatShowComposer','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
 // Notification choices travel with profiles; the browser's permission does not.

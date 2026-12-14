@@ -5,7 +5,7 @@ const source=fs.readFileSync(__dirname+'/app.js','utf8');
 const slice=source.slice(source.indexOf('// Timeline views: ten layouts'),source.indexOf('\nasync function action(op'));
 function harness(){
   const values=new Map(),elements={};
-  const $=id=>elements[id]||(elements[id]={hidden:false,value:'',textContent:'',blur(){}});
+  const $=id=>elements[id]||(elements[id]={hidden:false,value:'',textContent:'',blur(){},scrollTop:0,scrollLeft:0,clientHeight:300,listeners:{},addEventListener(type,fn){this.listeners[type]=fn;}});
   const ctx={$,localStorage:{getItem:k=>values.has(k)?values.get(k):null,setItem:(k,v)=>values.set(k,String(v))},JSON,Number,Object,Array,Set,String,setTimeout:()=>0,clearTimeout(){},window:{},
     TIMELINE_VIEWS_STORAGE:'farscape.timeline-views.v1',TRACK_HEIGHT_LINES_STORAGE:'lines',
     hiddenTracks:new Set(['dm:2']),trackOrder:['channel:1','dm:2'],trackHeightLines:5,trackHeightOverrides:{'channel:1':3},
@@ -38,6 +38,17 @@ test('a new view starts as a copy; each view keeps its own layout when switching
   assert.deepEqual([...ctx.hiddenTracks],['channel:1'],'view 2 kept its change without saving it by hand');
   assert.equal(ctx.trackHeightLines,2);assert.equal(ctx.focusedTrackKey,'group:g2');assert.equal(ctx.span,600);assert.deepEqual([...ctx.collapsedTrackGroups],[]);
   assert.equal(JSON.parse(values.get('farscape.timeline-views.v1')).active,2,'the view in use is remembered');
+});
+test('each view keeps where its tracks were scrolled to',()=>{
+  const {ctx,elements}=harness(),board=elements.board,scroll=(top,left=0)=>{board.scrollTop=top;board.scrollLeft=left;board.listeners.scroll();};
+  scroll(240,30);ctx.switchTimelineView(2);
+  assert.equal(board.scrollTop,240,'a new view starts where the last one was');
+  scroll(0);ctx.switchTimelineView(1);
+  assert.deepEqual([board.scrollTop,board.scrollLeft],[240,30]);
+  ctx.switchTimelineView(2);assert.equal(board.scrollTop,0);
+  // In Chat the board is hidden and reads as scrolled to the top: the last place it was scrolled to while shown counts.
+  scroll(500);board.clientHeight=0;board.scrollTop=0;board.listeners.scroll();
+  ctx.switchTimelineView(3);board.clientHeight=300;ctx.switchTimelineView(2);assert.equal(board.scrollTop,500);
 });
 test('a view key in Chat opens the timeline; a deleted group is dropped from a view',()=>{
   const {ctx}=harness();ctx.mode='chat';

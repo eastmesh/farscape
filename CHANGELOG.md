@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-14
 
+- **Packet margin and ruler:** message boxes now change colour gradually: green at the packet margin, through amber, to red as the packet being typed fills. Settings → Messages → **Packet margin** sets where that starts (15% of a packet unless changed). The large writing and reply bubble shows a **packet ruler** along its top with the bytes used and a marker to drag the margin; turn it off in Settings → Messages, or show and hide it with **Alt+R**.
+- **Timeline views** remember where their tracks were scrolled to, and switching back to a view returns there.
 - **Layout sync:** Settings → Profile → **Sync this device’s layout through Farscape** keeps the track layout (order, colours, heights, hidden tracks, groups, timeline views, label settings and emojis) the same on every device that turns it on: changes are saved in Farscape as you make them, and another syncing device takes them up when you switch to it, or once it has been left alone for a few seconds (never while you are writing or sending a message). It is off by default and chosen on each device; a device that doesn’t sync keeps its own layout. Turning it on when another device has already synced asks which layout to keep.
 - A message too long for one MeshCore message shows a dot under its text box for each message it will go out as. Once sent, each dot fades away as its part goes out.
 - The timeline's **View** box shows a small screen and the view's number (it said View 1 to View 10).

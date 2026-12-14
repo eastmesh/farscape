@@ -7,7 +7,7 @@
     'context:next':'L','id:nextMessage':'ArrowRight',
     'context:reply':'R','op:earlier':'Home','op:reset':'End','id:liveToggle':'T','id:followToggle':'F','id:fullscreenToggle':'E','id:collapseToolbar':'W','id:collapseHeader':'Q',
     'context:zoomIn':'+','alternate:zoomIn':'=','context:zoomOut':'-','alternate:zoomOut':'_',
-    'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape','reader:switchView':'Ctrl+S',
+    'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape','reader:switchView':'Ctrl+S','reader:packetRuler':'Alt+R',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
     'height:allTaller':'Alt+=','height:allShorter':'Alt+-','height:selectedTaller':'Alt++','height:selectedShorter':'Alt+_',
     'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space',
@@ -90,7 +90,7 @@
     'context:previous':'Previous message / slower playback','context:next':'Next message / faster playback',
     'context:reply':'Reply to the selected message','alternate:playToggle':'Play or pause (alternate)','context:zoomIn':'Zoom in','alternate:zoomIn':'Zoom in (alternate)',
     'context:zoomOut':'Zoom out','alternate:zoomOut':'Zoom out (alternate)',
-    'reader:previous':'Enlarged message: previous','reader:next':'Enlarged message: next','reader:close':'Enlarged message: close','reader:switchView':'Big bubble: switch between Chat and the timeline',
+    'reader:previous':'Enlarged message: previous','reader:next':'Enlarged message: next','reader:close':'Enlarged message: close','reader:switchView':'Big bubble: switch between Chat and the timeline','reader:packetRuler':'Big bubble: show or hide the packet ruler',
     'track:up':'Focused track: move up','track:down':'Focused track: move down',
     'height:allTaller':'All tracks: one line taller','height:allShorter':'All tracks: one line shorter',
     'height:selectedTaller':'Selected track: one line taller','height:selectedShorter':'Selected track: one line shorter',
@@ -105,7 +105,7 @@
   const linked={
     'context:previous':'previousMessage','context:next':'nextMessage','context:reply':null,'alternate:playToggle':'playToggle',
     'context:zoomIn':null,'alternate:zoomIn':null,'context:zoomOut':null,'alternate:zoomOut':null,
-    'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,'reader:switchView':null,
+    'reader:previous':'messageZoomPrevious','reader:next':'messageZoomNext','reader:close':null,'reader:switchView':null,'reader:packetRuler':null,
     'track:up':null,'track:down':null,'height:allTaller':null,'height:allShorter':null,'height:selectedTaller':null,'height:selectedShorter':null,'compose:send':null,'compose:close':null,'reply:send':null,'global:search':'globalSearchButton',
     'context:messageActions':null,'context:enlarge':null,'context:showInChat':null,'context:compose':null,'context:composeLarge':null,'context:hideTrack':null,
     'view:chat':'chatTab','view:timeline':'timelineTab','view:eink':'kindleTab','view:settings':'radioButton','view:colorMode':'colorModeToggle',
@@ -133,6 +133,9 @@
     const speed=document.getElementById('playbackSpeed'),speedKeys=['context:previous','context:next'].map(key=>effectiveBinding(bindings,key)).filter(Boolean);
     if(speed)setTitle(speed,speedKeys.length?`Playback speed · ${speedKeys.join(' / ')} adjust while playing`:'Playback speed');
     const slider=document.getElementById('trackHeightSlider'),heightKeys=['height:allShorter','height:allTaller'].map(key=>effectiveBinding(bindings,key)).filter(Boolean);
+    // Settings → Messages names the packet ruler's key.
+    const rulerHint=document.getElementById('packetRulerKeyHint'),rulerKey=effectiveBinding(bindings,'reader:packetRuler');
+    if(rulerHint)rulerHint.textContent=rulerKey||'A key set in Settings → Shortcuts';
     if(slider)setTitle(slider,heightKeys.length?`Track height in lines · ${heightKeys.join(' / ')} change every track`:'Track height in lines');
     const extra=[...new Set(['messageZoomPrevious','messageZoomNext',...Object.values(linked).filter(Boolean)])].map(id=>document.getElementById(id)).filter(Boolean);
     for(const [selector,sendKey,closeKey] of [['#timelineComposeInput','compose:send','compose:close'],['.message-reply-compose textarea','reply:send',null],['#messageZoomReplyInput','reply:send',null]]){
@@ -287,6 +290,8 @@
     if(chord===effectiveBinding(bindings,'reader:close') && (shortcutMayActivate(event)||chord==='Escape'))dismissMessageZoom();
     // With Ctrl, Alt or Meta it works while typing in the big bubble too.
     else if(chord===effectiveBinding(bindings,'reader:switchView') && (shortcutMayActivate(event)||/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord)))switchViewKeepingBubble();
+    // The packet ruler too, so it can be shown or hidden while typing in the big bubble.
+    else if(chord===effectiveBinding(bindings,'reader:packetRuler') && (shortcutMayActivate(event)||/(?:^|\+)(?:Ctrl|Alt|Meta)\+/.test(chord)) && window.togglePacketRuler?.()){}
     // The reply key answers the enlarged message in the big bubble, as its Reply button does.
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'context:reply') && window.replyInMessageZoom?.()){}
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:previous'))navigateMessageZoom(-1);

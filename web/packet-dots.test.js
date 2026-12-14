@@ -63,7 +63,7 @@ test('a newer send keeps its dots when an older one finishes',()=>{
   second(1,4);assert.ok(dots(box).children[0].classes.has('sent'));
 });
 test('all three composers show dots and pass them to the send',()=>{
-  assert.match(js,/function markMessageLength\(box,destination,text\)\{[^}]*\n[^}]*\n  showPacketDots\(box,destination,text\);/);
+  assert.match(js,/function markMessageLength\(box,destination,text\)\{[\s\S]*?\n  \}else delete box\.dataset\.length;\n  showPacketDots\(box,destination,text\);/);
   assert.equal(js.match(/const dots=(?:live\?)?packetDotsSending\(/g).length,3);
   assert.equal(js.match(/,dots\);/g).length,3);
   assert.match(html,/\.packet-dots i\.sent\{opacity:0;/);

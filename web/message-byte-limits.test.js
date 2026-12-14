@@ -84,5 +84,20 @@ test('compose boxes are green with room, red near each split point, and green ag
   assert.equal(ctx.messageLengthState(5,words),'room','measured on the part being typed, split between words as sent');
   assert.equal(ctx.messageLengthState(5,'🚲'.repeat(35)),'near','counted in bytes, as sent');
   ctx.set({dm:160,room:151,channel:0});assert.equal(ctx.messageLengthState(0,'a'.repeat(200)),'','no limit known, no colour');
-  ctx.set({dm:60,room:151,channel:149});assert.equal(ctx.messageLengthState(5,'a'.repeat(40)),'near','at least 20 bytes of warning');
+  ctx.set({dm:60,room:151,channel:149});assert.equal(ctx.messageLengthState(5,'a'.repeat(50)),'room','15% of 60 is 9 bytes');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(51)),'near');
+});
+test('the packet margin can be moved, and the colour runs from green at the margin to red at the end of the part',()=>{
+  const ctx=limits({5:'dm'});ctx.set({dm:100,room:151,channel:149});
+  vm.runInContext('this.measure=messageLengthMeasure;this.colour=packetColour;this.sanitize=sanitizePacketMargin;this.setMargin=v=>packetMargin=sanitizePacketMargin(v);',ctx);
+  assert.equal(ctx.sanitize(null),15,'15% unless set');assert.equal(ctx.sanitize('2'),5);assert.equal(ctx.sanitize(90),60);assert.equal(ctx.sanitize('nonsense'),15);
+  ctx.setMargin(40);
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(59)),'room');assert.equal(ctx.messageLengthState(5,'a'.repeat(60)),'near','the last 40 bytes of 100');
+  const m=ctx.measure(5,'a'.repeat(80));
+  assert.deepEqual({...m},{limit:100,used:80,from:60,part:1,parts:1,progress:.5});
+  assert.equal(ctx.measure(5,'a'.repeat(100)).progress,1,'red once the part is full');
+  assert.deepEqual({...ctx.measure(5,'a'.repeat(110))},{limit:100,used:10,from:60,part:2,parts:2,progress:0},'green again in the next part');
+  assert.equal(ctx.colour(0),'rgb(48,164,108)');assert.equal(ctx.colour(.5),'rgb(245,165,36)');assert.equal(ctx.colour(1),'rgb(229,72,77)');
+  assert.equal(ctx.colour(.25,.5),'rgba(147,165,72,0.5)');
+  ctx.set({dm:100,room:151,channel:0});assert.equal(ctx.measure(0,'hello'),null);
 });
