@@ -136,3 +136,10 @@ test('the reply key answers the enlarged message in the big bubble, but not whil
   assert.equal(press({closest:()=>null}),false,'nothing to answer, such as a new message');
   assert.equal(replies,1);
 });
+test('B enlarges the selected message, and Ctrl+S switches views with the big bubble open, even while typing',()=>{
+  const {defaults,validateShortcut}=api;
+  assert.equal(defaults['context:enlarge'],'B');assert.equal(defaults['reader:switchView'],'Ctrl+S');
+  assert.equal(validateShortcut({},'context:enlarge','B'),'');assert.equal(validateShortcut({},'reader:switchView','Ctrl+S'),'');
+  assert.equal(api.shortcutFromKey({key:'s',code:'KeyS',ctrlKey:true}),'Ctrl+S');
+  assert.match(source,/chord===effectiveBinding\(bindings,'reader:switchView'\) && \(shortcutMayActivate\(event\)\|\|\/\(\?:\^\|\\\+\)\(\?:Ctrl\|Alt\|Meta\)\\\+\/\.test\(chord\)\)\)switchViewKeepingBubble\(\);/);
+});

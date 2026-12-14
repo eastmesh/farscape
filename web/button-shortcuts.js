@@ -7,14 +7,14 @@
     'context:next':'L','id:nextMessage':'ArrowRight',
     'context:reply':'R','op:earlier':'Home','op:reset':'End','id:liveToggle':'T','id:followToggle':'F','id:fullscreenToggle':'E','id:collapseToolbar':'W','id:collapseHeader':'Q',
     'context:zoomIn':'+','alternate:zoomIn':'=','context:zoomOut':'-','alternate:zoomOut':'_',
-    'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape','reader:switchView':'Alt+V',
+    'reader:previous':'ArrowLeft','reader:next':'ArrowRight','reader:close':'Escape','reader:switchView':'Ctrl+S',
     'track:up':'Alt+ArrowUp','track:down':'Alt+ArrowDown',
     'height:allTaller':'Alt+=','height:allShorter':'Alt+-','height:selectedTaller':'Alt++','height:selectedShorter':'Alt+_',
     'compose:send':'Enter','compose:close':'Escape','reply:send':'Enter','global:search':'Ctrl+Space',
     // Toolbar buttons that had no key of their own.
     'id:timelineNewChat':'Alt+N','id:showAll':'A','id:exitTrackFocus':'X','id:stopPlayback':'S','id:playheadClock':'C','op:later':'PageDown','id:singleLineTracks':'Alt+1',
     // The message selected on the timeline: what its double-click menu does.
-    'context:messageActions':'M','context:enlarge':'Z','context:showInChat':'O',
+    'context:messageActions':'M','context:enlarge':'B','context:showInChat':'O',
     // Writing to the selected track.
     'context:compose':'N','context:composeLarge':'Shift+N','context:hideTrack':'H',
     // The header's buttons, in Chat and on the timeline.

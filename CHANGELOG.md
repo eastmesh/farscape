@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-14
+
+- On the timeline, **B** enlarges the selected message (it was **Z**), and **Ctrl+S** switches between Chat and the timeline while an enlarged message or the large text box is open (it was **Alt+V**). Both can be changed in Settings → Shortcuts.
+
 ## 2026-12-13 · 0.9.7
 
 - In fullscreen, **Escape** closes an open text box or enlarged message without leaving fullscreen; with nothing open it leaves fullscreen as before. This works in Chrome, Edge and other Chromium browsers on `localhost` or `https://`; other browsers still leave fullscreen on any Escape.

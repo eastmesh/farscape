@@ -2660,7 +2660,7 @@ const VIEW_KEY='farscape.view.v1';
 function savedView(storage){try{return storage.getItem(VIEW_KEY)==='chat'?'chat':'timeline';}catch{return 'timeline';}}
 // A link can ask for a view (the e-ink page's Back to timeline opens /?view=timeline); otherwise the remembered one.
 function startView(search,storage){const asked=new URLSearchParams(search).get('view');return asked==='chat'||asked==='timeline'?asked:savedView(storage);}
-// keepBubble leaves the big bubble open over the other view (Alt+V, see switchViewKeepingBubble).
+// keepBubble leaves the big bubble open over the other view (Ctrl+S, see switchViewKeepingBubble).
 function view(next,{keepBubble=false}={}) {
   if(mode in headerCollapsedIn)headerCollapsedIn[mode]=document.body.classList.contains('header-collapsed');
   if(next!=='timeline' && !keepBubble) closeMessageZoom();
