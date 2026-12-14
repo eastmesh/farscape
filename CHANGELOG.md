@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-14
 
+- The timeline's **View** box shows a small screen and the view's number (it said View 1 to View 10).
 - On the timeline, **B** enlarges the selected message (it was **Z**), and **Ctrl+S** switches between Chat and the timeline while an enlarged message or the large text box is open (it was **Alt+V**). Both can be changed in Settings → Shortcuts.
 
 ## 2026-12-13 · 0.9.7
