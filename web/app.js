@@ -4442,6 +4442,20 @@ function openTimelineComposer(channelId=activeChannel,point=null,reply=null) {
 }
 $('timelineComposeInput').addEventListener('input',e=>{saveTimelineComposerDraft();e.target.setCustomValidity('');markTimelineComposerLength();resizeMessageBubble(e.target);keepTimelineComposerVisible($('timelineComposeBubble'),window.innerHeight);});
 $('timelineComposeInput').addEventListener('keydown',e=>{if(mentionKeydown(e))return;if(window.handleComposerShortcut)window.handleComposerShortcut(e,'compose',sendTimelineComposer,closeTimelineComposer);});
+// The new-line buttons beside the message boxes (shown on touch screens, whose keyboard key is always Send). A press must
+// not take focus from the box, or the keyboard would close: mousedown is cancelled, and a tap is handled at touchend,
+// which also cancels the click that would follow. The line break goes in through an input event, like typing one.
+function insertNewline(box){
+  box.focus();
+  box.setRangeText('\n',box.selectionStart,box.selectionEnd,'end');
+  box.dispatchEvent(new Event('input',{bubbles:true}));
+}
+for(const button of document.querySelectorAll('.newline-button')){
+  const box=$(button.dataset.newlineFor);
+  button.addEventListener('mousedown',e=>e.preventDefault());
+  button.addEventListener('touchend',e=>{if(e.cancelable){e.preventDefault();insertNewline(box);}});
+  button.addEventListener('click',()=>insertNewline(box));
+}
 // The floating actions, message and reply boxes close when the user presses anywhere else or scrolls.
 // Pointer-down (in the capture phase) is used rather than click: the timeline's own pointer
 // handling captures and re-renders lanes, so a click there never reaches the document.

@@ -119,7 +119,7 @@ test('reply mode turns the big bubble into a big reply bubble',()=>{
  const form=html.slice(html.indexOf('<form id="messageZoomReply"'),html.indexOf('</form>',html.indexOf('<form id="messageZoomReply"')));
  assert.match(form,/class="message-zoom-bubble message-zoom-reply" hidden/);
  assert.match(form,/id="messageZoomReplyInput"/);assert.doesNotMatch(form,/<blockquote|messageZoomReplyQuote/,'the replied-to message is not quoted');
- assert.doesNotMatch(form,/<button|<small/,'reply mode has no buttons or hint line');assert.match(form,/enterkeyhint="send"/);
+ assert.doesNotMatch(form.replace(/<button class="newline-button"[^]*?<\/button>/,''),/<button|<small/,'reply mode has no buttons but the new-line one, and no hint line');assert.match(form,/enterkeyhint="send"/);
  const open=app.slice(app.indexOf('function openMessageZoomReply('),app.indexOf('function closeMessageZoomReply('));
  assert.match(open,/styleAsOutgoingMessage\(message\[0\],form,/,'the reply bubble takes the outgoing colours');
  assert.match(open,/\$\('messageZoomBubble'\)\.hidden=true;form\.hidden=false;\$\('messageZoomDialog'\)\.classList\.add\('replying'\);/);

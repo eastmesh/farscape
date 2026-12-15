@@ -10,3 +10,9 @@ test('the e-reader view sits with the Chat and Timeline buttons and opens its /e
   // Styled with the other header buttons in every rule that lists them.
   assert.equal((html.match(/#timelineTab,/g)||[]).length,(html.match(/#timelineTab,#kindleTab,/g)||[]).length);
 });
+test('touch screens get a new-line button beside each message box, since their keyboard key is Send',()=>{
+  for(const id of ['draft','messageZoomReplyInput','timelineComposeInput'])assert.match(html,new RegExp(`id="${id}"[^>]*enterkeyhint="send"[^>]*></textarea><button class="newline-button" type="button" data-newline-for="${id}"`));
+  assert.match(html,/\.newline-button\{display:none\}\n@media\(pointer:coarse\)\{\.newline-button\{display:inline-flex/);
+  assert.match(app,/button\.addEventListener\('mousedown',e=>e\.preventDefault\(\)\);/,'pressing it keeps focus, and the keyboard, in the box');
+  assert.match(app,/box\.setRangeText\('\\n',box\.selectionStart,box\.selectionEnd,'end'\);\n  box\.dispatchEvent\(new Event\('input',\{bubbles:true\}\)\);/);
+});

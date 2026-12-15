@@ -117,8 +117,9 @@ function tone(context,out,at,{frequency,gain,decay,attack=.002}){
 }
 const TYPING_SOUNDS={
  bell(context,out,at){
-  burst(context,out,at,{gain:.35,duration:.012,type:'highpass',frequency:4000});
-  for(const [frequency,gain,decay] of [[2093,.5,1.4],[4856,.18,.7],[8895,.06,.3]])tone(context,out,at,{frequency,gain,decay});
+  // Half the level it first had, which was too loud beside the carriage return.
+  burst(context,out,at,{gain:.175,duration:.012,type:'highpass',frequency:4000});
+  for(const [frequency,gain,decay] of [[2093,.25,1.4],[4856,.09,.7],[8895,.03,.3]])tone(context,out,at,{frequency,gain,decay});
  },
  carriageReturn(context,out,at){
   // The ratchet clicks come closer together as the carriage speeds up, then the carriage hits its stop.
