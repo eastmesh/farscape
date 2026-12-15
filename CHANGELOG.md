@@ -7,7 +7,12 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
-## 2026-12-15
+## 2026-12-15 · 0.9.8
+
+- **Timeline views** now read 1–9 and 0, matching the keyboard shortcuts. The dropdown shows just the number by default. You can turn the monitor icon back on in Settings → Timeline.
+- Track and group backgrounds fill the row when you resize them, even with height buttons visible. Incoming messages no longer interrupt a resize.
+- Search and timeline scrolling do less work on long message histories.
+- The Send and New line buttons now keep their correct labels and respect the connection state. Offline storage no longer saves reader pages containing messages.
 
 - A channel hidden from the timeline is now quiet like a muted chat: no sound, notification, unread count or glow when a message arrives. Hidden direct messages and rooms still call for attention.
 - **Settings → Sounds:** a new section for every sound Farscape makes. **Play sounds** turns them all off at once. **Message sounds** turns the arrival sound on or off, chooses the sound for conversations without their own, keeps muted chats quiet (unless you untick it) and sets its volume. **Typing sounds** moved here from Messages. Each sound has a button to try it.

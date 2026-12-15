@@ -100,7 +100,7 @@ test('group bars follow the global track height unless they have their own',()=>
  ctx.resetTrackGroupHeights();assert.deepEqual([...ctx.state().trackGroups.map(g=>g.heightLines)],[null,null,null]);
  assert.match(fnSource('setGlobalTrackHeight'),/resetTrackGroupHeights\(\)/,'the height slider resizes groups too');
  assert.match(fnSource('resetAllTrackHeights'),/resetTrackGroupHeights\(\)/);
- assert.match(app,/const lines=collapsed\?trackGroupHeightLines\(group\):1,rowHeight=focused\?focusedRowHeight\(lines\):trackHeightForLines\(lines,mobileTracks\);\n    r\.classList\.toggle\('compact-track-row',lines===1&&!focused\);[^\n]*\n    bar\.style\.height=bar\.style\.minHeight=`\$\{focused\?rowHeight:rowHeight\+2\}px`;/,'a closed group bar takes its height; an open one is a single line');
+ assert.match(app,/const lines=collapsed\?trackGroupHeightLines\(group\):1,rowHeight=focused\?focusedRowHeight\(lines\):trackHeightForLines\(lines,mobileTracks\);\n    r\.classList\.toggle\('compact-track-row',lines===1&&!focused\);[^\n]*\n    bar\.style\.minHeight=`\$\{focused\?rowHeight:rowHeight\+2\}px`;/,'a closed group bar takes its height; an open one is a single line');
  assert.match(app,/header\.append\(toggle,actions,heightControls,\.\.\.\(collapsed&&!focused\?\[resize\]:\[\]\)\);/,'only a closed group bar can be resized');
  assert.match(app,/resize\.setAttribute\('aria-label',`Resize group: \$\{group\.name\}`\)/);
  assert.match(app,/const groupRowEl=resize\.closest\('\.row\[data-track-group-row\]'\);/,'any group bar can be drag-resized');
@@ -189,8 +189,8 @@ test('double-clicking a group bar focuses the group: one bar of all its messages
 test('in the compact track column a group header is cut to its bar, as a track header is, so the bar fills the row',()=>{
  const html=fs.readFileSync(__dirname+'/index.html','utf8');
  assert.match(html,/body\.compact-track-column #board \.row\.track-group-row \.track-header\{overflow:hidden;max-height:var\(--group-bar-height,none\)\}/);
- assert.match(app,/bar\.style\.height=bar\.style\.minHeight=`\$\{focused\?rowHeight:rowHeight\+2\}px`;r\.style\.setProperty\('--group-bar-height',bar\.style\.height\);/);
- assert.match(app,/groupBar\.style\.height=groupBar\.style\.minHeight=`\$\{height\+2\}px`;row\.style\.setProperty\('--group-bar-height',groupBar\.style\.height\);/,'and while its edge is dragged');
+ assert.match(app,/bar\.style\.minHeight=`\$\{focused\?rowHeight:rowHeight\+2\}px`;r\.style\.setProperty\('--group-bar-height',bar\.style\.minHeight\);/);
+ assert.match(app,/groupBar\.style\.minHeight=`\$\{height\+2\}px`;row\.style\.setProperty\('--group-bar-height',groupBar\.style\.minHeight\);/,'and while its edge is dragged');
 });
 
 test('dragging one track by its handle into a group joins it, and out of one leaves it',()=>{

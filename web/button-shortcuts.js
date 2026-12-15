@@ -98,7 +98,7 @@
     'context:messageActions':'Selected message: actions (copy, favourite, block…)','context:enlarge':'Selected message: enlarge','context:showInChat':'Selected message: show in Chat',
     'context:compose':'Selected track: write a message (floating bubble)','context:composeLarge':'Selected track: write a message (large bubble)','context:hideTrack':'Selected track or group: hide (or unhide)',
     'view:chat':'Open Chat','view:timeline':'Open the timeline','view:eink':'Open the e-reader view','view:settings':'Open Settings','view:colorMode':'Switch between light and dark',
-    ...Object.fromEntries(Array.from({length:10},(_,i)=>[`view:timelineView${i+1}`,`Timeline view ${i+1}`])),
+    ...Object.fromEntries(Array.from({length:10},(_,i)=>[`view:timelineView${i+1}`,`Timeline view ${(i+1)%10}`])),
     'chat:mute':'Chat: mute or unmute','chat:favourite':'Chat: add to or remove from favourites','chat:region':'Chat: channel region',
     'chat:markRead':'Chat: mark every chat as read','chat:list':'Chat: find a chat','chat:newest':'Chat: jump to the newest message'
   };

@@ -609,10 +609,11 @@ try {
 } catch {}
 // Switches for newer features (Settings → Appearance, Messages, Timeline and Clocks). Sender colours and the colour picker keep their own beside their
 // code. These are declared before the settings page wires them up.
-let chatShowComposer=true,largeBubblesOnly=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,headerClockLandscape=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false,chatArrivalAnimation=true,chatSideGlow=true,chatCentredBubbles=true;
+let chatShowComposer=true,largeBubblesOnly=false,timelineViewIcon=false,jumpZoom=false,smallMeridiem=true,headerClockSeconds=false,headerClockPhones=false,headerClockLandscape=false,tooltipFade=true,chatBubbleColors=false,chatTrackBackground=false,chatArrivalAnimation=true,chatSideGlow=true,chatCentredBubbles=true;
 try {
   tooltipFade=localStorage.getItem('tooltipFade')!=='off';
   largeBubblesOnly=localStorage.getItem('largeBubblesOnly')==='on';
+  timelineViewIcon=localStorage.getItem('timelineViewIcon')==='on';
   jumpZoom=localStorage.getItem('jumpZoom')==='on';
   smallMeridiem=localStorage.getItem('smallMeridiem')!=='off';
   headerClockSeconds=localStorage.getItem('headerClockSeconds')==='on';
@@ -2588,9 +2589,10 @@ function timeline() {
     r.style.setProperty('--track',color);r.style.setProperty('--track-ink',trackInk(color));r.style.setProperty('--track-shade',trackShade(color));
     // An open group's bar shrinks to a single line: its tracks are on show below it. A closed bar
     // follows the global track height unless the group has its own, exactly like a track.
+    // The header can need more room for controls or a large emoji. Let the bar stretch with it.
     const lines=collapsed?trackGroupHeightLines(group):1,rowHeight=focused?focusedRowHeight(lines):trackHeightForLines(lines,mobileTracks);
     r.classList.toggle('compact-track-row',lines===1&&!focused);r.classList.toggle('focused-group-row',focused);
-    bar.style.height=bar.style.minHeight=`${focused?rowHeight:rowHeight+2}px`;r.style.setProperty('--group-bar-height',bar.style.height);bar.style.setProperty('--track-row-height',`${rowHeight}px`);
+    bar.style.minHeight=`${focused?rowHeight:rowHeight+2}px`;r.style.setProperty('--group-bar-height',bar.style.minHeight);bar.style.setProperty('--track-row-height',`${rowHeight}px`);
     const toggle=element('button','','name track-group-toggle');
     toggle.type='button';toggle.setAttribute('aria-expanded',String(!collapsed));
     const count=`${items.length} track${items.length===1?'':'s'}`;
@@ -2711,7 +2713,8 @@ function timeline() {
     trackRow.classList.toggle('compact-message-row',compactTrackRow&&messageStacking==='grouped');
     const rowHeight=focusedTrackKey ? Math.max(trackHeightForLines(trackLines,mobileTracks),board.clientHeight-(board.querySelector('.row:first-child')?.offsetHeight||40)-2) : trackHeightForLines(trackLines,mobileTracks);
     const clipInset=trackLines===1 && !focusedTrackKey ? 0 : 3;
-    lane.parentElement.style.height=`${rowHeight}px`;
+    // Keep the compact column constrained. Otherwise let taller controls grow the whole row.
+    trackRow.style.height=compactTrackColumn?`${rowHeight}px`:'';
     lane.parentElement.style.minHeight=`${rowHeight}px`;
     lane.style.setProperty('--track-row-height',`${rowHeight}px`);
     trackRows.push({lane,i,kind,rowHeight,clipInset});
@@ -2792,6 +2795,16 @@ function timeline() {
     timelinePanLayout={board,ruler,span,width:board.clientWidth,viewportWidth:window.innerWidth,lanes};
   } else for(const {lane} of trackRows) lane.classList.remove('timeline-pan-cache'); // kept lanes may still have it
   if(timedPlayback && trackRows.every((_,i)=>laneWidths[i]>0)) timedPlaybackLayout={board,start,span,nextBoundary:renderer.nextBoundary(),width:board.clientWidth,viewportWidth:window.innerWidth,lanes:trackRows.map(({lane},i)=>({lane,width:laneWidths[i]}))};
+  // An incoming message can redraw the timeline mid-drag, replacing group rows and headers.
+  if(trackResize){
+    const row=trackResize.kind==='group'
+      ? board.querySelector(`[data-track-group-row="${trackResize.groupId}"]`)
+      : board.querySelector(`[data-track-key="${trackResize.row.dataset.trackKey}"]`);
+    if(row){
+      trackResize.row=row;
+      previewTrackResize(trackResize,trackResize.currentLines);
+    }else trackResize=undefined;
+  }
   board.scrollLeft=left;
   if(liveTrack) revealLiveMarker(board,ruler);
   board.scrollTop=top;
@@ -4493,8 +4506,9 @@ function previewTrackResize(state,lines) {
   const row=state.row,groupBar=state.kind==='group'?row.querySelector('.track-group-bar'):null,lane=groupBar||row.querySelector('.lane');
   const mobile=lastTrackMobile??window.matchMedia('(max-width:580px)').matches;
   const height=groupBar?trackHeightForLines(lines,mobile):focusedTrackKey?Math.max(trackHeightForLines(lines,mobile),$('board').clientHeight-($('board').querySelector('.row:first-child')?.offsetHeight||40)-2):trackHeightForLines(lines,mobile);
-  if(groupBar){groupBar.style.height=groupBar.style.minHeight=`${height+2}px`;row.style.setProperty('--group-bar-height',groupBar.style.height);}
-  else{row.style.height=`${height}px`;row.style.minHeight=`${height}px`;}
+  row.classList.toggle('compact-track-row',lines===1&&!focusedTrackKey);
+  if(groupBar){groupBar.style.minHeight=`${height+2}px`;row.style.setProperty('--group-bar-height',groupBar.style.minHeight);}
+  else{row.style.height=compactTrackColumn?`${height}px`:'';row.style.minHeight=`${height}px`;}
   lane.style.setProperty('--track-row-height',`${height}px`);
   const clips=[...lane.querySelectorAll('.clip')],stacks=clips.map(clip=>Number(clip.dataset.stack)||0);
   const stackCount=Math.max(0,...stacks)+1,clipInset=lines===1&&!focusedTrackKey?0:3,stackGap=messageStacking==='individual'?0:8;
@@ -5001,7 +5015,7 @@ function switchTimelineView(n){
   if(mode!=='timeline')view('timeline');else timeline();
   if(switching)restoreTimelineViewScroll(timelineViews.views[n]);
   refreshPlaybackQueue();
-  const notice=$('timelineNotice'),text=`Timeline view ${n}`;
+  const notice=$('timelineNotice'),text=`Timeline view ${n%10}`;
   notice.textContent=text;notice.hidden=false;clearTimeout(timelineViewNoticeTimer);
   timelineViewNoticeTimer=setTimeout(()=>{if(notice.textContent===text)notice.hidden=true;},1500);
   return true;
@@ -6265,7 +6279,7 @@ const TRACK_LAYOUT_KEYS=[TIMELINE_VIEWS_STORAGE,TRACK_COLOR_STORAGE,HIDDEN_TRACK
   TRACK_GROUPS_STORAGE,TRACK_GROUP_ASSIGNMENTS_STORAGE,COLLAPSED_TRACK_GROUPS_STORAGE,COLLAPSED_GROUP_MESSAGES_STORAGE,
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
-  'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones','headerClockLandscape',
+  'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','timelineViewIcon','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones','headerClockLandscape',
   'showBottomComposer',PACKET_MARGIN_STORAGE,'packetRulerShown',TYPING_SOUNDS_STORAGE,SOUND_SETTINGS_STORAGE,'tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
   CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','chatShowComposer','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
@@ -6645,6 +6659,7 @@ const featureSwitches={
   distinctSenderColors:{get:()=>distinctSenderColors,set:v=>{distinctSenderColors=v;if(mode==='chat')chat();else timeline();}},
   pageColorPicker:{get:()=>{try{return localStorage.getItem('pageColorPicker')!=='off';}catch{return true;}},set:()=>{}},
   tooltipFade:{get:()=>tooltipFade,set:v=>{tooltipFade=v;if(!v)stopTitleTooltipFade();}},
+  timelineViewIcon:{get:()=>timelineViewIcon,set:v=>{timelineViewIcon=v;document.documentElement.dataset.timelineViewIcon=v?'on':'off';}},
   jumpZoom:{get:()=>jumpZoom,set:v=>{jumpZoom=v;}},
   smallMeridiem:{get:()=>smallMeridiem,set:v=>{smallMeridiem=v;delete $('playheadTimeDisplay').dataset.clockSignature;updateTimeReadout();}},
   headerClockSeconds:{get:()=>headerClockSeconds,set:v=>{headerClockSeconds=v;updateSystemClock();}},
@@ -6657,6 +6672,7 @@ const featureSwitches={
   chatCentredBubbles:{get:()=>chatCentredBubbles,set:v=>{chatCentredBubbles=v;document.documentElement.dataset.chatCentredBubbles=v?'on':'off';}},
   chatShowComposer:{get:()=>chatShowComposer,set:v=>{chatShowComposer=v;syncChatComposerShown();}},
 };
+document.documentElement.dataset.timelineViewIcon=timelineViewIcon?'on':'off';
 document.documentElement.dataset.headerClockPhones=headerClockPhones?'on':'off';
 document.documentElement.dataset.headerClockLandscape=headerClockLandscape?'on':'off';
 // Chat can take the timeline's sender colours for its bubbles and its track colour for its background; CSS reads these.
@@ -6664,7 +6680,7 @@ document.documentElement.dataset.chatBubbleColors=chatBubbleColors?'on':'off';
 document.documentElement.dataset.chatTrackBackground=chatTrackBackground?'on':'off';
 // Chat's bubbles sit in the middle of the column (on by default) or at its sides: yours on the right, others' on the left.
 document.documentElement.dataset.chatCentredBubbles=chatCentredBubbles?'on':'off';
-for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['headerClockLandscape','headerClockLandscape'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground'],['chatCentredBubbles','chatCentredBubbles'],['chatShowComposer','chatShowComposer'],['chatArrivalAnimation','chatArrivalAnimation'],['chatSideGlow','chatSideGlow']]) {
+for(const [id,key] of [['largeBubblesOnly','largeBubblesOnly'],['distinctSenderColors','distinctSenderColors'],['pageColorPicker','pageColorPicker'],['tooltipFade','tooltipFade'],['timelineViewIcon','timelineViewIcon'],['jumpZoom','jumpZoom'],['smallMeridiem','smallMeridiem'],['headerClockSeconds','headerClockSeconds'],['headerClockPhones','headerClockPhones'],['headerClockLandscape','headerClockLandscape'],['chatBubbleColors','chatBubbleColors'],['chatTrackBackground','chatTrackBackground'],['chatCentredBubbles','chatCentredBubbles'],['chatShowComposer','chatShowComposer'],['chatArrivalAnimation','chatArrivalAnimation'],['chatSideGlow','chatSideGlow']]) {
   const control=$(id),feature=featureSwitches[id];
   control.checked=feature.get();
   control.onchange=()=>{try{localStorage.setItem(key,control.checked?'on':'off');}catch{}feature.set(control.checked);};

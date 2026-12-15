@@ -60,9 +60,19 @@ test('a view key in Chat opens the timeline; a deleted group is dropped from a v
   assert.equal(ctx.focusedTrackKey,null);assert.deepEqual([...ctx.collapsedTrackGroups],[]);
   assert.equal(ctx.switchTimelineView(11),false);assert.equal(ctx.switchTimelineView(0),false);
 });
+test('the zero label still opens and saves the original tenth layout',()=>{
+  const {ctx,values,elements}=harness();
+  elements.timelineViewSelect.value='10';
+  elements.timelineViewSelect.onchange();
+  assert.equal(elements.timelineNotice.textContent,'Timeline view 0');
+  assert.equal(JSON.parse(values.get(ctx.TIMELINE_VIEWS_STORAGE)).active,10);
+  ctx.switchTimelineView(1);
+  ctx.switchTimelineView(10);
+  assert.equal(elements.timelineViewSelect.value,'10');
+});
 test('the views travel with profiles and the keys reach the page',()=>{
   assert.match(source,/const TRACK_LAYOUT_KEYS=\[TIMELINE_VIEWS_STORAGE,/);
   const shortcuts=fs.readFileSync(__dirname+'/button-shortcuts.js','utf8');
   assert.match(shortcuts,/window\.switchTimelineView\?\.\(Number\(viewNumber\[1\]\)\)/);
-  assert.match(fs.readFileSync(__dirname+'/index.html','utf8'),/<span class="view-picker"><svg class="view-picker-icon"[^>]*>.*?<\/svg><select id="timelineViewSelect"[^>]*>(<option value="(\d+)">\2<\/option>){10}<\/select><\/span>/);
+  assert.match(fs.readFileSync(__dirname+'/index.html','utf8'),/<span class="view-picker"><svg class="view-picker-icon"[^>]*>.*?<\/svg><select id="timelineViewSelect"[^>]*>(<option value="([1-9])">\2<\/option>){9}<option value="10">0<\/option><\/select><\/span>/);
 });
