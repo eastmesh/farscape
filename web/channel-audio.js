@@ -91,5 +91,46 @@ function createStore(options={}){
  async function run(mode,action){const db=await open();try{return await new Promise((resolve,reject)=>{let result,error;const tx=db.transaction('sounds',mode),store=tx.objectStore('sounds');tx.oncomplete=()=>resolve(result);tx.onabort=tx.onerror=()=>reject(error||tx.error||new Error('IndexedDB transaction failed'));try{action(store,value=>{result=value;},e=>{error=e;tx.abort();});}catch(e){error=e;tx.abort();}});}finally{db.close();}}
  return {getRecord,readRecord,getAllRecords,saveRecord,async get(key){validateKey(key);return run('readonly',(s,done)=>{const r=s.get(key);r.onsuccess=()=>done(r.result);});},async delete(key){validateKey(key);return run('readwrite',s=>{s.delete(key);});},async put(key,blob){validateSound(key,blob);return runRecords('readwrite',(records,s,done,fail)=>{let total=blob.size;const r=s.openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.key!==key)total+=c.value.size;c.continue();}else{const q=records.openCursor();q.onsuccess=()=>{const item=q.result;if(item){total+=item.value.blob?.size||0;item.continue();}else if(total>MAX_TOTAL_BYTES)fail(new RangeError('Total sound storage exceeds 10 MiB'));else s.put(blob,key);};}};});}};
 }
-return {createDetector,play,unlock,validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
+// Typing sounds, made on the shared (already unlocked) context so they need no file and start at once: a bell when a
+// message reaches the packet margin, and a carriage return (the ratchet of the carriage sliding back, then the stop)
+// when it moves on to its next packet. `volume` is 0 to 1. Only factory methods and AudioParam ramps, which Safari 15 has.
+let noiseBuffer,noiseContext;
+function noise(context){
+ if(noiseContext!==context){const length=Math.round(context.sampleRate*.25),buffer=context.createBuffer(1,length,context.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<length;i++)data[i]=Math.random()*2-1;noiseBuffer=buffer;noiseContext=context;}
+ return noiseBuffer;
+}
+function burst(context,out,at,{gain,duration,type,frequency,q=1}){
+ const source=context.createBufferSource(),filter=context.createBiquadFilter(),level=context.createGain();
+ source.buffer=noise(context);filter.type=type;filter.frequency.value=frequency;filter.Q.value=q;
+ level.gain.setValueAtTime(gain,at);level.gain.exponentialRampToValueAtTime(.0001,at+duration);
+ source.connect(filter);filter.connect(level);level.connect(out);source.start(at,Math.random()*.15,duration+.02);
+}
+function tone(context,out,at,{frequency,gain,decay,attack=.002}){
+ const oscillator=context.createOscillator(),level=context.createGain();
+ oscillator.type='sine';oscillator.frequency.value=frequency;
+ level.gain.setValueAtTime(.0001,at);level.gain.exponentialRampToValueAtTime(gain,at+attack);level.gain.exponentialRampToValueAtTime(.0001,at+decay);
+ oscillator.connect(level);level.connect(out);oscillator.start(at);oscillator.stop(at+decay+.05);
+}
+const TYPING_SOUNDS={
+ bell(context,out,at){
+  burst(context,out,at,{gain:.35,duration:.012,type:'highpass',frequency:4000});
+  for(const [frequency,gain,decay] of [[2093,.5,1.4],[4856,.18,.7],[8895,.06,.3]])tone(context,out,at,{frequency,gain,decay});
+ },
+ carriageReturn(context,out,at){
+  // The ratchet clicks come closer together as the carriage speeds up, then the carriage hits its stop.
+  let when=at,gap=.042;
+  for(let i=0;i<12;i++){burst(context,out,when,{gain:.5,duration:.014,type:'bandpass',frequency:2600+Math.random()*600,q:3});when+=gap;gap*=.93;}
+  burst(context,out,when+.02,{gain:1,duration:.09,type:'lowpass',frequency:700});
+  burst(context,out,when+.02,{gain:.35,duration:.03,type:'bandpass',frequency:1500,q:2});
+  tone(context,out,when+.02,{frequency:110,gain:.4,decay:.12,attack:.004});
+ }
+};
+function playTyping(kind,volume=.5,env=globalThis){
+ const make=TYPING_SOUNDS[kind],context=getAudioContext(env);
+ if(!make||!context||!(volume>0))return false;
+ if(context.state!=='running')context.resume?.().catch?.(()=>{});
+ const out=context.createGain();out.gain.value=Math.min(1,volume);out.connect(context.destination);
+ make(context,out,context.currentTime+.01);return true;
+}
+return {createDetector,play,unlock,playTyping,TYPING_SOUNDS:Object.keys(TYPING_SOUNDS),validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
 });

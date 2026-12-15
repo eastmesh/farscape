@@ -404,8 +404,40 @@ function packetColour(progress,alpha=1){
   const [r,g,b]=PACKET_COLOUR_STOPS[i].map((c,k)=>Math.round(c+(PACKET_COLOUR_STOPS[i+1][k]-c)*f));
   return alpha<1?`rgba(${r},${g},${b},${alpha})`:`rgb(${r},${g},${b})`;
 }
+// Typing sounds (Settings → Messages): a typewriter bell as the text being typed reaches the packet margin, and a
+// carriage return as it moves on to its next packet. Only for typing in the box that has focus, so opening a box,
+// changing the margin or clearing it after sending stays quiet.
+const TYPING_SOUNDS_STORAGE='farscape.typing-sounds.v1',TYPING_SOUNDS_DEFAULT={bell:true,carriageReturn:true,volume:50};
+function sanitizeTypingSounds(value){
+  const saved=value && typeof value==='object'?value:{},volume=Number(saved.volume);
+  return {bell:saved.bell!==false,carriageReturn:saved.carriageReturn!==false,volume:Number.isFinite(volume)?Math.min(100,Math.max(0,Math.round(volume))):TYPING_SOUNDS_DEFAULT.volume};
+}
+let typingSounds=sanitizeTypingSounds(null);
+try{typingSounds=sanitizeTypingSounds(JSON.parse(localStorage.getItem(TYPING_SOUNDS_STORAGE)||'null'));}catch{}
+function playTypingSound(kind){
+  if(!typingSounds[kind] || !(typingSounds.volume>0))return false;
+  try{return !!window.ChannelAudio?.playTyping?.(kind,typingSounds.volume/100);}catch{return false;}
+}
+const typingSoundState=new WeakMap();
+// Which sound, if any, the change from `before` to `measure` makes: more packets is a carriage return; reaching the
+// margin within the same packet is the bell. Only when the text grew, so deleting back across either stays quiet.
+function typingSoundFor(before,measure,destination,text){
+  if(!before || !measure || before.destination!==destination || text.length<=before.length)return null;
+  if(measure.parts>before.parts && before.parts>0)return 'carriageReturn';
+  if(measure.parts===before.parts && measure.used>=measure.from && !before.near)return 'bell';
+  return null;
+}
+function cueTypingSound(box,measure,destination,text){
+  const before=typingSoundState.get(box),active=typeof document!=='undefined'?document.activeElement:null;
+  typingSoundState.set(box,measure?{destination,length:text.length,parts:measure.parts,near:measure.used>=measure.from}:null);
+  if(!active || (active!==box && !box.contains?.(active)))return null;
+  const kind=typingSoundFor(before,measure,destination,text);
+  if(kind)playTypingSound(kind);
+  return kind;
+}
 function markMessageLength(box,destination,text){
   const measure=messageLengthMeasure(destination,text);
+  cueTypingSound(box,measure,destination,String(text??''));
   if(measure){
     box.dataset.length=measure.used>=measure.from?'near':'room';
     box.style.setProperty?.('--length-colour',packetColour(measure.progress));
@@ -414,20 +446,29 @@ function markMessageLength(box,destination,text){
   }else delete box.dataset.length;
   showPacketDots(box,destination,text);
 }
-// Packet dots: below a compose box, one dot for each message a long text will go out as (none while it fits in one).
+// Packet dots: above a compose box, one dot for each message a long text will go out as (none while it fits in one).
 // Once sent, the dots stay while the parts go out, and each fades away as its part has been sent.
-function packetDotsHost(box){return box.tagName==='TEXTAREA'?box.parentElement:box;}
+// The big reply bubble scrolls its contents, which would clip dots placed above it, so its dots go in the stage around it.
+function packetDotsHost(box){return box.tagName==='TEXTAREA' || box.id==='messageZoomReply'?box.parentElement:box;}
 function packetDotsRow(box,create){
   const host=packetDotsHost(box);
   let row=[...host.children].find(child=>child.classList.contains('packet-dots'));
   if(!row && create){row=document.createElement('div');row.className='packet-dots';row.setAttribute('aria-hidden','true');host.append(row);}
   return row;
 }
-// Under a box that is the text area itself (the bottom composer), its form makes room below it while the dots show, and
-// the row is placed under the text area once it has grown or shrunk to fit the text.
+// Over a box that is the text area itself (the bottom composer), its form makes room at its top while the dots show, and
+// the row is lined up with the text area, above the form's first row (the destination, when that wraps above the box).
+// Over the big reply bubble, the row is lined up with the bubble wherever the stage has placed it as it grows.
 function placePacketDots(box,row){
+  if(box.id==='messageZoomReply'){
+    requestAnimationFrame(()=>{row.style.left=`${box.offsetLeft}px`;row.style.width=`${box.offsetWidth}px`;row.style.top=`${box.offsetTop-row.offsetHeight}px`;});
+    return;
+  }
   if(box.tagName!=='TEXTAREA')return;
-  requestAnimationFrame(()=>{row.style.left=`${box.offsetLeft}px`;row.style.width=`${box.offsetWidth}px`;row.style.top=`${box.offsetTop+box.offsetHeight+2}px`;});
+  requestAnimationFrame(()=>{
+    const first=Math.min(...[...packetDotsHost(box).children].filter(child=>child!==row && child.offsetParent).map(child=>child.offsetTop),box.offsetTop);
+    row.style.left=`${box.offsetLeft}px`;row.style.width=`${box.offsetWidth}px`;row.style.top=`${Math.max(0,first-9)}px`;
+  });
 }
 function renderPacketDots(box,count){
   const row=packetDotsRow(box,count>1);if(!row)return null;
@@ -438,7 +479,7 @@ function renderPacketDots(box,count){
   row.title=count>1?`Sends as ${count} messages`:'';
   return row;
 }
-// The room the dots take under a box, so a bubble kept on screen keeps its dots there too.
+// The room the dots take above a box, so a bubble kept on screen keeps its dots there too.
 function packetDotsSpace(box){const row=packetDotsRow(box,false);return row && !row.hidden?16:0;}
 function showPacketDots(box,destination,text){
   if(box.dataset.packetsSending)return;
@@ -3080,7 +3121,7 @@ for(const id of ['draft','messageZoomReplyInput','timelineComposeInput']){
 window.addEventListener('resize',()=>{if(mentionState)placeMentions(mentionState.input);});
 window.visualViewport?.addEventListener('resize',()=>{if(mentionState)placeMentions(mentionState.input);});
 window.addEventListener('resize',()=>fitDraft());
-window.addEventListener('resize',()=>{const row=packetDotsRow($('draft'),false);if(row && !row.hidden)placePacketDots($('draft'),row);});
+window.addEventListener('resize',()=>{for(const box of [$('draft'),$('messageZoomReply')]){const row=packetDotsRow(box,false);if(row && !row.hidden)placePacketDots(box,row);}});
 function syncByteNotice() {
   if(!live) return;
   $('demoNotice').textContent=radioReady ? '' : 'Connect a companion to send and receive.';
@@ -3974,6 +4015,22 @@ function setPacketRulerShown(on){
   if(zoomReplying)resizeMessageZoomReply();
 }
 window.togglePacketRuler=()=>{setPacketRulerShown(!packetRulerShown);return true;};
+function setTypingSounds(change){
+  typingSounds=sanitizeTypingSounds({...typingSounds,...change});
+  try{localStorage.setItem(TYPING_SOUNDS_STORAGE,JSON.stringify(typingSounds));}catch{}
+  $('typingSoundBell').checked=typingSounds.bell;$('typingSoundReturn').checked=typingSounds.carriageReturn;
+  $('typingSoundVolume').value=String(typingSounds.volume);$('typingSoundVolumeValue').textContent=`${typingSounds.volume}%`;
+}
+setTypingSounds({});
+$('typingSoundBell').onchange=()=>setTypingSounds({bell:$('typingSoundBell').checked});
+$('typingSoundReturn').onchange=()=>setTypingSounds({carriageReturn:$('typingSoundReturn').checked});
+$('typingSoundVolume').oninput=()=>setTypingSounds({volume:$('typingSoundVolume').value});
+// The test buttons play at the chosen volume even when that sound is switched off, so it can be heard before choosing.
+for(const [id,kind] of [['typingSoundTestBell','bell'],['typingSoundTestReturn','carriageReturn']])$(id).onclick=()=>{
+  window.ChannelAudio.unlock().catch(()=>{});
+  if(!window.ChannelAudio.playTyping(kind,typingSounds.volume/100))$('typingSoundStatus').textContent=typingSounds.volume>0?'This browser can’t play sounds.':'The volume is at 0%.';
+  else $('typingSoundStatus').textContent='';
+};
 $('packetMargin').value=String(packetMargin);$('packetMarginValue').textContent=`${packetMargin}%`;
 $('packetMargin').oninput=()=>setPacketMargin($('packetMargin').value);
 $('packetRulerShown').checked=packetRulerShown;
@@ -4287,7 +4344,7 @@ function styleAsOutgoingMessage(destination,bubble,properties) {
 const outgoingLook=['background','color','border-top','border-right','border-bottom','border-left','border-radius','box-shadow','font-family','font-size','font-weight','line-height'];
 function keepTimelineComposerVisible(bubble,viewportHeight) {
   const top=Number.parseFloat(bubble.style.top)||8;
-  bubble.style.top=`${Math.max(8,Math.min(top,viewportHeight-bubble.offsetHeight-8-packetDotsSpace(bubble)))}px`;
+  bubble.style.top=`${Math.max(8+packetDotsSpace(bubble),Math.min(top,viewportHeight-bubble.offsetHeight-8))}px`;
 }
 const timelineComposerDrafts=new Map();
 function saveTimelineComposerDraft(){
@@ -6132,7 +6189,7 @@ const TRACK_LAYOUT_KEYS=[TIMELINE_VIEWS_STORAGE,TRACK_COLOR_STORAGE,HIDDEN_TRACK
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones','headerClockLandscape',
-  'showBottomComposer',PACKET_MARGIN_STORAGE,'packetRulerShown','tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
+  'showBottomComposer',PACKET_MARGIN_STORAGE,'packetRulerShown',TYPING_SOUNDS_STORAGE,'tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
   CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','chatShowComposer','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
 // Notification choices travel with profiles; the browser's permission does not.

@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-15
 
+- **Typing sounds:** while you type, a typewriter bell rings as a message reaches the packet margin, and a carriage return plays as it moves on to its next packet. Settings → Messages → **Typing sounds** turns each one on or off, sets their volume and has buttons to try them.
+- The dots that show how many messages a long text will go out as now sit above the text box, and above the large bubble and its packet ruler, rather than underneath.
 - **HTTPS:** put a certificate and its key in the data folder as `tls/cert.pem` and `tls/key.pem` (or start Farscape with `--tls-cert` and `--tls-key`) and it serves HTTPS on its usual port, reachable by the name on the certificate. Notifications and the clipboard then work from other devices too.
 - **Install as an app:** over HTTPS, Farscape installs as an app with its own icon and window: Settings → Updates → **Install as an app** offers it where the browser can, and says how on iPhone, iPad and Mac. The app still opens when the computer running Farscape is off, and says so.
 - **Automatic repeater readings:** a repeater's Overview can read its status and sensors by itself every 1 to 24 hours, even with no page open, logging in with its saved password. Farscape keeps the latest 500 readings and charts battery, noise floor, SNR and packets an hour; download them as CSV or show them as a table.

@@ -1,4 +1,4 @@
-// Packet dots: under a compose box, one dot for each message a long text will go out as. Once sent, each dot fades
+// Packet dots: above a compose box, one dot for each message a long text will go out as. Once sent, each dot fades
 // away as its part has gone out.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const js=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
@@ -32,12 +32,22 @@ test('a message that fits shows no dots; a longer one shows one per part',()=>{
   assert.equal(api.packetDotsSpace(box),16);
   api.showPacketDots(box,0,'short again');assert.equal(row.hidden,true);assert.equal(api.packetDotsSpace(box),0);
 });
-test('under the bottom composer the dots sit below the text area, and its form makes room for them',()=>{
+test('over the bottom composer the dots sit above the text area, and its form makes room for them',()=>{
   const {api}=load(),form=element('FORM'),draft=element('TEXTAREA');form.append(draft);
   api.showPacketDots(draft,0,words(8));const row=dots(form);
   assert.equal(row.children.length,3);assert.ok(form.classes.has('has-packet-dots'));
-  assert.deepEqual({...row.style},{left:'10px',width:'300px',top:'62px'});
+  assert.deepEqual({...row.style},{left:'10px',width:'300px',top:'11px'});
   api.showPacketDots(draft,0,'');assert.ok(!form.classes.has('has-packet-dots'));
+});
+test('when the destination wraps above the text area, the dots sit above the destination',()=>{
+  const {api}=load(),form=element('FORM'),destination=element('SPAN'),draft=element('TEXTAREA');
+  Object.assign(destination,{offsetTop:12,offsetParent:form});Object.assign(draft,{offsetTop:40,offsetParent:form});
+  form.append(destination);form.append(draft);
+  api.showPacketDots(draft,0,words(8));
+  assert.equal(dots(form).style.top,'3px');
+});
+test('the dots go above every compose box and the big reply, so they sit above its ruler',()=>{
+  assert.match(html,/\.packet-dots\{position:absolute;left:0;right:0;bottom:100%;/);
 });
 test('each dot fades as its part is sent, then the dots follow the box again',async()=>{
   const ctx=load(),{api}=ctx,box=element(),text=words(8);
@@ -67,5 +77,5 @@ test('all three composers show dots and pass them to the send',()=>{
   assert.equal(js.match(/const dots=(?:live\?)?packetDotsSending\(/g).length,3);
   assert.equal(js.match(/,dots\);/g).length,3);
   assert.match(html,/\.packet-dots i\.sent\{opacity:0;/);
-  assert.match(html,/#composer\.has-packet-dots\{padding-bottom:11px\}/);
+  assert.match(html,/#composer\.has-packet-dots\{padding-top:11px\}/);
 });
