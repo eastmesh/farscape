@@ -195,6 +195,17 @@ fn web_bind(args: &[String], env: Option<&str>) -> Result<std::net::SocketAddr, 
     explicit.or(env).unwrap_or("0.0.0.0:8876").parse().map_err(|_|"Web bind must be an IPv4 IP:port, e.g. 0.0.0.0:8876".into())
 }
 
+fn trusted_proxy(args: &[String], env: Option<&str>) -> Result<Option<std::net::IpAddr>, String> {
+    let value = match args.iter().position(|a| a == "--trusted-proxy") {
+        Some(i) => Some(args.get(i + 1).ok_or("--trusted-proxy needs an IP address")?.as_str()),
+        None => env,
+    };
+    value.map(|s| {
+        s.parse::<std::net::IpAddr>().ok().filter(|ip| !ip.is_unspecified())
+            .ok_or_else(|| "Set --trusted-proxy or MESHCORE_TRUSTED_PROXY to the proxy's exact IP address".to_string())
+    }).transpose()
+}
+
 /// Where the certificate and key for HTTPS come from: `--tls-cert`/`--tls-key`, else MESHCORE_TLS_CERT/MESHCORE_TLS_KEY,
 /// else `cert.pem` and `key.pem` in the `tls` folder of the data folder if both are there. None serves plain HTTP.
 fn tls_files(args: &[String], env: impl Fn(&str) -> Option<String>, data: &std::path::Path) -> Result<Option<(std::path::PathBuf, std::path::PathBuf)>, String> {
@@ -221,7 +232,7 @@ fn read_tls(files: Option<(std::path::PathBuf, std::path::PathBuf)>) -> Result<O
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a|a=="--help" || a=="-h") {
-        println!("MeshCore web client\nUsage: farscape [--web|--bind IPv4:PORT] [--tls-cert CERT.pem --tls-key KEY.pem] [--scan | --probe DEVICE | --version]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876\nHTTPS: --tls-cert/--tls-key, MESHCORE_TLS_CERT/MESHCORE_TLS_KEY, or cert.pem and key.pem in {}",
+        println!("MeshCore web client\nUsage: farscape [--web|--bind IPv4:PORT] [--trusted-proxy IP] [--tls-cert CERT.pem --tls-key KEY.pem] [--scan | --probe DEVICE | --version]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876\nReverse proxy: --trusted-proxy IP or MESHCORE_TRUSTED_PROXY (preserve Host and set X-Forwarded-Proto)\nHTTPS: --tls-cert/--tls-key, MESHCORE_TLS_CERT/MESHCORE_TLS_KEY, or cert.pem and key.pem in {}",
             util::data_dir().join("tls").display());
         return;
     }
@@ -235,7 +246,8 @@ fn main() {
         probe_cli(args.get(i+1).map(String::as_str).unwrap_or(""),pin); return;
     }
     let tls = tls_files(&args, |name| std::env::var(name).ok(), &util::data_dir()).and_then(read_tls);
-    match web_bind(&args,std::env::var("MESHCORE_BIND").ok().as_deref()).and_then(|addr| web::run(addr, tls?)) {
+    let proxy = trusted_proxy(&args, std::env::var("MESHCORE_TRUSTED_PROXY").ok().as_deref());
+    match web_bind(&args,std::env::var("MESHCORE_BIND").ok().as_deref()).and_then(|addr| web::run(addr, tls?, proxy?)) {
         Ok(())=>{},
         Err(e)=>{eprintln!("MeshCore web client failed: {e}");std::process::exit(1);}
     }
@@ -244,6 +256,18 @@ fn main() {
 #[cfg(test)]
 mod web_startup_tests {
     use super::*;
+    #[test]
+    fn proxy_requires_a_specific_address_and_cli_takes_precedence() {
+        assert_eq!(trusted_proxy(&[], None).unwrap(), None);
+        assert_eq!(trusted_proxy(&[], Some("::1")).unwrap(), Some("::1".parse().unwrap()));
+        let args = ["--trusted-proxy".into(), "127.0.0.1".into()];
+        assert_eq!(trusted_proxy(&args, Some("::1")).unwrap(), Some("127.0.0.1".parse().unwrap()));
+        assert!(trusted_proxy(&args[..1], Some("::1")).is_err());
+        for invalid in ["", "*", "0.0.0.0", "::", "proxy.example", "127.0.0.1:443"] {
+            assert!(trusted_proxy(&[], Some(invalid)).is_err());
+        }
+    }
+
     #[test]
     fn web_is_the_default_startup_and_bind_is_configurable() {
         assert_eq!(web_bind(&[], None).unwrap().to_string(),"0.0.0.0:8876");

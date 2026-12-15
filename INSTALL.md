@@ -38,13 +38,50 @@ Your companion profiles, settings and message history stay in the data folder; d
 
 To serve HTTPS (needed to install Farscape as an app, and for notifications), put a certificate and its private key, as PEM files, in the data folder above as `tls/cert.pem` and `tls/key.pem`, then restart the service. Use a certificate your devices trust; see "HTTPS and installing as an app" in [README.md](README.md).
 
+## Reverse proxy
+
+You can use any domain you control, or several names for one server. Point each DNS record at the proxy and configure the proxy to serve only those names at the site root (`/`). Farscape has no login. Restrict access to trusted users with a private network, VPN or authentication at the proxy. Block direct access to the backend from other machines.
+
+For a proxy on the same computer, let it handle HTTPS and run Farscape on loopback without a local TLS certificate:
+
+```sh
+farscape --bind 127.0.0.1:8876 --trusted-proxy 127.0.0.1
+```
+
+Alternatively set `MESHCORE_TRUSTED_PROXY=127.0.0.1` in the service environment and restart it. The command-line option takes precedence. For the Linux binary installer, bind to loopback with `FARSCAPE_BIND=127.0.0.1:8876` at install time. Run `systemctl --user edit meshcore-web-preview.service`, add the following lines, save and run `systemctl --user restart meshcore-web-preview.service`.
+
+```ini
+[Service]
+Environment=MESHCORE_TRUSTED_PROXY=127.0.0.1
+```
+
+Replace the example domains below with your own. Caddy preserves the browser's Host and sets the external scheme automatically for this HTTP backend.
+
+```caddyfile
+mesh.example.com, radio.example.com {
+    reverse_proxy 127.0.0.1:8876
+}
+```
+
+For nginx, use this location inside your HTTPS server block with the desired `server_name` and certificate. Configure the default server to reject unknown hostnames.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8876;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+If the proxy runs elsewhere, bind Farscape to a reachable private address and trust the proxy's exact IP as seen by Farscape. Use a dedicated address, since every client sharing it is trusted. Preserve the original `Host` including any nonstandard port, overwrite `X-Forwarded-Proto` with a single `https` or `http` value, and leave `Origin` and `Referer` intact. Farscape ignores `X-Forwarded-Host` and `X-Forwarded-For`. Without a configured proxy, direct HTTP still requires a numeric address.
+
 ## Connect a companion
 
 In the browser, open **Settings → Connection** and choose USB serial, Bluetooth LE, or TCP. USB/Bluetooth discovery and permissions depend on the host OS. Connect once; the service saves the profile after the companion responds.
 
 ## Security warning
 
-The web UI has **no login or TLS**. Any device that can reach it can read conversations, send through the companion, and alter radio configuration. Use a trusted network only; do not port-forward or expose it to the public internet.
+The web UI has **no login**, even over HTTPS. Any device that can reach it can read conversations, send through the companion, and alter radio configuration. Use a trusted network only; do not port-forward or expose it to the public internet.
 
 ## Run from source
 

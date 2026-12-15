@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-15
+
+- **Reverse proxy** support lets one Farscape server work on multiple domain names. Set `--trusted-proxy IP` or `MESHCORE_TRUSTED_PROXY` and follow the Caddy or nginx examples in INSTALL.md.
+
 ## 2026-12-15 · 0.9.8
 
 - **Timeline views** now read 1–9 and 0, matching the keyboard shortcuts. The dropdown shows just the number by default. You can turn the monitor icon back on in Settings → Timeline.

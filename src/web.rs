@@ -1,6 +1,6 @@
 use crate::{app::{App, ChatKey, Conn, Outcome}, radio::{kind, protocol::{channel_text_limit, MAX_ROOM_POST_BYTES, MAX_TEXT_BYTES}, transport::{self, Target, Scanner}}};
 use serde_json::{Value, json};
-use std::{collections::HashMap, io::Read, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::HashMap, io::Read, net::{IpAddr, SocketAddr}, sync::Arc, time::Duration};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 fn channel_preference_id(seed: &[u8;32], secret: &[u8;16]) -> String {
@@ -548,6 +548,50 @@ fn valid_host(addr: SocketAddr, host: &str, tls: bool) -> bool {
         || (addr.port() == 80 && host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| !ip.is_unspecified()))
 }
 
+// A configured proxy preserves Host and replaces X-Forwarded-Proto. Only the TCP peer
+// establishes trust. No forwarding header from a direct client changes the origin.
+fn request_origin(addr: SocketAddr, tls: bool, proxy: Option<IpAddr>, peer: Option<IpAddr>,
+                  headers: &[Header]) -> Option<String> {
+    let mut hosts = headers.iter().filter(|h| h.field.equiv("Host"));
+    let host = hosts.next()?.value.as_str();
+    if hosts.next().is_some() { return None; }
+    if proxy.is_some() && proxy == peer {
+        let mut protocols = headers.iter().filter(|h| h.field.equiv("X-Forwarded-Proto"));
+        if let Some(proto) = protocols.next() {
+            if protocols.next().is_some() { return None; }
+            return proxy_origin(host, proto.value.as_str());
+        }
+    }
+    let scheme = if tls { "https" } else { "http" };
+    valid_host(addr, host, tls).then(|| format!("{scheme}://{host}"))
+}
+
+fn proxy_origin(host: &str, scheme: &str) -> Option<String> {
+    let default_port = match scheme { "https" => 443, "http" => 80, _ => return None };
+    let (name, port) = if let Some(rest) = host.strip_prefix('[') {
+        let (ip, tail) = rest.split_once(']')?;
+        ip.parse::<std::net::Ipv6Addr>().ok()?;
+        (&host[..ip.len()+2], if tail.is_empty() { None } else { Some(tail.strip_prefix(':')?) })
+    } else {
+        let (name, port) = host.split_once(':').map_or((host, None), |(n, p)| (n, Some(p)));
+        let dns = name.strip_suffix('.').unwrap_or(name);
+        if dns.len() > 253 || !dns.split('.').all(|label| {
+            (1..=63).contains(&label.len()) && !label.starts_with('-') && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }) { return None; }
+        (name, port)
+    };
+    // Browsers lowercase DNS names and omit the default port in Origin.
+    let mut origin = format!("{scheme}://{}", name.to_ascii_lowercase());
+    if let Some(p) = port {
+        if !p.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        let port = p.parse::<u16>().ok()?;
+        if port == 0 { return None; }
+        if port != default_port { origin.push_str(&format!(":{port}")); }
+    }
+    Some(origin)
+}
+
 /// Send a response without holding up the service loop. Writing blocks while the client is not
 /// reading (a phone asleep mid-download, a half-open connection), and that loop also serves every
 /// other browser and the radio, so one stalled client froze them all. tiny_http still sends the
@@ -662,9 +706,8 @@ pub struct Tls {
     pub private_key: Vec<u8>,
 }
 
-pub fn run(addr: SocketAddr, tls: Option<Tls>) -> Result<(), String> {
+pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<(), String> {
     let server = bind(addr, tls.as_ref()).map_err(|e| if tls.is_some() { format!("HTTPS could not start: {e}") } else { e })?;
-    let scheme = if tls.is_some() { "https" } else { "http" };
     let tls = tls.is_some();
     let updater = crate::updater::Updater::load(crate::util::data_dir().join("update.json"));
     let mut app = App::new(Arc::new(|| {}));
@@ -749,10 +792,10 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>) -> Result<(), String> {
         }
         let Some(mut req) = server.recv_timeout(Duration::from_millis(50)).map_err(|e| e.to_string())? else { continue };
         let header = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str());
-        let host = header("Host").unwrap_or("");
-        if !valid_host(addr, host, tls) {
+        let peer = req.remote_addr().map(SocketAddr::ip);
+        let Some(own) = request_origin(addr, tls, proxy, peer, req.headers()) else {
             reply(req, 403, json!({"error":"Use the configured server address"})); continue;
-        }
+        };
         let path = req.url().split('?').next().unwrap_or("");
         if req.method() == &Method::Get {
             if let Some(&(_, mime, bytes)) = ASSETS.iter().find(|(p, _, _)| *p == path) {
@@ -845,7 +888,7 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>) -> Result<(), String> {
             reply(req,200,value); continue;
         }
         if req.method() == &Method::Post && path == "/api/profile" {
-            if header("Origin") != Some(format!("{scheme}://{host}").as_str()) || header("Content-Type") != Some("application/json") {
+            if header("Origin") != Some(own.as_str()) || header("Content-Type") != Some("application/json") {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
             }
             if !matches!(req.body_length(), Some(1..=MAX_PROFILE_BYTES)) {
@@ -862,7 +905,7 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>) -> Result<(), String> {
             continue;
         }
         if req.method() == &Method::Post && path == "/api/layout-sync" {
-            if header("Origin") != Some(format!("{scheme}://{host}").as_str()) || header("Content-Type") != Some("application/json") {
+            if header("Origin") != Some(own.as_str()) || header("Content-Type") != Some("application/json") {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
             }
             if !matches!(req.body_length(), Some(1..=MAX_LAYOUT_BYTES)) {
@@ -891,7 +934,6 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>) -> Result<(), String> {
         // For the lite page, the conversation (to return to it) and the text typed.
         let mut lite_form: Option<(Option<u64>, String)> = None;
         let value = if let Some(page) = form_page {
-            let own = format!("{scheme}://{host}");
             // Same-origin by the Origin header, or by the Referer for old browsers that send no Origin.
             let same_origin = match header("Origin") { Some(o) => o == own, None => header("Referer").is_some_and(|r| r.starts_with(&format!("{own}{page}"))) };
             let form_type = header("Content-Type").is_some_and(|t| t.starts_with("application/x-www-form-urlencoded"));
@@ -913,7 +955,7 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>) -> Result<(), String> {
                 json!({"op":"send","destination":chat,"text":field("text")})
             }
         } else {
-            if header("Origin") != Some(format!("{scheme}://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
+            if header("Origin") != Some(own.as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
             }
             let mut body = Vec::new();
@@ -1547,6 +1589,43 @@ mod tests {
         assert_eq!(startup_retry_target(true,true,true,None,Some(&target)),None);
         assert_eq!(startup_retry_target(false,false,true,None,Some(&target)),None);
         assert_eq!(startup_retry_target(false,true,false,None,Some(&target)),None);
+    }
+
+    #[test]
+    fn only_the_configured_peer_can_supply_the_external_scheme() {
+        let addr = "127.0.0.1:8876".parse().unwrap();
+        let proxy = Some("127.0.0.1".parse().unwrap());
+        let other = Some("192.0.2.10".parse().unwrap());
+        let host = Header::from_bytes("Host", "radio.example").unwrap();
+        let proto = Header::from_bytes("X-Forwarded-Proto", "https").unwrap();
+        let headers = [host.clone(), proto.clone()];
+        let origin = |trusted, peer, headers: &[Header]| request_origin(addr, false, trusted, peer, headers);
+        assert_eq!(origin(proxy, proxy, &headers).as_deref(), Some("https://radio.example"));
+        assert_eq!(origin(None, proxy, &headers), None);
+        assert_eq!(origin(proxy, other, &headers), None);
+        assert_eq!(origin(proxy, None, &headers), None);
+        assert_eq!(origin(proxy, proxy, &headers[..1]), None);
+        assert_eq!(origin(proxy, proxy, &[host.clone(), proto.clone(), proto.clone()]), None);
+        assert_eq!(origin(proxy, proxy, &[host.clone(), host, proto.clone()]), None);
+        let direct = Header::from_bytes("Host", "127.0.0.1:8876").unwrap();
+        assert_eq!(origin(proxy, other, &[direct, proto]).as_deref(), Some("http://127.0.0.1:8876"));
+    }
+
+    #[test]
+    fn proxy_origin_uses_browser_ports_and_rejects_malformed_authorities() {
+        for (host, scheme, expected) in [
+            ("Radio.Example:443", "https", "https://radio.example"),
+            ("sub.mesh.example:8443", "https", "https://sub.mesh.example:8443"),
+            ("localhost:80", "http", "http://localhost"),
+            ("[::1]:8088", "http", "http://[::1]:8088"),
+        ] {
+            assert_eq!(proxy_origin(host, scheme).as_deref(), Some(expected));
+        }
+        for host in ["", "x..y", "a,b", "user@name", "bad/path", "bad:0", "bad:65536", "bad:", "[bad]"] {
+            assert_eq!(proxy_origin(host, "https"), None);
+        }
+        assert_eq!(proxy_origin("mesh.example", "https,http"), None);
+        assert_eq!(proxy_origin("mesh.example", "ftp"), None);
     }
 
     fn valid_host_http(addr: SocketAddr, host: &str) -> bool { valid_host(addr, host, false) }

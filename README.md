@@ -151,6 +151,8 @@ npm ci && npm test                          # Browser-side tests (Node)
 
 The default listener is all IPv4 interfaces at port 8876. Set `MESHCORE_BIND` or use `--bind IP:PORT` to choose another address. The browser can connect to a companion attached to the host; a browser on a different device does not directly access its local USB or Bluetooth radios.
 
+To use one or more domains through Caddy or nginx, see [Reverse proxy setup](INSTALL.md#reverse-proxy). Set `--trusted-proxy IP` or `MESHCORE_TRUSTED_PROXY` to the proxy's address. Only that peer can supply the external scheme for a preserved Host header.
+
 ## HTTPS and installing as an app
 
 Given a certificate and its private key (PEM files, as `openssl`, [mkcert](https://github.com/FiloSottile/mkcert), Let's Encrypt or `tailscale cert` write them), Farscape serves HTTPS instead of HTTP on the same port. Any of these turns it on:
@@ -159,7 +161,7 @@ Given a certificate and its private key (PEM files, as `openssl`, [mkcert](https
 - start it with `--tls-cert CERT.pem --tls-key KEY.pem`;
 - or set `MESHCORE_TLS_CERT` and `MESHCORE_TLS_KEY` to the files' paths.
 
-Open it at the name the certificate was made for, such as `https://farscape.home.arpa:8876` (over HTTPS any name on the right port is accepted; over plain HTTP only the address is). The certificate has to be one your devices trust: a public one (Let's Encrypt, Tailscale), or one from a local authority such as mkcert whose root you install on each device. Browsers refuse to install apps and service workers from a page whose certificate they have only been told to accept. Plain `http://` stops working on that port while HTTPS is on. Encrypted keys aren't supported.
+Open it at the name the certificate was made for, such as `https://farscape.home.arpa:8876` (over HTTPS any name on the right port is accepted; over direct plain HTTP only the address is). The certificate has to be one your devices trust: a public one (Let's Encrypt, Tailscale), or one from a local authority such as mkcert whose root you install on each device. Browsers refuse to install apps and service workers from a page whose certificate they have only been told to accept. Plain `http://` stops working on that port while HTTPS is on. Encrypted keys aren't supported.
 
 Over HTTPS, Farscape is an installable app (a PWA): **Settings → Updates → Install as an app** offers **Install Farscape** where the browser can (Chrome, Edge and other Chromium browsers, on computers and Android), and says how elsewhere (Share → Add to Home Screen on iPhone and iPad; File → Add to Dock in Safari on a Mac). The app opens in its own window. Its service worker always fetches Farscape's page and scripts fresh, so updates show at once, and keeps a copy so the app still opens, saying Farscape isn't answering, while the computer running Farscape is off. Messages and settings are never kept by it. HTTPS also lets [notifications](#notifications) work, and lets Copy use the clipboard directly.
 
