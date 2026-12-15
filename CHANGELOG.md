@@ -7,6 +7,12 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-15
+
+- **Share contacts:** hold (or right-click) a companion or room in Chat's list and choose **Share contact**, or press **Share** beside a contact in Settings → Contacts, where **Share this companion…** shares your own. Copy the share code or the `meshcore://` link, send it through the device's share sheet, or put the code in the open chat's message box: Farscape and other MeshCore apps offer to add the contact from it.
+- **B** closes the big bubble again, as well as opening it.
+- The packet ruler on the large bubble is now just a bar with the margin marker, without the tick marks and byte counts.
+
 ## 2026-12-14
 
 - **Packet margin and ruler:** message boxes now change colour gradually: green at the packet margin, through amber, to red as the packet being typed fills. Settings → Messages → **Packet margin** sets where that starts (15% of a packet unless changed). The large writing and reply bubble shows a **packet ruler** along its top with the bytes used and a marker to drag the margin; turn it off in Settings → Messages, or show and hide it with **Alt+R**.

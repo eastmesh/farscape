@@ -296,6 +296,8 @@
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'context:reply') && window.replyInMessageZoom?.()){}
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:previous'))navigateMessageZoom(-1);
     else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'reader:next'))navigateMessageZoom(1);
+    // The key that enlarged the selected message (B by default) closes the big bubble again, unless it is being typed.
+    else if(shortcutMayActivate(event) && chord===effectiveBinding(bindings,'context:enlarge'))closeMessageZoom();
     else return false;
     event.preventDefault();return true;
   };

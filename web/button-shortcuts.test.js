@@ -143,3 +143,6 @@ test('B enlarges the selected message, and Ctrl+S switches views with the big bu
   assert.equal(api.shortcutFromKey({key:'s',code:'KeyS',ctrlKey:true}),'Ctrl+S');
   assert.match(source,/chord===effectiveBinding\(bindings,'reader:switchView'\) && \(shortcutMayActivate\(event\)\|\|\/\(\?:\^\|\\\+\)\(\?:Ctrl\|Alt\|Meta\)\\\+\/\.test\(chord\)\)\)switchViewKeepingBubble\(\);/);
 });
+test('the enlarge key (B) closes the big bubble it opened, but not while typing in it',()=>{
+  assert.match(source,/else if\(shortcutMayActivate\(event\) && chord===effectiveBinding\(bindings,'context:enlarge'\)\)closeMessageZoom\(\);/);
+});

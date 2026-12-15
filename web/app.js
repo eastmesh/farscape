@@ -1039,6 +1039,24 @@ function shareCodeInvite(text) {
   const name=match[3].trim();if(!name)return null;
   return `meshcore://contact/add?${new URLSearchParams({name,public_key:match[1].toLowerCase(),type:match[2]})}`;
 }
+// Sharing a contact gives the same two forms: the share code, short enough to send in a message (where Farscape and
+// other MeshCore apps show it as a link to add the contact), and the meshcore://contact/add link. Empty when the key,
+// type or name can't be shared.
+const CONTACT_TYPE_NUMBERS={dm:1,companion:1,repeater:2,room:3,sensor:4};
+function contactShareParts(key,type,name){
+  key=String(key??'').toLowerCase();name=String(name??'').trim();const number=CONTACT_TYPE_NUMBERS[type];
+  return /^[0-9a-f]{64}$/.test(key) && !/^0+$/.test(key) && number && name?{key,number,name}:null;
+}
+function contactShareCode(key,type,name){
+  const parts=contactShareParts(key,type,name);if(!parts)return '';
+  // A share code ends at the first > and is one line, so those are left out of the name it carries.
+  const shown=parts.name.replace(/[<>\r\n]+/g,' ').trim();
+  return shown?`<${parts.key}:${parts.number}:${shown}>`:'';
+}
+function contactShareLink(key,type,name){
+  const parts=contactShareParts(key,type,name);if(!parts)return '';
+  return `meshcore://contact/add?${new URLSearchParams({name:parts.name,public_key:parts.key,type:String(parts.number)})}`;
+}
 function parseMeshcoreInvite(invite) {
   try {
     const card=parseContactCard(invite);
@@ -1165,6 +1183,61 @@ $('inviteAdd').onclick=()=>{
 $('inviteCancel').onclick=()=>$('inviteDialog').close();
 $('inviteDialog').addEventListener('close',()=>{$('inviteOpen').removeAttribute('href');inviteDialogLink='';});
 // END MESHCORE INVITES
+// Copies text, falling back to a hidden text box where the Clipboard API is missing or refused (a plain http:// LAN
+// address, older Safari).
+async function copyText(text){
+  text=String(text??'');
+  if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(text);return;}catch{}}
+  const a=document.createElement('textarea');a.value=text;a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.append(a);
+  try{a.select();if(!document.execCommand('copy'))throw Error('copy failed');}finally{a.remove();}
+}
+// Share a contact, or this companion: copy its share code or link, hand it to the system's share sheet where there is
+// one, or put the code in the message box of the open chat to send it.
+let shareContactTarget=null;
+function openShareContact({key,type,name}){
+  const code=contactShareCode(key,type,name),link=contactShareLink(key,type,name);
+  if(!code || !link)return false;
+  shareContactTarget={code,link,name:String(name).trim()};
+  $('shareContactTitle').textContent=`Share ${shareContactTarget.name}`;
+  $('shareContactCode').value=code;$('shareContactStatus').textContent='';
+  $('shareContactSystem').hidden=typeof navigator.share!=='function';
+  $('shareContactMessage').hidden=!chatShowComposer;
+  $('shareContactDialog').showModal();$('shareContactCopy').focus();
+  return true;
+}
+async function copyShareContact(field,done){
+  const target=shareContactTarget;if(!target)return;
+  try{await copyText(target[field]);if(shareContactTarget===target)$('shareContactStatus').textContent=done;}
+  catch{if(shareContactTarget===target)$('shareContactStatus').textContent='Unable to copy here. Select the share code above and copy it.';}
+}
+$('shareContactCopy').onclick=()=>copyShareContact('code','Share code copied. Paste it into a message to share the contact.');
+$('shareContactCopyLink').onclick=()=>copyShareContact('link','Link copied.');
+$('shareContactSystem').onclick=async()=>{
+  const target=shareContactTarget;if(!target)return;
+  try{await navigator.share({title:target.name,text:target.code});}
+  catch(error){if(error?.name!=='AbortError' && shareContactTarget===target)$('shareContactStatus').textContent='Unable to open the share sheet. Copy the share code instead.';}
+};
+// The code goes at the end of the open chat's draft, in Chat, ready to send.
+$('shareContactMessage').onclick=()=>{
+  const target=shareContactTarget;if(!target)return;
+  if(!title(activeChannel)){$('shareContactStatus').textContent='Open a chat first, then share the contact into it.';return;}
+  $('shareContactDialog').close();
+  if($('radio').open)$('radio').close();closeChatPicker();
+  if(mode!=='chat')view('chat');
+  const draft=drafts[activeChannel]||'';
+  drafts[activeChannel]=draft+(draft && !/\s$/.test(draft)?' ':'')+target.code;syncComposer();
+  const box=$('draft');if(box.disabled)return;
+  box.focus({preventScroll:true});box.setSelectionRange?.(box.value.length,box.value.length);
+};
+$('shareContactCode').addEventListener('focus',e=>e.target.select());
+$('shareContactClose').onclick=()=>$('shareContactDialog').close();
+$('shareContactDialog').addEventListener('close',()=>{shareContactTarget=null;});
+// The key of a companion or room in Chat's list, from the contacts the side panel loaded.
+function shareTargetOf(target){
+  if(target.kind==='channel')return null;
+  const d=(sideDevices||[]).find(d=>d.id===target.id && d.key);
+  return d?{key:d.key,type:d.type,name:d.name||target.name}:null;
+}
 // Each chat keeps its scroll position and the newest message read in it, across refreshes. A chat is keyed by its
 // preference id where it has one, which stays the same if the conversation is removed and comes back.
 const CHAT_POSITIONS_KEY='farscape.chat-positions.v1';
@@ -3300,6 +3373,7 @@ function openChatRowMenu(target){
   const noun=target.kind==='channel'?'channel':target.kind==='room'?'room':'contact';
   $('chatRowMenuRemove').textContent=`Remove ${noun}`;$('chatRowMenuRemove').hidden=!conversationOnRadio(target);
   $('chatRowMenuBlock').hidden=!live || target.kind!=='dm';
+  $('chatRowMenuShare').hidden=!shareTargetOf(target);
   const favourite=target.kind!=='channel' && canFavourite(target.id);
   $('chatRowMenuFavourite').hidden=!favourite;
   if(favourite)$('chatRowMenuFavourite').textContent=contactIsFavourite(target.id)?'Remove from favourites':'Add to favourites';
@@ -3310,6 +3384,7 @@ function runChatRowMenu(task){
   task(target).catch(error=>{const notice=$('demoNotice');notice.textContent=`Unable to change ${target.name}: ${error.message||error}`;notice.hidden=false;});
 }
 $('chatRowMenuHistory').onclick=()=>runChatRowMenu(deleteConversationHistory);
+$('chatRowMenuShare').onclick=()=>{const share=chatRowMenuTarget&&shareTargetOf(chatRowMenuTarget);$('chatRowMenu').close();if(share)openShareContact(share);};
 $('chatRowMenuFavourite').onclick=()=>runChatRowMenu(target=>setContactFavourite(target,!contactIsFavourite(target.id)));
 $('chatRowMenuRemove').onclick=()=>runChatRowMenu(target=>removeConversation(target));
 $('chatRowMenuBlock').onclick=()=>runChatRowMenu(async target=>{
@@ -3861,30 +3936,27 @@ function resizeMessageZoomReply(){
   // Short text can be swiped away in any direction; text long enough to scroll keeps vertical drags for scrolling.
   form.style.touchAction=input.style.overflowY==='auto'?'pan-y':'none';
 }
-// The packet ruler at the top of the large bubble (Settings → Messages, or its shortcut, Alt+R by default): the part
-// being typed from its first byte to its last, how much of it is used, and the margin, whose marker can be dragged
-// (by mouse or touch) to move it for every message box. Hidden when no byte limit is known.
+// The packet ruler at the top of the large bubble (Settings → Messages, or its shortcut, Alt+R by default): a plain bar
+// for the part being typed, filled as far as it is used, with the margin shaded at its end and a marker that can be
+// dragged (by mouse or touch) to move the margin for every message box. Hidden when no byte limit is known.
 let packetRulerShown=true;
 try{packetRulerShown=localStorage.getItem('packetRulerShown')!=='off';}catch{}
 function packetRulerParts(ruler){
   if(!ruler.firstChild){
     const part=cls=>{const el=document.createElement('div');el.className=cls;return el;};
-    const track=part('packet-ruler-track');track.append(part('packet-ruler-ticks'),part('packet-ruler-zone'),part('packet-ruler-fill'),part('packet-ruler-caret'));
-    ruler.append(track,part('packet-ruler-handle'),part('packet-ruler-label packet-ruler-used'),part('packet-ruler-label packet-ruler-margin'));
+    const track=part('packet-ruler-track');track.append(part('packet-ruler-zone'),part('packet-ruler-fill'));
+    ruler.append(track,part('packet-ruler-handle'));
   }
   const find=cls=>ruler.querySelector('.'+cls);
-  return {ticks:find('packet-ruler-ticks'),zone:find('packet-ruler-zone'),fill:find('packet-ruler-fill'),caret:find('packet-ruler-caret'),handle:find('packet-ruler-handle'),used:find('packet-ruler-used'),margin:find('packet-ruler-margin')};
+  return {zone:find('packet-ruler-zone'),fill:find('packet-ruler-fill'),handle:find('packet-ruler-handle')};
 }
 function renderPacketRuler(){
   const ruler=$('packetRuler'),form=$('messageZoomReply');
   const measure=zoomReplying && packetRulerShown?messageLengthMeasure(Number(form.dataset.destination),$('messageZoomReplyInput').value):null;
   ruler.hidden=!measure;
   if(!measure)return;
-  const {limit,used,from,part,parts}=measure,at=bytes=>`${Math.min(100,Math.max(0,bytes/limit*100))}%`,el=packetRulerParts(ruler);
-  el.ticks.style.backgroundSize=`${10/limit*100}% 100%`;
-  el.zone.style.width=at(limit-from);el.fill.style.width=at(used);el.caret.style.left=at(used);el.handle.style.left=at(from);
-  el.used.textContent=`${parts>1?`Packet ${part} of ${parts} · `:''}${used} of ${limit} bytes`;
-  el.margin.textContent=`Margin ${limit-from} bytes (${packetMargin}%)`;
+  const {limit,used,from}=measure,at=bytes=>`${Math.min(100,Math.max(0,bytes/limit*100))}%`,el=packetRulerParts(ruler);
+  el.zone.style.width=at(limit-from);el.fill.style.width=at(used);el.handle.style.left=at(from);
 }
 function setPacketMargin(value,persist=true){
   packetMargin=sanitizePacketMargin(value);
@@ -4109,7 +4181,7 @@ bubbleSwipe($('messageZoomBubble'),{
 // Writing or replying in the large bubble: a swipe any way puts it away, keeping the draft.
 bubbleSwipe($('messageZoomReply'),{follow:(dx,dy)=>[dx,dy],decide:gesture=>bubbleSwipeAxis(gesture)&&zoomReplying?()=>closeMessageZoomReply():null});
 $('messageZoomBubble').addEventListener('pointercancel',()=>{zoomSwipe=null;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;});
-messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(String(actionBubbleMessage[3]??''));else{const a=document.createElement('textarea');a.value=String(actionBubbleMessage[3]??'');a.setAttribute('readonly','');a.style.position='fixed';a.style.opacity='0';document.body.append(a);try{a.select();if(!document.execCommand('copy'))throw Error('copy failed');}finally{a.remove();}}closeMessageActionsBubble();}catch{}};
+messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{await copyText(actionBubbleMessage[3]);closeMessageActionsBubble();}catch{}};
 // Grow with the text instead of scrolling; only past the viewport height does a scroll bar appear.
 // The actions bubble is placed while it holds only the buttons; the reply box is wider and grows, so pull it back on screen.
 function keepActionsBubbleOnScreen(bubble){
@@ -5135,6 +5207,7 @@ function contactRow(c,heard){
   if(c.blocked)details.textContent+=' · blocked';
   if(c.type==='repeater')actions.append(contactButton('Manage',()=>{$('radio').close();if(mode!=='chat')view('chat');window.repeaterAdmin?.open(c);},'Log in to this repeater and set it up'));
   star.className='contact-favourite';star.setAttribute('aria-pressed',String(c.favourite));star.setAttribute('aria-label',`Favourite ${c.name}`);
+  if(contactShareCode(c.key,c.type,c.name))actions.append(contactButton('Share',()=>openShareContact({key:c.key,type:c.type,name:c.name}),'Share this contact as a code or link that adds it'));
   if(Number.isInteger(c.id))actions.append(contactButton('Show on timeline',()=>{$('radio').close();if(mode!=='timeline')view('timeline');showConversationTrack(c.id);}));
   if(c.hops!==null)actions.append(contactButton('Reset route',()=>contactAction('contact-reset-path',{key:c.key},`Resetting the route to ${c.name}…`),'Forget the learned route; the next message floods to find a new one'));
   if(c.messages)actions.append(contactButton('Delete history',async()=>{
@@ -5219,6 +5292,7 @@ function renderContacts(){
   const data=contactsData;if(!data)return;
   const query=$('contactsSearch').value.trim().toLowerCase(),type=$('contactsType').value,sort=$('contactsSort').value;
   const count=data.contacts.length,histories=data.histories||[];
+  $('contactsShareSelf').disabled=!data.connected || !lastState?.link?.node;
   pruneSelection(contactSelection,data.contacts.map(c=>c.key));pruneSelection(heardSelection,data.heard.map(c=>c.key));pruneSelection(historySelection,histories.map(h=>h.history));
   $('contactsSummary').textContent=data.connected?`${count} contact${count===1?'':'s'} on the radio${data.max?` (room for ${data.max})`:''}.${data.max && count>=data.max?(data.manualAdd && data.autoadd && data.autoadd.config&1?' The list is full: new contacts replace the oldest non-favourites.':' The list is full: the radio cannot save new contacts until some are removed.'):''}`:'Connect a companion to manage its contacts.';
   if(typeof data.keepChats==='boolean'&&!$('contactsKeepChats').disabled)$('contactsKeepChats').checked=data.keepChats;
@@ -5730,6 +5804,8 @@ $('contactsHistoriesDeleteSelected').onclick=async()=>{
 };
 $('contactsAddAll').onclick=()=>contactAction('contact-add-all-heard',{},'Adding every radio heard…');
 $('contactsAutoAddSettings').onclick=()=>selectSettingsPage('advanced');
+// This companion's own contact, for others to add.
+$('contactsShareSelf').onclick=()=>{const node=lastState?.link?.node;if(node)openShareContact({key:node.key,type:'companion',name:node.name});};
 $('contactsAddKey').onclick=()=>{$('radio').close();$('timelineNewChat').click();$('addContactKey').focus();};
 function trackDisplayName(key) {
   const [kind,raw]=key.split(':'),id=Number(raw);
