@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const app=fs.readFileSync(__dirname+'/app.js','utf8'),audio=require('./channel-audio');
 // Settings → Sounds: the real helpers that decide whether, which and how loud a message sound plays (no chats muted).
-const soundHelpers=app.slice(app.indexOf('const SOUND_SETTINGS_STORAGE='),app.indexOf('function playTypingSound('))+';var chatMuted=chatMuted||new Set();';
+const soundHelpers=app.slice(app.indexOf('const SOUND_SETTINGS_STORAGE='),app.indexOf('function playTypingSound('))+';var chatMuted=chatMuted||new Set(),hiddenTracks=hiddenTracks||new Set();';
 let indexedDB;try{({indexedDB}=require('fake-indexeddb'));}catch{}
 function fixture(store){
  const elements={};function $(id){return elements[id]||(elements[id]={value:'',textContent:'',disabled:false,files:[],addEventListener(){},querySelectorAll(){return []},showModal(){this.open=true},close(){this.open=false}})}

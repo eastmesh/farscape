@@ -9,7 +9,7 @@ function load(saved,sounds){
   const played=[],box={dataset:{},style:{},contains:el=>el===box.input},store={};
   if(saved)store['farscape.typing-sounds.v1']=JSON.stringify(saved);
   if(sounds)store['farscape.sounds.v1']=JSON.stringify(sounds);
-  const ctx={TextEncoder,played,box,document:{activeElement:null},trackKind:()=>'channel',chatMuted:new Set(['pref:quiet']),
+  const ctx={TextEncoder,played,box,document:{activeElement:null},trackKind:()=>'channel',chatMuted:new Set(['pref:quiet']),hiddenTracks:new Set(['channel:5']),
     localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;}},
     window:{ChannelAudio:{playTyping:(kind,volume)=>{played.push([kind,volume]);return true;},builtInSound:mode=>`sound:${mode}`,defaultSound:()=>'sound:default'}}};
   box.input={};ctx.document.activeElement=box.input;
@@ -64,7 +64,7 @@ test('the sounds are made in the browser, on the shared audio context',()=>{
 test('Play sounds off silences the typing sounds too',()=>{
   const ctx=load(null,{enabled:false});type(ctx,sentence);assert.deepEqual(ctx.played,[]);
 });
-test('message sounds: on or off, quiet for muted chats if chosen, and the default sound can be changed',()=>{
+test('message sounds: on or off, quiet for muted chats and hidden channels if chosen, and the default sound can be changed',()=>{
   const ctx=load();
   assert.deepEqual({...ctx.api.sounds},{enabled:true,messages:true,skipMuted:true,defaultSound:'default',volume:100});
   assert.equal(ctx.api.messageSoundWanted('loud'),true);
@@ -75,6 +75,10 @@ test('message sounds: on or off, quiet for muted chats if chosen, and the defaul
   assert.equal(chosen.api.messageSoundFor('default'),'sound:bell','conversations on the default play the chosen sound');
   assert.equal(chosen.api.messageSoundFor('double'),'sound:double','one with its own sound keeps it');
   assert.equal(chosen.api.messageSoundWanted('quiet'),true,'muted chats still sound when that is turned off');
+  const state={channels:[{id:5,preferenceId:'hidden'},{id:6,preferenceId:'shown'}]};
+  assert.equal(ctx.api.messageSoundWanted('hidden',state),false,'a channel hidden from the timeline');
+  assert.equal(ctx.api.messageSoundWanted('shown',state),true);
+  assert.equal(chosen.api.messageSoundWanted('hidden',state),true,'hidden channels sound too when that is turned off');
   for(const off of [{enabled:false},{messages:false},{volume:0}])assert.equal(load(null,off).api.messageSoundWanted('loud'),false,JSON.stringify(off));
   assert.deepEqual({...load(null,{defaultSound:'kazoo',volume:-4}).api.sounds},{enabled:true,messages:true,skipMuted:true,defaultSound:'default',volume:0});
 });

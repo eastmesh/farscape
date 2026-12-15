@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const app=fs.readFileSync(__dirname+'/app.js','utf8'),audio=require('./channel-audio.js');
 // Settings → Sounds: the real helpers that decide whether, which and how loud a message sound plays (no chats muted).
-const soundHelpers=app.slice(app.indexOf('const SOUND_SETTINGS_STORAGE='),app.indexOf('function playTypingSound('))+';var chatMuted=chatMuted||new Set();';
+const soundHelpers=app.slice(app.indexOf('const SOUND_SETTINGS_STORAGE='),app.indexOf('function playTypingSound('))+';var chatMuted=chatMuted||new Set(),hiddenTracks=hiddenTracks||new Set();';
 test('room and DM incoming notifications use independent stable identities and baseline on reconnect',async()=>{
  const code=app.slice(app.indexOf('function processChannelNotifications('),app.indexOf('function syncCollapseControlPlacement('));
  const played=[],ctx={channelAudioDetector:audio.createDetector(),channelSoundModes:{'dm:alice':'custom','room:alice':'silent'},channelSoundKeys:{'dm:alice':true},channelAudioStore:{get:async k=>`file:${k}`},window:{ChannelAudio:{...audio,defaultSound:()=> 'default',builtInSound:m=>m==='default'?'default':null,play:async x=>played.push(x)}}};ctx.readConversationRecord=async key=>({mode:ctx.channelSoundModes[key]||'default',blob:ctx.channelSoundKeys[key]?await ctx.channelAudioStore.get(key):null});vm.createContext(ctx);vm.runInContext(soundHelpers,ctx);vm.runInContext(code,ctx);

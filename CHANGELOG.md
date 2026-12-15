@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-15
 
+- A channel hidden from the timeline is now quiet like a muted chat: no sound, notification, unread count or glow when a message arrives. Hidden direct messages and rooms still call for attention.
 - **Settings → Sounds:** a new section for every sound Farscape makes. **Play sounds** turns them all off at once. **Message sounds** turns the arrival sound on or off, chooses the sound for conversations without their own, keeps muted chats quiet (unless you untick it) and sets its volume. **Typing sounds** moved here from Messages. Each sound has a button to try it.
 - **Typing sounds:** while you type, a typewriter bell rings as a message reaches the packet margin, and a carriage return plays as it moves on to its next packet. Settings → Messages → **Typing sounds** turns each one on or off, sets their volume and has buttons to try them.
 - The dots that show how many messages a long text will go out as now sit above the text box, and above the large bubble and its packet ruler, rather than underneath.

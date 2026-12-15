@@ -428,10 +428,15 @@ try{soundSettings=sanitizeSoundSettings(JSON.parse(localStorage.getItem(SOUND_SE
 function messageSoundFor(mode){
   return window.ChannelAudio.builtInSound(mode==='default'?soundSettings.defaultSound:mode)||window.ChannelAudio.defaultSound();
 }
-// Arrival keys are a channel's preference id, or `dm:`/`room:` and the contact's; mutes are keyed by the bare id.
-function messageSoundWanted(key){
+// Arrival keys are a channel's preference id, or `dm:`/`room:` and the contact's; mutes are keyed by the bare id. A channel
+// hidden from the timeline counts as muted; `state` (the snapshot the arrival came in) finds which channel the key is.
+function arrivalChannelHidden(key,state){
+  const channel=(state?.channels||[]).find(ch=>ch.preferenceId===key);
+  return !!channel && hiddenTracks.has(`channel:${channel.id}`);
+}
+function messageSoundWanted(key,state){
   if(!soundSettings.enabled || !soundSettings.messages || !(soundSettings.volume>0))return false;
-  return !(soundSettings.skipMuted && chatMuted.has(`pref:${String(key).replace(/^(dm|room):/,'')}`));
+  return !(soundSettings.skipMuted && (chatMuted.has(`pref:${String(key).replace(/^(dm|room):/,'')}`) || arrivalChannelHidden(key,state)));
 }
 function playTypingSound(kind){
   if(!soundSettings.enabled || !typingSounds[kind] || !(typingSounds.volume>0))return false;
@@ -1311,6 +1316,9 @@ const CHAT_MUTED_KEY='farscape.chat-muted.v1';
 function loadChatMuted(storage){try{const saved=JSON.parse(storage.getItem(CHAT_MUTED_KEY)||'[]');return new Set(Array.isArray(saved)?saved.filter(k=>typeof k==='string'):[]);}catch{return new Set();}}
 let chatMuted=loadChatMuted(localStorage);
 function chatIsMuted(id){return chatMuted.has(chatPositionKey(id));}
+// Quiet: muted, or a channel hidden from the timeline. Neither shows an unread count, glows, notifies or plays a sound.
+// (The mute button and the muted icon still show only a real mute.)
+function chatIsQuiet(id){return chatIsMuted(id) || (trackKind(id)==='channel' && hiddenTracks.has(`channel:${id}`));}
 function setChatMuted(id,muted){
   const key=chatPositionKey(id);if(muted)chatMuted.add(key);else chatMuted.delete(key);
   try{localStorage.setItem('farscape.chat-muted.v1',JSON.stringify([...chatMuted]));}catch{}
@@ -1430,7 +1438,7 @@ function firstUnreadIndex(messages,read,keyOf,outgoing){
   return -1;
 }
 function unreadFrom(messages,index,outgoing){let count=0;if(index>=0)for(let i=index;i<messages.length;i++)if(!outgoing(messages[i]))count++;return count;}
-function chatUnreadCount(id){if(chatIsMuted(id))return 0;const messages=trackMessages(id);return unreadFrom(messages,firstUnreadIndex(messages,chatRecord(id)?.read,stableMessageKey,isOutgoingMessage),isOutgoingMessage);}
+function chatUnreadCount(id){if(chatIsQuiet(id))return 0;const messages=trackMessages(id);return unreadFrom(messages,firstUnreadIndex(messages,chatRecord(id)?.read,stableMessageKey,isOutgoingMessage),isOutgoingMessage);}
 // Moves a chat's read mark forward to a message, never back.
 function markChatRead(id,message){
   if(!message)return;
@@ -3508,7 +3516,7 @@ function processChannelNotifications(state){
   const conversations=(state.contacts||[]).filter(c=>(c.kind==='dm'||c.kind==='room') && c.preferenceId).map(c=>({id:`${c.kind}:${c.preferenceId}`,messages:c.messages}));
   const arrived=channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,[...channels,...conversations]);
   for(const key of arrived){
-    if(!messageSoundWanted(key))continue;
+    if(!messageSoundWanted(key,state))continue;
     Promise.resolve().then(()=>readConversationRecord(key)).catch(()=>conversationRecords.get(key)||{
       mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!channelSoundKeys[key]),blob:null
     }).then(record=>{
@@ -5761,11 +5769,11 @@ function arrivalTrackColor(key,state){
 }
 function arrivalTrackMuted(key,state){
   const track=(state.channels||[]).find(ch=>ch.preferenceId===key)||(state.contacts||[]).find(c=>`${c.kind}:${c.preferenceId}`===key);
-  return !!track&&chatIsMuted(track.id);
+  return !!track&&chatIsQuiet(track.id);
 }
 function glowForArrivals(keys,state){
   if(!chatSideGlow || mode!=='chat' || document.hidden)return;
-  // A muted chat does not call for attention.
+  // A muted chat, or a hidden channel, does not call for attention.
   keys=keys.filter(key=>!arrivalTrackMuted(key,state));if(!keys.length)return;
   const color=arrivalTrackColor(keys[keys.length-1],state);
   if(!color || !/^#[0-9a-f]{6}$/i.test(color))return;
@@ -6649,7 +6657,7 @@ function notifyArrivals(arrived){
   for(const key of arrived){
     const fresh=arrived.messages.get(key)||[],id=fresh[0]?.[0];
     if(id===undefined || !title(id))continue;
-    const kind=trackKind(id),muted=chatIsMuted(id);
+    const kind=trackKind(id),muted=chatIsQuiet(id);
     const shown=fresh.filter(m=>NOTIFY.wanted(notificationMode,{kind,text:m[3],ownName,muted}));
     if(!shown.length)continue;
     const last=shown[shown.length-1];

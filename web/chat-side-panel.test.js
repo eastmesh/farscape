@@ -127,7 +127,7 @@ function glowContext({muted = [], mode = 'chat', on = true, sidebarLeft = 300, c
   const nodes = {chatGlowLeft: glow(), chatGlowRight: glow(),
     chatSidebar: {getClientRects: () => [1], getBoundingClientRect: () => ({left: sidebarLeft})},
     chat: {hidden: mode !== 'chat', getBoundingClientRect: () => ({top: 60}), querySelector: () => ({getBoundingClientRect: () => ({right: conversationRight})})}};
-  const ctx = {$: id => nodes[id], mode, chatSideGlow: on, chatIsMuted: id => muted.includes(id), getComputedStyle: () => ({display: 'flex'}), document: {hidden, documentElement: {clientWidth: width}},
+  const ctx = {$: id => nodes[id], mode, chatSideGlow: on, chatIsQuiet: id => muted.includes(id), getComputedStyle: () => ({display: 'flex'}), document: {hidden, documentElement: {clientWidth: width}},
     trackColor: (kind, id) => ({'channel:3': '#e53935', 'dm:0': '#1e88e5'})[`${kind}:${id}`]};
   vm.createContext(ctx); vm.runInContext(code, ctx);
   return {ctx, nodes};
@@ -183,7 +183,7 @@ test('muting a chat hides its unread count everywhere and marks it muted', () =>
   assert.deepEqual(JSON.parse(store['farscape.chat-muted.v1']), ['pref:pub'], 'kept by preference id, so it survives a restart');
   ctx.setChatMuted(3, false);
   assert.equal(ctx.chatIsMuted(3), false);
-  assert.match(app, /function chatUnreadCount\(id\)\{if\(chatIsMuted\(id\)\)return 0;/, 'every counter reads chatUnreadCount');
+  assert.match(app, /function chatUnreadCount\(id\)\{if\(chatIsQuiet\(id\)\)return 0;/, 'every counter reads chatUnreadCount');
   assert.match(app, /'chatSideGlow','chatCentredBubbles','chatShowComposer','farscape\.chat-muted\.v1',/, 'saved in profiles');
   assert.match(app, /if\(muted\)top\.append\(mutedIcon\(\)\);/);
   assert.match(html, /<h1 id="chatTitle"><\/h1><button id="chatFavourite" [^>]*hidden>.*?<\/button><button id="chatMute" class="icon-button" type="button" aria-pressed="false"/);
@@ -259,4 +259,19 @@ test('chats show the emoji chosen for their track on the timeline, as groups do'
   assert.match(app, /emoji:trackChosenEmoji\(kindOf\(entry\),entry\.id\),/, 'in the chat list');
   assert.match(app, /emoji:chattable\?trackChosenEmoji\(kind,d\.id\):'',/, 'and the DMs and Rooms sections');
   assert.match(app, /\$\('chatTitle'\)\.textContent = title\(id\) \? `\$\{titleEmoji\?`\$\{titleEmoji\} `:''\}\$\{nameBesideTrackEmoji\(titleKind,id,title\(id\),titleEmoji\)\}`/, 'and before the chat name');
+});
+
+test('a hidden channel is quiet like a muted chat: no unread count, glow, notification or sound', () => {
+  const code = app.slice(app.indexOf('// Muted chats show no unread counter anywhere.'), app.indexOf('function isOutgoingMessage(m){'));
+  const ctx = {localStorage: {getItem: () => null, setItem() {}}, chatPositionKey: id => `pref:${id}`, trackKind: id => id === 7 ? 'dm' : 'channel',
+    hiddenTracks: new Set(['channel:3', 'dm:7']), $: () => null, sidebar() {}, renderChatSide() {}, channel: () => 3, destinationEntries: () => []};
+  vm.createContext(ctx); vm.runInContext(code, ctx);
+  assert.equal(ctx.chatIsQuiet(3), true, 'a hidden channel');
+  assert.equal(ctx.chatIsMuted(3), false, 'without showing as muted');
+  assert.equal(ctx.chatIsQuiet(4), false, 'a channel on show');
+  assert.equal(ctx.chatIsQuiet(7), false, 'a hidden direct message still calls for attention');
+  ctx.setChatMuted(4, true); assert.equal(ctx.chatIsQuiet(4), true, 'a muted channel');
+  assert.match(app, /\n  return !!track&&chatIsQuiet\(track\.id\);\n\}\nfunction glowForArrivals\(/, 'no glow');
+  assert.match(app, /const kind=trackKind\(id\),muted=chatIsQuiet\(id\);/, 'no notification');
+  assert.match(app, /if\(!messageSoundWanted\(key,state\)\)continue;/, 'no sound');
 });
