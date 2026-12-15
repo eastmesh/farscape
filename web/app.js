@@ -1588,7 +1588,9 @@ function syncComposer() {
   const draftValue=drafts[channel()] || '';
   if($('draft').value!==draftValue) {$('draft').value=draftValue;fitDraft();}
   markMessageLength($('draft'),channel(),draftValue);
-  $('draft').disabled = $('composer').querySelector('button').disabled = live && !(radioReady && title(channel()) && c?.onRadio!==false && (c?.kind!=='room' || c.joined));
+  const disabled = live && !(radioReady && title(channel()) && c?.onRadio!==false && (c?.kind!=='room' || c.joined));
+  $('draft').disabled = $('demoMessageSend').disabled = disabled;
+  $('composer').querySelector('.newline-button').disabled = disabled;
   if(live) $('draft').placeholder = c?.onRadio===false ? OFF_RADIO_HINT : 'Type a message…';
   syncMessageZoomReplyHint();
   syncByteNotice();
@@ -2094,12 +2096,32 @@ function groupDenseTimelineItems(items,bubbleWidth) {
   }
   return groups;
 }
+// Track and merged histories are time-sorted. Keep all ties at the left edge and none at the right.
+function timelineLowerBound(messages,time){
+  let low=0,high=messages.length;
+  while(low<high){
+    const mid=Math.floor((low+high)/2);
+    if(messages[mid][1]<time)low=mid+1;
+    else high=mid;
+  }
+  return low;
+}
+function timelineWindow(messages,start,span,bubbleSpan){
+  const first=timelineLowerBound(messages,start-bubbleSpan);
+  const end=timelineLowerBound(messages,start+span);
+  // Only the first bubble still on screen and the first one to the right can cross an edge next.
+  const exit=first<messages.length?messages[first][1]+bubbleSpan:Infinity;
+  const entry=end<messages.length?messages[end][1]-span:Infinity;
+  return {
+    messages:messages.slice(first,end),
+    leadIn:timelineLeadInMessages(messages,start-bubbleSpan,bubbleSpan,500,first),
+    nextBoundary:Math.min(entry,exit)
+  };
+}
 // The off-screen messages, oldest first, in the run of overlapping bubbles that leads into view.
 // A bubble starts a fresh run when it begins at or after the previous one ends (all bubbles are as
 // wide). Capped so a long unbroken run when zoomed far out stays cheap.
-function timelineLeadInMessages(messages,visibleFrom,bubbleSpan,limit=500) {
-  let first=messages.findIndex(m=>m[1]>=visibleFrom);
-  if(first<0)first=messages.length;
+function timelineLeadInMessages(messages,visibleFrom,bubbleSpan,limit=500,first=timelineLowerBound(messages,visibleFrom)) {
   let from=first;
   // Message k joins the run before it unless it starts at least one bubble width after message k-1.
   while(from>0 && from<messages.length && first-from<limit && messages[from][1]-messages[from-1][1]<bubbleSpan)from--;
@@ -2338,17 +2360,8 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
     let {lane,kind,rowHeight,clipInset}=trackRow;
     const laneWidth=laneWidths[rowIndex],mergedGroup=!!trackRow.trackIds,allMessages=timelineRowMessages(trackRow);
     const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
-    if(timedPlayback && laneWidth>0) for(const message of allMessages) {
-      const entry=message[1]-span,exit=message[1]+bubbleWidth/laneWidth*span;
-      if(entry>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,entry);
-      if(exit>=start) nextPlaybackBoundary=Math.min(nextPlaybackBoundary,exit);
-    }
-    const visibleFrom=start-(bubbleWidth/laneWidth)*span;
-    const messages=allMessages.filter(m=>m[1]>=visibleFrom && m[1]<start+span);
-    // Messages stack first-fit from the left, so a bubble's stack depends on the bubbles it overlaps
-    // before it. Lay out from the start of the overlapping run that reaches into view, not from the
-    // view's edge, so bubbles keep their places as earlier ones scroll off.
-    const leadIn=timelineLeadInMessages(allMessages,visibleFrom,(bubbleWidth/laneWidth)*span);
+    const {messages,leadIn,nextBoundary}=timelineWindow(allMessages,start,span,(bubbleWidth/laneWidth)*span);
+    if(timedPlayback && laneWidth>0)nextPlaybackBoundary=Math.min(nextPlaybackBoundary,nextBoundary);
     const placed=[...leadIn.map(message=>({message,leadIn:true})),...messages.map(message=>({message}))].map(item=>{
       const x=(item.message[1]-start)/span*laneWidth;
       const left=x;
@@ -3159,7 +3172,8 @@ $('composer').onsubmit = async e => {
   const draftText=drafts[channel()] || '';
   const text=draftText.trim(); if (!text) return;
   const draft=$('draft');
-  if(!$('draft').disabled) draft.focus({preventScroll:true});
+  if (draft.disabled) return;
+  draft.focus({preventScroll:true});
   if (live) {
     const ch = channel();
     if (!splitMessage(text,messageByteLimit(ch)).length) return;
@@ -4446,6 +4460,7 @@ $('timelineComposeInput').addEventListener('keydown',e=>{if(mentionKeydown(e))re
 // not take focus from the box, or the keyboard would close: mousedown is cancelled, and a tap is handled at touchend,
 // which also cancels the click that would follow. The line break goes in through an input event, like typing one.
 function insertNewline(box){
+  if(box.disabled || box.readOnly)return;
   box.focus();
   box.setRangeText('\n',box.selectionStart,box.selectionEnd,'end');
   box.dispatchEvent(new Event('input',{bubbles:true}));
@@ -5082,8 +5097,7 @@ async function refresh() {
       if (!$('repeat').dataset.edited) $('repeat').checked=!!r.repeat;
       $('clockValue').textContent=r.clock ? new Date(r.clock*1000).toLocaleString() : '';
     }
-    $('composer').querySelector('button').textContent='Send';
-    $('draft').placeholder='Type a message…';
+    if ($('demoMessageSend').textContent!=='Send') $('demoMessageSend').textContent='Send';
     syncByteNotice();
     if (next!==signature) {
       const prior=selected, priorZoom=zoomMessage;

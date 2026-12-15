@@ -35,3 +35,15 @@ test('an emptied stack keeps its height so lower stacks do not move up',()=>{
  assert.match(js,/stackClips\[stack\]\?\.length\?height:\(remembered\[stack\]\|\|0\)/);
  assert.match(js,/Array\.from\(stackClips,clips=>/);
 });
+test('timeline bounds match full scans for ties, gaps, overlapping bubbles and playback edges',()=>{
+ const ctx=layout();
+ const messages=[0,10,10,11,20,20,50,100].map((t,id)=>[0,t,'S','M',id]);
+ for(const start of [-30,0,10,12,15,15.5,20,30,60,105,200]){
+  const span=10,bubbleSpan=5;
+  const result=ctx.timelineWindow(messages,start,span,bubbleSpan);
+  assert.deepEqual(result.messages,messages.filter(m=>m[1]>=start-bubbleSpan && m[1]<start+span));
+  const crossings=messages.flatMap(m=>[m[1]-span,m[1]+bubbleSpan]);
+  assert.equal(result.nextBoundary,Math.min(...crossings.filter(time=>time>=start)));
+ }
+ assert.equal(ctx.timelineWindow([],0,10,5).nextBoundary,Infinity);
+});

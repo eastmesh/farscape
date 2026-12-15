@@ -1,14 +1,17 @@
 /* Farscape's service worker: what lets Farscape be installed as an app (from a page served over HTTPS), and opens it
    when the Farscape service can't be reached. Pages, scripts and pictures always come from Farscape when it answers,
    so an update shows at once; each answer is kept, and the copy kept is used only when Farscape doesn't answer. The
-   page then says Farscape isn't answering and keeps trying. Messages and settings (/api/), and the e-reader pages'
-   checks for news (…/stamp), are never kept here. */
+   page then says Farscape isn't answering and keeps trying. Messages, settings and reader pages
+   are never kept here. */
 'use strict';
-const CACHE='farscape-shell-v1';
+const CACHE='farscape-shell-v2';
 // The page and what it loads, kept at install so the app opens even if it has only been opened once.
 const SHELL=['/','/compat.js','/color-picker.js','/channel-audio.js','/notifications.js','/app.js','/repeater-admin.js','/button-shortcuts.js',
   '/global-search.js','/custom-themes.css','/manifest.webmanifest','/assets/farscape-app-192.png','/assets/farscape-app-512.png',
   '/assets/farscape-icon-black.png','/assets/farscape-icon-white.png','/assets/farscape-wordmark.png'];
+
+// Reader pages contain messages and depend on the query string. Only cache static files.
+const STATIC_PATHS=new Set([...SHELL,'/fonts/Lora-Variable.ttf','/fonts/Ubuntu-Light.ttf']);
 
 self.addEventListener('install',event=>{
   // One file failing to load leaves the rest kept.
@@ -20,7 +23,7 @@ self.addEventListener('activate',event=>{
 
 // Whether a request is one whose answer may be kept: a page or file of Farscape's own, fetched with GET.
 function keepable(request,url){
-  return request.method==='GET' && url.origin===self.location.origin && !url.pathname.startsWith('/api/') && !url.pathname.endsWith('/stamp');
+  return request.method==='GET' && url.origin===self.location.origin && STATIC_PATHS.has(url.pathname);
 }
 self.addEventListener('fetch',event=>{
   const request=event.request,url=new URL(request.url);
@@ -29,7 +32,7 @@ self.addEventListener('fetch',event=>{
     if(response.ok && response.type==='basic'){
       const copy=response.clone();
       // Kept under its path alone: app.js?v=… and the page with ?view=… are the same files.
-      caches.open(CACHE).then(cache=>cache.put(url.pathname,copy)).catch(()=>{});
+      event.waitUntil(caches.open(CACHE).then(cache=>cache.put(url.pathname,copy)).catch(()=>{}));
     }
     return response;
   }).catch(()=>caches.match(url.pathname).then(kept=>kept||(request.mode==='navigate'?caches.match('/'):undefined)).then(kept=>kept||Response.error())));

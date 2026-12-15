@@ -18,14 +18,16 @@ function worker(network){
   const handlers={},store=new Map(),self={location:{origin:'https://farscape.test'},addEventListener:(t,f)=>handlers[t]=f,skipWaiting:()=>{},clients:{claim:()=>{}}};
   const caches={open:async()=>({put:async(k,v)=>store.set(k,v),add:async()=>{}}),match:async k=>store.get(k),keys:async()=>[],delete:async()=>{}};
   vm.runInNewContext(sw,{self,caches,fetch:network,URL,Response:{error:()=>'error'},Request:class{},Promise});
-  const run=async(url,init={})=>{let answer;handlers.fetch({request:{url,method:init.method||'GET',mode:init.mode||'cors'},respondWith:p=>answer=p});return answer?await answer:'passed through';};
-  return {run,store};
+  const pending=[];
+  const run=async(url,init={})=>{let answer;handlers.fetch({request:{url,method:init.method||'GET',mode:init.mode||'cors'},waitUntil:p=>pending.push(p),respondWith:p=>answer=p});return answer?await answer:'passed through';};
+  return {run,store,pending};
 }
 test('pages and files come from Farscape first, and the copy kept is used only when it does not answer',async()=>{
   let up=true;const fresh={ok:true,type:'basic',clone(){return 'copy';}};
-  const {run,store}=worker(async()=>{if(!up)throw TypeError('offline');return fresh;});
+  const {run,store,pending}=worker(async()=>{if(!up)throw TypeError('offline');return fresh;});
   assert.equal(await run('https://farscape.test/app.js?v=2'),fresh);
-  await new Promise(r=>setTimeout(r,0));
+  assert.equal(pending.length,1,'the worker stays alive until the write finishes');
+  await Promise.all(pending);
   assert.equal(store.get('/app.js'),'copy','kept under its path');
   assert.equal(await run('https://farscape.test/api/state'),'passed through','messages are never kept');
   assert.equal(await run('https://farscape.test/eink/stamp'),'passed through');
@@ -35,11 +37,19 @@ test('pages and files come from Farscape first, and the copy kept is used only w
   assert.equal(await run('https://farscape.test/app.js?v=3'),'copy');
   store.set('/','page');
   assert.equal(await run('https://farscape.test/?view=chat',{mode:'navigate'}),'page');
-  assert.equal(await run('https://farscape.test/missing.js'),'error');
+  assert.equal(await run('https://farscape.test/missing.js'),'passed through');
+  assert.equal(await run('https://farscape.test/compat.js'),'error');
 });
 test('Settings → Updates says how to install it',()=>{
   assert.match(html,/<h3 id="appInstallTitle">Install as an app<\/h3><p id="appInstallStatus">/);
   assert.match(html,/<button type="button" id="appInstall" hidden>Install Farscape<\/button>/);
   assert.match(app,/window\.addEventListener\('beforeinstallprompt',e=>\{e\.preventDefault\(\);appInstallPrompt=e;syncAppInstall\(\);\}\);/);
   assert.match(app,/if\(!window\.isSecureContext\)return 'To install Farscape as an app, open it over HTTPS/);
+});
+test('reader pages and replies never enter the offline cache',async()=>{
+  const {run,store}=worker(async()=>{throw Error('offline');});
+  for(const path of ['/lite?c=1','/kindle?c=2','/eink','/eink/reply?id=3']){
+    store.set(path.split('?')[0],'another conversation');
+    assert.equal(await run('https://farscape.test'+path,{mode:'navigate'}),'passed through');
+  }
 });

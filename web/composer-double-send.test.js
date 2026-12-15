@@ -22,3 +22,24 @@ test('after a failed send the kept draft can be sent again',async()=>{
   await h.submit();assert.equal(h.ctx.drafts[0],'hello mesh');assert.equal(h.ctx.$('demoNotice').textContent,'Radio is not ready');
   await h.submit();assert.deepEqual(h.sent,['hello mesh','hello mesh']);assert.equal(h.ctx.drafts[0],'');
 });
+test('an unavailable conversation keeps its draft even on a form submit',async()=>{
+  const h=harness(async()=>{});
+  h.ctx.$('draft').disabled=true;
+  await h.submit();
+  assert.deepEqual(h.sent,[]);
+  assert.equal(h.ctx.drafts[0],'hello mesh');
+});
+test('Send and New line follow the draft as the radio connects and disconnects',()=>{
+  const elements={},newline={};
+  const $=id=>elements[id]??={value:''};
+  $('composer').querySelector=selector=>selector==='.newline-button'?newline:null;
+  const ctx={$,contacts:new Map(),channel:()=>0,title:()=>'Public',drafts:[],live:true,
+    document:{documentElement:{style:{setProperty(){}}}},trackColor(){},markMessageLength(){},
+    syncMessageZoomReplyHint(){},syncByteNotice(){}};
+  vm.runInNewContext(js.slice(js.indexOf('function syncComposer()'),js.indexOf('function selectTrack(')),ctx);
+  for(const ready of [false,true,false]){
+    ctx.radioReady=ready;
+    ctx.syncComposer();
+    for(const control of [$('draft'),$('demoMessageSend'),newline])assert.equal(control.disabled,!ready);
+  }
+});

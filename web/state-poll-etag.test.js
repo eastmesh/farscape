@@ -21,6 +21,7 @@ test('unchanged state is revalidated with its ETag and reused without re-renderi
  const {context,element,notified}=harness(async(url,init)=>{requests.push(init.headers?.['If-None-Match']);return replies.shift();},()=>renders++);
  await context.refresh();await context.refresh();await context.refresh();
  assert.deepEqual(requests,[undefined,'"a-1"','"a-1"']);
+ assert.equal(element('demoMessageSend').textContent,'Send');
  assert.equal(renders,1);assert.equal(context.data.length,1);
  assert.equal(element('connectionDetail').textContent,'Connected');
  assert.equal(notified.length,3);assert.equal(notified[2],notified[0],'notifications still see the current state');

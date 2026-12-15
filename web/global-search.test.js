@@ -7,3 +7,12 @@ test('empty query does not expose all messages; ordering is newest first',()=>{a
 test('refinds a message after a state refresh and handles removal',()=>{const key=search.messageIdentity(messages[0]);const refreshed=messages.map(m=>[...m]);assert.equal(search.resolveMessage(refreshed,key),refreshed[0]);assert.equal(search.resolveMessage(refreshed.slice(1),key),null);});
 test('global shortcut is configurable and conflicts with all scopes',()=>{const shortcuts=require('./button-shortcuts.js');assert.equal(shortcuts.defaults['global:search'],'Ctrl+Space');assert.match(shortcuts.validateShortcut({},'reader:close','Ctrl+Space'),/already assigned/i);assert.equal(shortcuts.validateShortcut({'global:search':'Alt+S'},'reader:close','Ctrl+Space'),'');});
 test('dialog is labelled, available on touch and describes loaded history',()=>{const html=fs.readFileSync(__dirname+'/index.html','utf8');assert.match(html,/id="globalSearchButton"/);assert.match(html,/id="globalSearchDialog"/);assert.match(html,/latest 250 messages in each conversation/);});
+test('search looks up each conversation at most once and only when needed',()=>{
+  const calls=[];
+  const lookup=id=>{calls.push(id);return title(id);};
+  for(const field of ['content','sender'])search.matchMessages(messages,'hello',field,lookup);
+  assert.deepEqual(calls,[]);
+  assert.deepEqual(search.matchMessages(messages,'ridge','all',lookup),[messages[2],messages[0]]);
+  assert.deepEqual(calls,[1,2]);
+  assert.deepEqual(search.matchMessages(messages,'ridge','channel',()=>''),[],'titles can change between searches');
+});

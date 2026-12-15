@@ -3,9 +3,15 @@
   'use strict';
   function matchMessages(messages,query,field,titleFor){
     const term=String(query||'').trim().toLocaleLowerCase();if(!term)return [];
+    const includes=value=>String(value||'').toLocaleLowerCase().includes(term);
+    const all=field==='all',channelMatches=new Map();
     return messages.filter(m=>{
-      const values={channel:titleFor(m[0])||'',sender:m[2]||'',content:m[3]||''};
-      return (field==='all'?Object.values(values):[values[field]||'']).some(value=>String(value).toLocaleLowerCase().includes(term));
+      if(all || field==='channel'){
+        if(!channelMatches.has(m[0]))channelMatches.set(m[0],includes(titleFor(m[0])));
+        if(channelMatches.get(m[0]))return true;
+      }
+      return ((all || field==='sender') && includes(m[2])) ||
+             ((all || field==='content') && includes(m[3]));
     }).sort((a,b)=>b[1]-a[1] || (b[4]??0)-(a[4]??0));
   }
   function messageIdentity(m){return {channel:m[0],id:m[4],time:m[1],sender:m[2],text:m[3]};}
@@ -38,6 +44,7 @@
     results.append(fragment);
   }
   function schedule(){clearTimeout(timer);timer=setTimeout(render,80);}
+  dialog.addEventListener('close',()=>{clearTimeout(timer);timer=0;});
   input.addEventListener('input',schedule);field.addEventListener('change',render);
   document.getElementById('globalSearchClose').addEventListener('click',()=>dialog.close());
   window.openGlobalSearch=()=>{if(dialog.open){input.focus();return;}if(document.querySelector('dialog[open]'))return;render();dialog.showModal();input.focus();};
