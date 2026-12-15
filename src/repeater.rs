@@ -393,6 +393,8 @@ pub struct Admin {
     pub advanced_read: bool,
     /// An admin password the repeater just took, until whoever keeps the saved password has updated it.
     pub new_password: Option<String>,
+    /// The login under way is for an automatic reading: it is not announced, and reads nothing else.
+    pub quiet: bool,
 }
 
 /// How long to wait for a repeater's answer, from the companion's estimate of the round trip.
@@ -603,6 +605,159 @@ impl Admin {
     }
 }
 
+// ---------------------------------------------------------------- automatic readings
+
+/// How many readings are kept for each repeater: about five months at one every eight hours.
+pub const KEPT_SAMPLES: usize = 500;
+/// How often a repeater can be read by itself, in hours.
+pub const WATCH_HOURS: &[u32] = &[1, 2, 4, 8, 12, 24];
+/// A reading that failed is tried again after this long, or the interval if that is shorter.
+const RETRY_SECS: u64 = 30 * 60;
+/// Sensor readings that arrive this soon after a status belong with it.
+const SAME_READING_SECS: u64 = 5 * 60;
+
+/// One reading of a repeater: its status and its sensors, either of which may be missing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sample {
+    pub at: u64,
+    pub status: Option<Status>,
+    pub sensors: Vec<(String, String)>,
+}
+
+/// A repeater Farscape reads by itself every so often, and the readings kept from it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Watch {
+    /// How often, in hours; 0 when reading by itself is off (the readings are kept).
+    pub every_hours: u32,
+    pub samples: VecDeque<Sample>,
+    /// When it was last read by itself (Unix seconds), whether or not it answered.
+    pub last_try: u64,
+    /// Why the last automatic reading failed.
+    pub last_error: Option<String>,
+    /// A reading is under way.
+    pub collecting: bool,
+    /// Asked to read it now, without waiting for its time.
+    pub read_now: bool,
+    /// Its status came while a reading was under way.
+    pub answered: bool,
+}
+
+impl Watch {
+    /// When it is next read by itself, if it is.
+    pub fn next(&self) -> Option<u64> {
+        if self.every_hours == 0 {
+            return None;
+        }
+        if self.read_now {
+            return Some(0);
+        }
+        let every = u64::from(self.every_hours) * 3600;
+        let last = self.last_try.max(self.samples.back().map_or(0, |s| s.at));
+        if last == 0 {
+            return Some(0);
+        }
+        Some(last + if self.last_error.is_some() { every.min(RETRY_SECS) } else { every })
+    }
+
+    pub fn due(&self, now: u64) -> bool {
+        !self.collecting && self.next().is_some_and(|next| now >= next)
+    }
+
+    fn push(&mut self, sample: Sample) {
+        self.samples.push_back(sample);
+        while self.samples.len() > KEPT_SAMPLES {
+            self.samples.pop_front();
+        }
+    }
+
+    /// The newest reading, if it was taken within a few minutes of `at` and lacks what `missing` says.
+    fn recent(&mut self, at: u64, missing: impl Fn(&Sample) -> bool) -> Option<&mut Sample> {
+        self.samples.back_mut().filter(|s| at.saturating_sub(s.at) <= SAME_READING_SECS && missing(s))
+    }
+
+    pub fn record_status(&mut self, at: u64, status: Status) {
+        self.answered |= self.collecting;
+        match self.recent(at, |s| s.status.is_none()) {
+            Some(sample) => sample.status = Some(status),
+            None => self.push(Sample { at, status: Some(status), sensors: Vec::new() }),
+        }
+    }
+
+    pub fn record_sensors(&mut self, at: u64, sensors: Vec<(String, String)>) {
+        match self.recent(at, |s| s.sensors.is_empty()) {
+            Some(sample) => sample.sensors = sensors,
+            None => self.push(Sample { at, status: None, sensors }),
+        }
+    }
+}
+
+/// A status as the page and the saved readings have it.
+pub fn status_json(s: &Status) -> serde_json::Value {
+    serde_json::json!({"batteryMv":s.battery_mv,"txQueue":s.tx_queue,"noiseFloor":s.noise_floor,"lastRssi":s.last_rssi,
+        "received":s.packets_received,"sent":s.packets_sent,"txAirtime":s.tx_airtime_s,"uptime":s.uptime_s,"sentFlood":s.sent_flood,"sentDirect":s.sent_direct,
+        "receivedFlood":s.received_flood,"receivedDirect":s.received_direct,"errorEvents":s.error_events,"lastSnr":s.last_snr,"directDuplicates":s.direct_duplicates,
+        "floodDuplicates":s.flood_duplicates,"rxAirtime":s.rx_airtime_s,"receiveErrors":s.receive_errors})
+}
+
+fn status_from_json(v: &serde_json::Value) -> Option<Status> {
+    let u32_of = |k: &str| v[k].as_u64().and_then(|n| u32::try_from(n).ok());
+    let u16_of = |k: &str| v[k].as_u64().and_then(|n| u16::try_from(n).ok());
+    let i16_of = |k: &str| v[k].as_i64().and_then(|n| i16::try_from(n).ok());
+    Some(Status {
+        battery_mv: u16_of("batteryMv")?,
+        tx_queue: u16_of("txQueue").unwrap_or(0),
+        noise_floor: i16_of("noiseFloor")?,
+        last_rssi: i16_of("lastRssi")?,
+        packets_received: u32_of("received")?,
+        packets_sent: u32_of("sent")?,
+        tx_airtime_s: u32_of("txAirtime").unwrap_or(0),
+        uptime_s: u32_of("uptime")?,
+        sent_flood: u32_of("sentFlood").unwrap_or(0),
+        sent_direct: u32_of("sentDirect").unwrap_or(0),
+        received_flood: u32_of("receivedFlood").unwrap_or(0),
+        received_direct: u32_of("receivedDirect").unwrap_or(0),
+        error_events: u16_of("errorEvents"),
+        last_snr: v["lastSnr"].as_f64().map(|n| n as f32),
+        direct_duplicates: u16_of("directDuplicates"),
+        flood_duplicates: u16_of("floodDuplicates"),
+        rx_airtime_s: u32_of("rxAirtime"),
+        receive_errors: u32_of("receiveErrors"),
+    })
+}
+
+pub fn sample_json(s: &Sample) -> serde_json::Value {
+    serde_json::json!({"at":s.at,"status":s.status.as_ref().map(status_json),"sensors":s.sensors.iter().map(|(k, v)| [k, v]).collect::<Vec<_>>()})
+}
+
+fn sample_from_json(v: &serde_json::Value) -> Option<Sample> {
+    let sensors = v["sensors"].as_array().map_or_else(Vec::new, |list| {
+        list.iter().filter_map(|pair| Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string()))).collect()
+    });
+    Some(Sample { at: v["at"].as_u64()?, status: (!v["status"].is_null()).then(|| status_from_json(&v["status"])).flatten(), sensors })
+}
+
+/// Every watched repeater by its key, as saved in the data folder.
+pub fn watches_json(watches: &BTreeMap<[u8; 32], Watch>) -> serde_json::Value {
+    let map: serde_json::Map<String, serde_json::Value> = watches.iter().map(|(pk, w)| {
+        (crate::util::hex(pk), serde_json::json!({"every":w.every_hours,"lastTry":w.last_try,"error":w.last_error,"samples":w.samples.iter().map(sample_json).collect::<Vec<_>>()}))
+    }).collect();
+    serde_json::Value::Object(map)
+}
+
+pub fn watches_from_json(v: &serde_json::Value) -> BTreeMap<[u8; 32], Watch> {
+    let Some(map) = v.as_object() else { return BTreeMap::new() };
+    map.iter().filter_map(|(key, w)| {
+        let pk = <[u8; 32]>::try_from(crate::util::unhex(key)?).ok()?;
+        let every_hours = w["every"].as_u64().and_then(|h| u32::try_from(h).ok()).filter(|h| *h == 0 || WATCH_HOURS.contains(h)).unwrap_or(0);
+        let mut samples: VecDeque<Sample> = w["samples"].as_array().map_or_else(VecDeque::new, |list| list.iter().filter_map(sample_from_json).collect());
+        while samples.len() > KEPT_SAMPLES {
+            samples.pop_front();
+        }
+        let watch = Watch { every_hours, samples, last_try: w["lastTry"].as_u64().unwrap_or(0), last_error: w["error"].as_str().map(str::to_string), collecting: false, read_now: false, answered: false };
+        Some((pk, watch))
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -799,5 +954,58 @@ mod tests {
         assert_eq!((admin.pending().count(), admin.asking.len()), (0, 0));
         assert_eq!(admin.console.back().unwrap().text, "Disconnected: 2 commands not sent");
         assert_eq!(admin.reply("> late", 3), None, "a late answer is shown but explains nothing");
+    }
+
+    #[test]
+    fn a_watched_repeater_is_due_at_its_interval_and_sooner_after_a_failure() {
+        let mut w = Watch { every_hours: 8, ..Watch::default() };
+        assert_eq!(w.next(), Some(0), "read at once when first turned on");
+        w.last_try = 1_000;
+        assert_eq!(w.next(), Some(1_000 + 8 * 3600));
+        assert!(!w.due(1_000 + 8 * 3600 - 1) && w.due(1_000 + 8 * 3600));
+        w.last_error = Some("No answer".into());
+        assert_eq!(w.next(), Some(1_000 + 30 * 60), "a failed reading is tried again sooner");
+        w.collecting = true;
+        assert!(!w.due(u64::MAX), "not while a reading is under way");
+        w.collecting = false;
+        w.read_now = true;
+        assert_eq!(w.next(), Some(0), "asked to read it now");
+        w.every_hours = 0;
+        assert_eq!(w.next(), None, "off");
+        // A reading taken by hand counts too.
+        let mut w = Watch { every_hours: 1, last_try: 100, ..Watch::default() };
+        w.record_status(5_000, read_status(&stats()).unwrap());
+        assert_eq!(w.next(), Some(5_000 + 3600));
+    }
+
+    #[test]
+    fn sensors_join_the_status_read_just_before_them_and_old_readings_are_dropped() {
+        let mut w = Watch::default();
+        let status = read_status(&stats()).unwrap();
+        w.record_status(1_000, status.clone());
+        w.record_sensors(1_030, vec![("Voltage".into(), "4.10 V".into())]);
+        assert_eq!(w.samples.len(), 1);
+        assert_eq!(w.samples[0].sensors.len(), 1);
+        w.record_sensors(2_000, vec![("Voltage".into(), "4.00 V".into())]);
+        assert_eq!((w.samples.len(), w.samples[1].status.is_none()), (2, true), "too late to belong with it");
+        for i in 0..KEPT_SAMPLES as u64 {
+            w.record_status(10_000 + i * 1_000, status.clone());
+        }
+        assert_eq!(w.samples.len(), KEPT_SAMPLES);
+        assert_eq!(w.samples[0].at, 10_000);
+    }
+
+    #[test]
+    fn watches_are_saved_and_read_back() {
+        let mut watches = BTreeMap::new();
+        let mut w = Watch { every_hours: 4, last_try: 77, last_error: Some("No answer from Hill".into()), ..Watch::default() };
+        w.record_status(70, read_status(&stats()).unwrap());
+        w.record_sensors(71, vec![("Temperature".into(), "21.5 °C".into())]);
+        watches.insert([7u8; 32], w.clone());
+        watches.insert([8u8; 32], Watch { every_hours: 5, ..Watch::default() });
+        let back = watches_from_json(&serde_json::from_str(&watches_json(&watches).to_string()).unwrap());
+        assert_eq!(back[&[7u8; 32]], w);
+        assert_eq!(back[&[8u8; 32]].every_hours, 0, "an interval not offered is turned off");
+        assert!(watches_from_json(&serde_json::json!([1, 2])).is_empty());
     }
 }

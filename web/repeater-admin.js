@@ -70,7 +70,41 @@
     return {at:next,text:next<0?'':history[history.length-1-next]};
   }
 
-  if(typeof module!=='undefined' && module.exports)module.exports={batteryPercent,batteryText,duration,clockDifference,ownerInfoText,splitRadio,radioValue,radioText,sameSetting,settingChanges,settingPending,historyStep};
+  // Automatic readings, as charts: each a list of [time, value]. Packets an hour come from the change in its counters
+  // between two readings, while it stayed up (a restart resets them).
+  function readingSeries(samples){
+    const out={battery:[],noise:[],snr:[],packets:[]};let last=null;
+    for(const sample of samples||[]){
+      const s=sample.status;if(!s)continue;
+      if(s.batteryMv>0)out.battery.push([sample.at,s.batteryMv/1000]);
+      out.noise.push([sample.at,s.noiseFloor]);
+      if(s.lastSnr!=null)out.snr.push([sample.at,s.lastSnr]);
+      if(last && s.uptime>last.s.uptime && s.received>=last.s.received){
+        const hours=(s.uptime-last.s.uptime)/3600;
+        if(hours>0)out.packets.push([sample.at,(s.received-last.s.received)/hours]);
+      }
+      last={s};
+    }
+    return out;
+  }
+  // The readings as a spreadsheet: one row each, its sensors in the last column.
+  function readingsCsv(samples){
+    const cell=v=>v==null?'':/[",\n]/.test(String(v))?`"${String(v).replace(/"/g,'""')}"`:String(v);
+    const head=['Time (UTC)','Battery (V)','Noise floor (dBm)','Last RSSI (dBm)','Last SNR (dB)','Received','Sent','Up for (s)','Time transmitting (s)','Sensors'];
+    const rows=(samples||[]).map(({at,status:s,sensors})=>[new Date(at*1000).toISOString(),s?(s.batteryMv/1000).toFixed(3):null,s?.noiseFloor,s?.lastRssi,s?.lastSnr,s?.received,s?.sent,s?.uptime,s?.txAirtime,
+      (sensors||[]).map(([k,v])=>`${k}: ${v}`).join('; ')]);
+    return [head,...rows].map(r=>r.map(cell).join(',')).join('\r\n')+'\r\n';
+  }
+  // What the automatic readings are doing, in a line. `now` and the times are Unix seconds.
+  function watchSummary(watch,now){
+    if(!watch?.every)return 'Off. Readings already taken are kept.';
+    if(watch.collecting)return 'Reading it now…';
+    const when=t=>{const d=Math.round((t-now)/60);return d<=1?'in a minute or so':d<90?`in about ${d} min`:`in about ${Math.round(d/60)} h`;};
+    const next=watch.next==null?'':watch.next<=now?'Next reading as soon as the radio is free.':`Next reading ${when(watch.next)}.`;
+    return watch.error?`The last try failed: ${watch.error}. ${next}`:next;
+  }
+
+  if(typeof module!=='undefined' && module.exports)module.exports={batteryPercent,batteryText,duration,clockDifference,ownerInfoText,splitRadio,radioValue,radioText,sameSetting,settingChanges,settingPending,historyStep,readingSeries,readingsCsv,watchSummary};
   if(typeof document==='undefined')return;
 
   // ------------------------------------------------------------ the panel
@@ -118,6 +152,9 @@
   let key=null,device=null,data=null,error='',phase='',tab='overview',loading=false,timer=0;
   // Set up afresh for each repeater opened.
   let refs={},shown={},dirty=new Set(),saving=new Set(),autoLogin=new Set(),autoAsked=new Set(),history=[],historyAt=-1,status='';
+  // The automatic readings kept for the open repeater, and which of them they are (count and newest time).
+  let readings=[],readingsFor='',readingsLoading=false;
+  const WATCH_HOURS=[1,2,4,8,12,24];
 
   function h(tag,props,...children){
     const el=document.createElement(tag);
@@ -165,7 +202,7 @@
     if(key!==d.key){
       key=d.key;data=null;error='';tab='overview';refs={};shown={};phase='';
       autoLogin.delete(d.key);
-      dirty=new Set();saving=new Set();autoAsked=new Set();history=[];historyAt=-1;status='';
+      dirty=new Set();saving=new Set();autoAsked=new Set();history=[];historyAt=-1;status='';readings=[];readingsFor='';
     }
     device=d;
     panel.hidden=false;
@@ -366,7 +403,7 @@
     refs.statusCard=h('section',{class:'repeater-card'});
     refs.sensorCard=h('section',{class:'repeater-card'});
     refs.aboutCard=h('section',{class:'repeater-card'});
-    p.append(refs.statusCard,refs.sensorCard,refs.aboutCard);
+    p.append(refs.statusCard,refs.sensorCard,buildWatch(),refs.aboutCard);
     if(phase==='admin'){
       refs.clockCard=h('section',{class:'repeater-card'});
       const actions=h('section',{class:'repeater-card'},h('h2',{text:'Actions'}),
@@ -405,6 +442,7 @@
       readLine('telemetry',t,'Read them to see its voltage, temperature and any sensors fitted.'),
       h('div',{class:'repeater-actions'},button('Read sensors',e=>ask('telemetry',e.currentTarget),{disabled:asking('telemetry')})),
     ]);
+    updateWatch();
     const o=data.owner,ver=data.settings?.ver?.value;
     fill('about',refs.aboutCard,JSON.stringify([o,ver,asking('owner'),failed('owner')]),()=>[
       h('h2',{text:'About'}),
@@ -424,6 +462,110 @@
           button('Read clock',e=>command('clock',e.currentTarget))),
       ]);
     }
+  }
+
+  // ---------------- automatic readings
+
+  function buildWatch(){
+    refs.watchEvery=h('select',{id:'repeaterWatchEvery',onchange:e=>run('repeater-watch',{every:Number(e.target.value)},{busy:e.target,done:Number(e.target.value)?'Farscape will read it by itself.':'Automatic readings are off.'})},
+      h('option',{value:'0',text:'Off'}),WATCH_HOURS.map(n=>h('option',{value:String(n),text:n===1?'Every hour':`Every ${n} hours`})));
+    refs.watchNote=h('p',{class:'muted',role:'status'});
+    refs.watchPassword=h('p',{class:'muted',hidden:true,text:'No password is saved for it, so the readings work only while it still remembers this companion’s last login. Log in with Remember it ticked to keep them coming.'});
+    refs.watchNow=button('Read now',e=>run('repeater-watch',{now:true},{busy:e.currentTarget,done:'It will be read as soon as the radio is free.'}));
+    refs.watchCsv=button('Download as CSV',downloadReadings);
+    refs.watchForget=button('Delete readings…',async e=>{
+      const target=e.currentTarget,name=data?.name||'this repeater';
+      const ok=typeof confirmRemoval==='function'?await confirmRemoval({title:`Delete the readings of ${name}?`,text:'Every reading kept for it is deleted from Farscape, and automatic readings stop.',action:'Delete readings'}):confirm('Delete the readings?');
+      if(ok)run('repeater-watch',{forget:true},{busy:target,done:'Readings deleted.'});
+    });
+    refs.watchCharts=h('div',{class:'repeater-charts'});
+    refs.watchTable=h('div',{});
+    return h('section',{class:'repeater-card repeater-watch'},h('h2',{text:'Automatic readings'}),
+      h('label',{class:'repeater-field',for:'repeaterWatchEvery'},h('span',{text:'Read its status and sensors by itself'}),refs.watchEvery),
+      h('p',{class:'repeater-intro',text:'Farscape keeps reading it while this page is closed, logging in with its saved password, and keeps the latest 500 readings.'}),
+      refs.watchNote,refs.watchPassword,refs.watchCharts,refs.watchTable,
+      h('div',{class:'repeater-actions'},refs.watchNow,refs.watchCsv,refs.watchForget));
+  }
+  function updateWatch(){
+    if(!refs.watchEvery)return;
+    const w=data.watch,every=String(w?.every||0);
+    if(refs.watchEvery.value!==every && document.activeElement!==refs.watchEvery)refs.watchEvery.value=every;
+    const note=watchSummary(w,Math.floor(Date.now()/1000));
+    if(refs.watchNote.textContent!==note)refs.watchNote.textContent=note;
+    refs.watchNote.classList.toggle('error',!!w?.error);
+    refs.watchPassword.hidden=!w?.every || !!data.login.remembered;
+    refs.watchNow.disabled=!w?.every || !!w.collecting;
+    refs.watchCsv.disabled=refs.watchForget.disabled=!w?.count;
+    // The readings themselves are fetched only when there are new ones.
+    const which=w?.count?`${key}|${w.count}|${w.newest}`:'';
+    if(which!==readingsFor && !readingsLoading){
+      if(!which){readings=[];readingsFor='';}
+      else loadReadings(which);
+    }
+    fill('watchCharts',refs.watchCharts,`${readingsFor}|${readings.length}`,drawCharts);
+    fill('watchTable',refs.watchTable,`${readingsFor}|${readings.length}`,drawReadingsTable);
+  }
+  async function loadReadings(which){
+    readingsLoading=true;const asked=key;
+    try{
+      const response=await fetch(`/api/repeater-history?key=${encodeURIComponent(asked)}`,{cache:'no-store'});
+      const body=await response.json();
+      if(asked===key && response.ok){readings=Array.isArray(body.samples)?body.samples:[];readingsFor=which;}
+    }catch{}
+    finally{readingsLoading=false;}
+    if(asked===key && data)updateWatch();
+  }
+  const when=t=>new Date(t*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+  // One small line chart for each measure, never two on one axis. Each point says its value and time on hover or tap.
+  function chart(title,points,unit,decimals){
+    if(points.length<1)return null;
+    const W=320,H=90,P=6,values=points.map(p=>p[1]),times=points.map(p=>p[0]);
+    let lo=Math.min(...values),hi=Math.max(...values);if(hi-lo<1e-9){lo-=1;hi+=1;}
+    const t0=times[0],t1=times[times.length-1],x=t=>t1>t0?P+(t-t0)/(t1-t0)*(W-2*P):W/2,y=v=>P+(hi-v)/(hi-lo)*(H-2*P);
+    const ns='http://www.w3.org/2000/svg',el=(tag,attrs)=>{const e=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);return e;};
+    const fmt=v=>`${v.toFixed(decimals)} ${unit}`;
+    const svg=el('svg',{viewBox:`0 0 ${W} ${H}`,class:'repeater-chart',role:'img','aria-label':`${title}: ${points.length} readings, from ${fmt(Math.min(...values))} to ${fmt(Math.max(...values))}`});
+    svg.append(el('line',{x1:P,x2:W-P,y1:H-P,y2:H-P,class:'repeater-chart-base'}));
+    if(points.length>1)svg.append(el('polyline',{points:points.map(([t,v])=>`${x(t).toFixed(1)},${y(v).toFixed(1)}`).join(' '),class:'repeater-chart-line'}));
+    for(const [t,v] of points){
+      const g=el('g',{class:'repeater-chart-point','data-reading':`${fmt(v)} · ${when(t)}`});
+      const tip=el('title',{});tip.textContent=`${fmt(v)} · ${when(t)}`;
+      g.append(tip,el('circle',{cx:x(t).toFixed(1),cy:y(v).toFixed(1),r:3,class:'repeater-chart-dot'}),el('circle',{cx:x(t).toFixed(1),cy:y(v).toFixed(1),r:9,class:'repeater-chart-hit'}));
+      svg.append(g);
+    }
+    const latest=`${fmt(values[values.length-1])} now`,range=` · ${fmt(Math.min(...values))} to ${fmt(Math.max(...values))}`;
+    const readout=h('span',{text:latest}),rest=h('span',{class:'muted',text:range});
+    // The point under the mouse or finger shows in the caption: a touch screen shows no title tooltips.
+    const show=e=>{const g=e.target.closest?.('.repeater-chart-point');if(!g)return;readout.textContent=g.dataset.reading;rest.hidden=true;svg.querySelector('.active')?.classList.remove('active');g.classList.add('active');};
+    const reset=()=>{readout.textContent=latest;rest.hidden=false;svg.querySelector('.active')?.classList.remove('active');};
+    svg.addEventListener('pointerover',show);svg.addEventListener('pointerdown',show);svg.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')reset();});
+    return h('figure',{class:'repeater-chart-figure'},
+      h('figcaption',{},h('strong',{text:title}),' ',readout,rest),
+      svg,h('div',{class:'repeater-chart-span muted'},h('span',{text:when(t0)}),h('span',{text:when(t1)})));
+  }
+  function drawCharts(){
+    if(!readings.length)return data.watch?.every?h('p',{class:'muted',text:'No readings yet.'}):null;
+    const series=readingSeries(readings);
+    const charts=[chart('Battery',series.battery,'V',2),chart('Noise floor',series.noise,'dBm',0),chart('Last packet SNR',series.snr,'dB',1),chart('Packets received',series.packets,'an hour',0)].filter(Boolean);
+    return charts.length?charts:h('p',{class:'muted',text:'Its readings have no status to chart yet.'});
+  }
+  // The same readings as a table, newest first.
+  function drawReadingsTable(){
+    if(!readings.length)return null;
+    const rows=readings.slice().reverse().slice(0,100).map(({at:t,status:s,sensors})=>h('tr',{},
+      h('td',{text:when(t)}),h('td',{text:s?batteryText(s.batteryMv):''}),h('td',{text:s?`${s.noiseFloor} dBm`:''}),h('td',{text:s?.lastSnr!=null?`${s.lastSnr} dB`:''}),
+      h('td',{text:s?`${s.received} / ${s.sent}`:''}),h('td',{text:(sensors||[]).map(([k,v])=>`${k} ${v}`).join(', ')})));
+    return h('details',{},h('summary',{text:`Show the readings as a table (${readings.length})`}),
+      h('div',{class:'repeater-table-wrap'},h('table',{class:'repeater-table'},
+        h('thead',{},h('tr',{},['Time','Battery','Noise floor','SNR','Received / sent','Sensors'].map(t=>h('th',{text:t,scope:'col'})))),h('tbody',{},rows))),
+      readings.length>100?h('p',{class:'muted',text:'The newest 100 are shown. Download as CSV for them all.'}):null);
+  }
+  function downloadReadings(){
+    if(!readings.length)return;
+    const name=(data?.name||key.slice(0,8)).replace(/[^\w.-]+/g,'_');
+    const url=URL.createObjectURL(new Blob([readingsCsv(readings)],{type:'text/csv'}));
+    const a=h('a',{href:url,download:`${name}-readings.csv`});document.body.append(a);a.click();a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
 
   // ---------------- setup

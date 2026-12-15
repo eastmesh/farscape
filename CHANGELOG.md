@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-15
 
+- **Automatic repeater readings:** a repeater's Overview can read its status and sensors by itself every 1 to 24 hours, even with no page open, logging in with its saved password. Farscape keeps the latest 500 readings and charts battery, noise floor, SNR and packets an hour; download them as CSV or show them as a table.
 - **Share contacts:** hold (or right-click) a companion or room in Chat's list and choose **Share contact**, or press **Share** beside a contact in Settings → Contacts, where **Share this companion…** shares your own. Copy the share code or the `meshcore://` link, send it through the device's share sheet, or put the code in the open chat's message box: Farscape and other MeshCore apps offer to add the contact from it.
 - **B** closes the big bubble again, as well as opening it.
 - The packet ruler on the large bubble is now just a bar with a tick every 10 bytes and the margin marker, without the byte counts.

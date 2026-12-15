@@ -9,10 +9,10 @@ use crate::radio::session::{ContactList, Event, Session};
 use crate::radio::transport::Target;
 use crate::radio::protocol::SendScope;
 use crate::radio::{kind, telemetry, text, Contact, DeviceInfo, Push, Reply, Request, SelfInfo};
-use crate::repeater::{self, Admin, Ask};
+use crate::repeater::{self, Admin, Ask, Watch};
 use crate::store::{Settings, Store};
 use crate::util::{self, hex, now};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -185,6 +185,10 @@ pub struct App {
     pub remotes: HashMap<[u8; 32], Remote>,
     /// Repeaters being looked after: what each said, and the console commands on their way.
     pub admins: HashMap<[u8; 32], Admin>,
+    /// Repeaters read by themselves every so often, with the readings kept from them. The web service loads and saves
+    /// these (`watches_dirty` says they changed) and gives the passwords to log in with.
+    pub watches: BTreeMap<[u8; 32], Watch>,
+    pub watches_dirty: bool,
     remote_wait: Option<RemoteWait>,
     store: Option<Store>,
     next_id: u64,
@@ -293,6 +297,8 @@ impl App {
             chats: HashMap::new(),
             remotes: HashMap::new(),
             admins: HashMap::new(),
+            watches: BTreeMap::new(),
+            watches_dirty: false,
             remote_wait: None,
             store: None,
             next_id: 1,
@@ -490,6 +496,7 @@ impl App {
             }
         }
         self.tend_repeaters(instant);
+        self.tend_watches();
         if self.connected() && self.last_poll.elapsed() > Duration::from_secs(60) {
             self.last_poll = Instant::now();
             self.ask(Request::GetBattery, Purpose::Plain);
@@ -884,7 +891,10 @@ impl App {
                     remote.login_error = None;
                     remote.busy = None;
                     let name = self.name_of(&pk);
-                    self.toast(format!("Logged in to {name}{}", if admin { " (admin)" } else { "" }));
+                    // A login for an automatic reading goes unannounced.
+                    if !self.admins.get(&pk).is_some_and(|a| a.quiet) {
+                        self.toast(format!("Logged in to {name}{}", if admin { " (admin)" } else { "" }));
+                    }
                     if self.contact(&pk).is_some_and(|c| c.kind == kind::REPEATER) {
                         self.repeater_logged_in(pk, admin);
                     }
@@ -903,7 +913,10 @@ impl App {
                         "Room server rejected login. Check the room password.".into()
                     });
                     remote.busy = None;
-                    self.toast("Login failed – wrong password?".into());
+                    let quiet = self.admins.get_mut(&pk).map(|a| std::mem::take(&mut a.quiet)).unwrap_or(false);
+                    if !quiet {
+                        self.toast("Login failed – wrong password?".into());
+                    }
                 }
             }
             Push::StatusResponse { prefix, data } => match self.remote_wait.take() {
@@ -911,8 +924,12 @@ impl App {
                     let admin = self.admin(w.pk);
                     match repeater::read_status(&data) {
                         Some(status) => {
-                            admin.status = Some((now(), status));
+                            admin.status = Some((now(), status.clone()));
                             admin.answered(Ask::Status);
+                            if let Some(watch) = self.watches.get_mut(&w.pk) {
+                                watch.record_status(now(), status);
+                                self.watches_dirty = true;
+                            }
                         }
                         None => admin.ask_failed(Ask::Status, "The repeater's answer could not be read".into()),
                     }
@@ -926,9 +943,14 @@ impl App {
             Push::Heard { snr, packet } => self.match_repeat(&packet, snr),
             Push::Telemetry { prefix, data } => match self.remote_wait.take() {
                 Some(w) if w.ask == Ask::Telemetry && w.pk.starts_with(&prefix) => {
+                    let readings = telemetry::readings(&data);
                     let admin = self.admin(w.pk);
-                    admin.telemetry = Some((now(), telemetry::readings(&data)));
+                    admin.telemetry = Some((now(), readings.clone()));
                     admin.answered(Ask::Telemetry);
+                    if let Some(watch) = self.watches.get_mut(&w.pk) {
+                        watch.record_sensors(now(), readings);
+                        self.watches_dirty = true;
+                    }
                 }
                 // Readings nobody asked for.
                 other => self.remote_wait = other,
@@ -1345,8 +1367,10 @@ impl App {
         if !admin {
             state.default_password = false;
         }
+        // A login for an automatic reading only reads its status and sensors, which `start_watch` asked for.
+        let quiet = std::mem::take(&mut state.quiet);
         self.repeater_ask(pk, Ask::Status);
-        if admin {
+        if admin && !quiet {
             for command in repeater::read_commands(false) {
                 self.admin(pk).command(&command);
             }
@@ -1432,6 +1456,89 @@ impl App {
             admin.command(command);
         }
         Ok(commands.len())
+    }
+
+    // ------------------------------------------------------------ automatic repeater readings
+
+    /// Read a repeater by itself every `every_hours` (0 stops it; its readings are kept until `forget_watch`).
+    pub fn set_watch(&mut self, pk: [u8; 32], every_hours: u32) -> Result<(), &'static str> {
+        if every_hours != 0 && !repeater::WATCH_HOURS.contains(&every_hours) {
+            return Err("Choose how often to read it");
+        }
+        let watch = self.watches.entry(pk).or_default();
+        watch.every_hours = every_hours;
+        if every_hours == 0 {
+            watch.collecting = false;
+        }
+        self.watches_dirty = true;
+        Ok(())
+    }
+
+    /// Stop reading a repeater by itself and drop its readings.
+    pub fn forget_watch(&mut self, pk: &[u8; 32]) {
+        if self.watches.remove(pk).is_some() {
+            self.watches_dirty = true;
+        }
+    }
+
+    /// Read a watched repeater as soon as the radio is free.
+    pub fn watch_now(&mut self, pk: &[u8; 32]) -> Result<(), &'static str> {
+        let watch = self.watches.get_mut(pk).filter(|w| w.every_hours > 0).ok_or("Turn on automatic readings first")?;
+        watch.read_now = true;
+        Ok(())
+    }
+
+    /// The watched repeater to read next, if one is due and the radio is free: nothing else is being asked of a
+    /// repeater and the messages waiting on the radio have been fetched. The web service then calls `start_watch`.
+    pub fn due_watch(&self) -> Option<[u8; 32]> {
+        if !self.connected() || !self.channel_sync_ready() || self.syncing || self.remote_wait.is_some() || self.session.busy()
+            || self.watches.values().any(|w| w.collecting) || self.admins.values().any(|a| !a.asking.is_empty() || a.waiting())
+            || self.remotes.values().any(|r| r.busy.is_some())
+        {
+            return None;
+        }
+        let at = now();
+        self.watches.iter().find(|(pk, w)| w.due(at) && self.contact(pk).is_some_and(|c| c.kind == kind::REPEATER)).map(|(pk, _)| *pk)
+    }
+
+    /// Read a watched repeater's status and sensors, logging in first with `password` when this companion isn't
+    /// logged in to it yet. Without a password the requests go anyway: a repeater keeps those who logged in before.
+    pub fn start_watch(&mut self, pk: [u8; 32], password: Option<&str>) {
+        let Some(watch) = self.watches.get_mut(&pk) else { return };
+        watch.collecting = true;
+        watch.read_now = false;
+        watch.answered = false;
+        watch.last_try = now();
+        self.watches_dirty = true;
+        if let Some(password) = password.filter(|_| self.remotes.get(&pk).and_then(|r| r.logged_in).is_none()) {
+            self.admin(pk).quiet = true;
+            self.login(pk, password);
+        }
+        self.repeater_ask(pk, Ask::Status);
+        self.repeater_ask(pk, Ask::Telemetry);
+    }
+
+    /// A reading under way ends once nothing is asked of the repeater any more: it failed if its status didn't come.
+    fn tend_watches(&mut self) {
+        let connected = self.connected();
+        for (pk, watch) in self.watches.iter_mut().filter(|(_, w)| w.collecting) {
+            if !connected {
+                watch.collecting = false;
+                continue;
+            }
+            let admin = self.admins.get(pk);
+            if self.remotes.get(pk).is_some_and(|r| r.busy.is_some()) || admin.is_some_and(|a| a.asking.contains(&Ask::Status) || a.asking.contains(&Ask::Telemetry)) {
+                continue;
+            }
+            watch.collecting = false;
+            watch.last_error = if watch.answered {
+                None
+            } else {
+                let why = admin.and_then(|a| a.failed.iter().find(|(ask, _)| *ask == Ask::Status)).map(|(_, why)| why.clone());
+                Some(why.unwrap_or_else(|| "The repeater didn't answer".into()))
+            };
+            self.watches_dirty = true;
+        }
     }
 
     /// Requests and commands for repeaters: give up on answers that are overdue, and send each repeater its next
@@ -2943,6 +3050,44 @@ pub(crate) mod tests {
     /// A message from a contact, as the radio hands it over.
     fn message_from(pk: [u8; 32], kind: u8, text: &str) -> Vec<u8> {
         [&[16u8, 20, 0, 0][..], &pk[..6], &[0xFF, kind], &1000u32.to_le_bytes(), text.as_bytes()].concat()
+    }
+
+    #[test]
+    fn an_automatic_reading_logs_in_quietly_and_keeps_the_status_it_reads() {
+        let pk = [0x22; 32];
+        let (mut app, sent) = app_with_repeater(pk);
+        assert_eq!(app.set_watch(pk, 5), Err("Choose how often to read it"));
+        app.set_watch(pk, 8).unwrap();
+        app.start_watch(pk, Some("secret"));
+        assert!(app.watches[&pk].collecting);
+        log_in(&mut app, &sent, pk, "secret", true);
+        assert!(app.toasts.iter().all(|t| !t.0.starts_with("Logged in")), "not announced");
+        assert_eq!(app.admins[&pk].pending().next(), None, "an admin's settings are not read for it");
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::RemoteStatus(pk).encode());
+        app.receive(&sent_reply([1, 2, 3, 4]));
+        let mut status = vec![0x87, 0];
+        status.extend(&pk[..6]);
+        status.extend(4105u16.to_le_bytes());
+        status.extend([0; 38]);
+        app.receive(&status);
+        app.tend_watches();
+        assert!(app.watches[&pk].collecting, "still waiting for its sensors");
+        app.admin(pk).ask_failed(Ask::Telemetry, "No answer from Hilltop".into());
+        app.tend_watches();
+        let watch = &app.watches[&pk];
+        assert_eq!((watch.collecting, watch.last_error.as_deref(), watch.samples.len()), (false, None, 1));
+        assert_eq!(watch.samples[0].status.as_ref().map(|s| s.battery_mv), Some(4105));
+        assert!(app.watches_dirty);
+        // Logged in already, it only asks; one that isn't answered is noted.
+        app.start_watch(pk, Some("secret"));
+        assert!(app.remotes[&pk].busy.is_none() && app.admins[&pk].asking.contains(&Ask::Status), "no second login");
+        app.admin(pk).ask_failed(Ask::Status, "No answer from Hilltop".into());
+        app.admin(pk).ask_failed(Ask::Telemetry, "No answer from Hilltop".into());
+        app.tend_watches();
+        assert_eq!(app.watches[&pk].last_error.as_deref(), Some("No answer from Hilltop"));
+        app.forget_watch(&pk);
+        assert!(app.watches.is_empty());
     }
 
     #[test]

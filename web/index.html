@@ -1032,6 +1032,21 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 .repeater-console-form{display:flex;gap:6px;margin:8px 0}
 .repeater-console-form input{flex:1 1 auto;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 .repeater-chips{display:flex;flex-wrap:wrap;gap:4px}
+/* Automatic readings: a small line chart for each measure, its points answering on hover and tap. */
+.repeater-charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px 16px;margin:8px 0}
+.repeater-chart-figure{margin:0;min-width:0}
+.repeater-chart-figure figcaption{font-size:.9em;margin:0 0 2px}
+.repeater-chart{display:block;width:100%;height:auto;overflow:visible}
+.repeater-chart-base{stroke:var(--theme-border,#4b5259);stroke-width:1}
+.repeater-chart-line{fill:none;stroke:var(--theme-ink,currentColor);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.repeater-chart-dot{fill:var(--theme-ink,currentColor);stroke:var(--theme-surface,#1d2125);stroke-width:2;opacity:0}
+.repeater-chart-hit{fill:transparent}
+.repeater-chart{touch-action:pan-y}
+.repeater-chart-point.active .repeater-chart-dot,.repeater-chart-point:only-of-type .repeater-chart-dot{opacity:1}
+.repeater-chart-span{display:flex;justify-content:space-between;font-size:.8em}
+.repeater-table-wrap{overflow-x:auto}
+.repeater-watch details{margin:6px 0}
+.repeater-watch .repeater-field select{max-width:20em}
 .repeater-chips button{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em}
 @media(max-width:699px),(max-height:500px){#repeaterAdmin{padding-left:0}}
 /* Packet dots: one per message a long text goes out as, under the compose box; each fades as its part is sent. */

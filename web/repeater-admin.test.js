@@ -131,3 +131,32 @@ test('the blocked list names each companion once, and names blocked on their own
   rows[1].children[1].children[0].run();
   assert.deepEqual(JSON.parse(JSON.stringify(made[0])), ['block', {name: 'Sam', blocked: false}, 'Unblocking Sam…']);
 });
+
+test('automatic readings chart battery, noise, SNR and packets an hour, and download as CSV', () => {
+  const status = (mv, rx, up, snr) => ({ batteryMv: mv, noiseFloor: -110, lastRssi: -90, lastSnr: snr, received: rx, sent: 5, uptime: up, txAirtime: 3 });
+  const samples = [
+    { at: 1000, status: status(4100, 100, 3600, 5.5), sensors: [] },
+    { at: 2000, status: null, sensors: [['Temperature', '21 °C']] },
+    { at: 4600, status: status(4050, 160, 7200, null), sensors: [['Voltage', '4.05 V']] },
+    { at: 9000, status: status(4000, 10, 60, -2), sensors: [] },
+  ];
+  const s = admin.readingSeries(samples);
+  assert.deepEqual(s.battery, [[1000, 4.1], [4600, 4.05], [9000, 4]]);
+  assert.deepEqual(s.snr, [[1000, 5.5], [9000, -2]], 'a reading without an SNR is left out');
+  assert.deepEqual(s.packets, [[4600, 60]], '60 packets in an hour; none across the restart');
+  const csv = admin.readingsCsv(samples).split('\r\n');
+  assert.equal(csv[0], 'Time (UTC),Battery (V),Noise floor (dBm),Last RSSI (dBm),Last SNR (dB),Received,Sent,Up for (s),Time transmitting (s),Sensors');
+  assert.equal(csv[1], '1970-01-01T00:16:40.000Z,4.100,-110,-90,5.5,100,5,3600,3,');
+  assert.equal(csv[2], '1970-01-01T00:33:20.000Z,,,,,,,,,Temperature: 21 °C');
+  assert.equal(admin.readingsCsv([{ at: 0, status: null, sensors: [['A, "b"', '1']] }]).split('\r\n')[1], '1970-01-01T00:00:00.000Z,,,,,,,,,"A, ""b"": 1"');
+});
+
+test('the automatic readings line says what they are doing', () => {
+  assert.match(admin.watchSummary(null, 0), /^Off/);
+  assert.equal(admin.watchSummary({ every: 8, collecting: true }, 0), 'Reading it now…');
+  assert.equal(admin.watchSummary({ every: 8, next: 0 }, 100), 'Next reading as soon as the radio is free.');
+  assert.equal(admin.watchSummary({ every: 8, next: 100 + 3 * 3600 }, 100), 'Next reading in about 3 h.');
+  assert.equal(admin.watchSummary({ every: 1, next: 100 + 600, error: 'No answer from Hill' }, 100), 'The last try failed: No answer from Hill. Next reading in about 10 min.');
+  assert.match(server, /"repeater-watch" => \(\|\| \{/);
+  assert.match(server, /"\/api\/repeater-history" => \{/);
+});

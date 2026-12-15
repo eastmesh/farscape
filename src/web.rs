@@ -235,10 +235,14 @@ fn repeater_json(app: &App, pk: &[u8; 32], remembered: bool) -> Value {
     let admin = app.admins.get(pk);
     let login_state = match remote { Some(r) if r.busy.is_some() => "pending", Some(r) if r.logged_in.is_some() => "in", _ => "out" };
     let logged_in = remote.and_then(|r| r.logged_in);
-    let status = admin.and_then(|a| a.status.as_ref()).map(|(at, s)| json!({"at":at,"batteryMv":s.battery_mv,"txQueue":s.tx_queue,"noiseFloor":s.noise_floor,"lastRssi":s.last_rssi,
-        "received":s.packets_received,"sent":s.packets_sent,"txAirtime":s.tx_airtime_s,"uptime":s.uptime_s,"sentFlood":s.sent_flood,"sentDirect":s.sent_direct,
-        "receivedFlood":s.received_flood,"receivedDirect":s.received_direct,"errorEvents":s.error_events,"lastSnr":s.last_snr,"directDuplicates":s.direct_duplicates,
-        "floodDuplicates":s.flood_duplicates,"rxAirtime":s.rx_airtime_s,"receiveErrors":s.receive_errors}));
+    let status = admin.and_then(|a| a.status.as_ref()).map(|(at, s)| {
+        let mut v = crate::repeater::status_json(s);
+        v["at"] = json!(at);
+        v
+    });
+    // Automatic readings: how often and when next, and how many are kept (the page reads them from /api/repeater-history).
+    let watch = app.watches.get(pk).map(|w| json!({"every":w.every_hours,"next":w.next(),"lastTry":w.last_try,"error":w.last_error,"collecting":w.collecting,
+        "count":w.samples.len(),"newest":w.samples.back().map(|s| s.at)}));
     let neighbours = admin.and_then(|a| a.neighbours.as_ref()).map(|(at, total, list)| json!({"at":at,"total":total,"list":list.iter().map(|n| json!({
         "prefix":crate::util::hex(&n.prefix),"name":node_by_prefix(app,&n.prefix).map(|n| n.0),"heardAgo":n.heard_ago,"snr":n.snr})).collect::<Vec<_>>()}));
     let acl = admin.and_then(|a| a.acl.as_ref()).map(|(at, list)| json!({"at":at,"list":list.iter().map(|e| json!({
@@ -260,7 +264,7 @@ fn repeater_json(app: &App, pk: &[u8; 32], remembered: bool) -> Value {
         "neighbours":neighbours,"acl":acl,"settings":settings,"clock":clock,"console":console,
         "pending":admin.map(|a| a.pending().map(shown_command).collect::<Vec<_>>()).unwrap_or_default(),
         "asking":admin.map(|a| a.asking.iter().map(|k| k.key()).collect::<Vec<_>>()).unwrap_or_default(),"failed":failed,
-        "defaultPassword":admin.is_some_and(|a| a.default_password),"advancedRead":admin.is_some_and(|a| a.advanced_read),"companion":companion})
+        "watch":watch,"defaultPassword":admin.is_some_and(|a| a.default_password),"advancedRead":admin.is_some_and(|a| a.advanced_read),"companion":companion})
 }
 
 /// A repeater from an action's `key`, which must be a repeater on the radio.
@@ -659,6 +663,10 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
     let mut room_credentials: serde_json::Map<String,Value> = std::fs::read(&room_file).ok().filter(|b|b.len()<=262144).and_then(|b|serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mut room_pending = HashMap::<[u8;32],(String,String)>::new();
     let mut attempted = std::collections::HashSet::new();
+    // Repeaters read by themselves, and the readings kept from them.
+    let watch_file=crate::util::data_dir().join("web-repeater-readings.json");
+    app.watches=std::fs::read(&watch_file).ok().filter(|b|b.len()<=16<<20).and_then(|b|serde_json::from_slice::<Value>(&b).ok()).map(|v|crate::repeater::watches_from_json(&v)).unwrap_or_default();
+    let mut watches_saved=std::time::Instant::now();
     let mut asset_tags = HashMap::<String, String>::new();
     let mut state_cache = StateCache::default();
     loop {
@@ -700,6 +708,16 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     if attempted.insert(pk) { room_pending.insert(pk,(slot,pass.into())); app.login(pk,pass); }
                 }
             }
+        }
+        // The next repeater due to be read, logging in with its saved password if there is one.
+        if let Some(pk)=app.due_watch() {
+            let password=login_slot(&app,&pk).and_then(|slot|room_credentials.get(&slot)).and_then(Value::as_str).filter(|p|p.len()<=100 && !p.contains('\0')).map(str::to_string);
+            app.start_watch(pk,password.as_deref());
+        }
+        // Readings are saved at most every few seconds, as a status and its sensors arrive close together.
+        if app.watches_dirty && watches_saved.elapsed()>=Duration::from_secs(5) {
+            app.watches_dirty=false;watches_saved=std::time::Instant::now();
+            if save_json(&watch_file,&crate::repeater::watches_json(&app.watches)).is_err(){app.note("Could not save the repeaters' readings".into());}
         }
         let Some(mut req) = server.recv_timeout(Duration::from_millis(50)).map_err(|e| e.to_string())? else { continue };
         let header = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str());
@@ -780,6 +798,12 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                     let Some(pk) = pk else { reply(req,400,json!({"error":"Select a repeater"})); continue; };
                     let remembered = login_slot(&app,&pk).is_some_and(|slot| room_credentials.contains_key(&slot));
                     repeater_json(&app, &pk, remembered)
+                }
+                "/api/repeater-history" => {
+                    let query = req.url().split_once('?').map_or("", |(_, q)| q);
+                    let pk = query.split('&').find_map(|p| p.strip_prefix("key=")).filter(|k| k.len()==64).and_then(crate::util::unhex).and_then(|b| <[u8;32]>::try_from(b).ok());
+                    let Some(pk) = pk else { reply(req,400,json!({"error":"Select a repeater"})); continue; };
+                    json!({"samples":app.watches.get(&pk).map(|w| w.samples.iter().map(crate::repeater::sample_json).collect::<Vec<_>>()).unwrap_or_default()})
                 }
                 "/api/log" => json!({"log":app.log.iter().map(|(at,text)|json!([at,text])).collect::<Vec<_>>()}),
                 "/api/changes" => {
@@ -1001,6 +1025,14 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 room_pending.remove(&pk);
                 app.logout(pk);
                 Ok(())
+            })(),
+            // Automatic readings: how often (0 stops them), read now, or forget the readings kept.
+            "repeater-watch" => (|| {
+                let pk = repeater_key(&app,&value)?;
+                if value["forget"].as_bool()==Some(true) {app.forget_watch(&pk);return Ok(());}
+                if value["now"].as_bool()==Some(true) {return app.watch_now(&pk);}
+                let every = value["every"].as_u64().and_then(|h| u32::try_from(h).ok()).ok_or("Choose how often to read it")?;
+                app.set_watch(pk,every)
             })(),
             "repeater-ask" => (|| {
                 let pk = repeater_key(&app,&value)?;
