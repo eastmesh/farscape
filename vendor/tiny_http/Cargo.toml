@@ -51,13 +51,17 @@ version = "0.4.4"
 version = "0.10"
 optional = true
 
+# Farscape: rustls 0.23 with the ring backend (0.20 is unmaintained); PEM files are read with rustls-pki-types.
 [dependencies.rustls]
-version = "0.20"
+version = "0.23"
 optional = true
+default-features = false
+features = ["ring", "std", "tls12"]
 
-[dependencies.rustls-pemfile]
-version = "0.2.1"
+[dependencies.rustls-pki-types]
+version = "1.9"
 optional = true
+features = ["std"]
 
 [dependencies.zeroize]
 version = "1"
@@ -72,7 +76,7 @@ ssl-openssl = [
 ]
 ssl-rustls = [
     "rustls",
-    "rustls-pemfile",
+    "rustls-pki-types",
     "zeroize",
 ]
 

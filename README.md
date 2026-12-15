@@ -69,7 +69,7 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
 
 Settings → Messages → **Notifications** shows a browser notification when a message arrives while Farscape is open, even in a background tab: for **Direct messages and mentions** (messages containing `@[your name]`) or for **All new messages**. There is one notification per conversation, replaced as more arrive, and clicking it opens the message. Muted chats never notify. **Only while I'm using another window or tab** (on by default) keeps them quiet while you are looking at Farscape, and **Show the message text** can be turned off so only the sender's name appears. The browser asks for permission the first time you turn them on.
 
-> **Notifications need an HTTPS install.** Farscape itself serves plain HTTP (see [Security](#security)), so notifications are only available when Farscape is reached over `https://`, for example behind a reverse proxy (Caddy, nginx) with a certificate. On a plain `http://` address, including `http://localhost:8876`, the settings are greyed out with a note explaining why. Notifications only arrive while a Farscape page is open; browsers may delay background tabs by up to a minute. iPhone and iPad Safari can't show them, and Android's browser only allows them from installed apps.
+> **Notifications need an HTTPS install.** Farscape serves plain HTTP unless it is given a certificate (see [HTTPS and installing as an app](#https-and-installing-as-an-app)), so notifications are only available when Farscape is reached over `https://`, either with its own certificate or behind a reverse proxy (Caddy, nginx). On a plain `http://` address, including `http://localhost:8876`, the settings are greyed out with a note explaining why. Notifications only arrive while a Farscape page is open; browsers may delay background tabs by up to a minute. iPhone and iPad Safari can't show them, and Android's browser only allows them from installed apps.
 
 ## Timeline controls
 
@@ -150,9 +150,21 @@ npm ci && npm test                          # Browser-side tests (Node)
 
 The default listener is all IPv4 interfaces at port 8876. Set `MESHCORE_BIND` or use `--bind IP:PORT` to choose another address. The browser can connect to a companion attached to the host; a browser on a different device does not directly access its local USB or Bluetooth radios.
 
+## HTTPS and installing as an app
+
+Given a certificate and its private key (PEM files, as `openssl`, [mkcert](https://github.com/FiloSottile/mkcert), Let's Encrypt or `tailscale cert` write them), Farscape serves HTTPS instead of HTTP on the same port. Any of these turns it on:
+
+- put the two files in the data folder (see [INSTALL.md](INSTALL.md)) as `tls/cert.pem` and `tls/key.pem`, and restart Farscape; this works with the installed service unchanged;
+- start it with `--tls-cert CERT.pem --tls-key KEY.pem`;
+- or set `MESHCORE_TLS_CERT` and `MESHCORE_TLS_KEY` to the files' paths.
+
+Open it at the name the certificate was made for, such as `https://farscape.home.arpa:8876` (over HTTPS any name on the right port is accepted; over plain HTTP only the address is). The certificate has to be one your devices trust: a public one (Let's Encrypt, Tailscale), or one from a local authority such as mkcert whose root you install on each device. Browsers refuse to install apps and service workers from a page whose certificate they have only been told to accept. Plain `http://` stops working on that port while HTTPS is on. Encrypted keys aren't supported.
+
+Over HTTPS, Farscape is an installable app (a PWA): **Settings → Updates → Install as an app** offers **Install Farscape** where the browser can (Chrome, Edge and other Chromium browsers, on computers and Android), and says how elsewhere (Share → Add to Home Screen on iPhone and iPad; File → Add to Dock in Safari on a Mac). The app opens in its own window. Its service worker always fetches Farscape's page and scripts fresh, so updates show at once, and keeps a copy so the app still opens, saying Farscape isn't answering, while the computer running Farscape is off. Messages and settings are never kept by it. HTTPS also lets [notifications](#notifications) work, and lets Copy use the clipboard directly.
+
 ## Security
 
-The LAN client has no login or TLS. Anyone who can reach it may read conversations, operate the companion, transmit, install updates, and access settings. Keep it on trusted networks; do not expose it to the internet.
+The LAN client has no login, and serves plain HTTP unless given a certificate (see [HTTPS and installing as an app](#https-and-installing-as-an-app)). Anyone who can reach it may read conversations, operate the companion, transmit, install updates, and access settings. Keep it on trusted networks; do not expose it to the internet.
 
 See [INSTALL.md](INSTALL.md) for setup and [EASTMESH.md](EASTMESH.md) for service details.
 

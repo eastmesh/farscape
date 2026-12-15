@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-15
 
+- **HTTPS:** put a certificate and its key in the data folder as `tls/cert.pem` and `tls/key.pem` (or start Farscape with `--tls-cert` and `--tls-key`) and it serves HTTPS on its usual port, reachable by the name on the certificate. Notifications and the clipboard then work from other devices too.
+- **Install as an app:** over HTTPS, Farscape installs as an app with its own icon and window: Settings → Updates → **Install as an app** offers it where the browser can, and says how on iPhone, iPad and Mac. The app still opens when the computer running Farscape is off, and says so.
 - **Automatic repeater readings:** a repeater's Overview can read its status and sensors by itself every 1 to 24 hours, even with no page open, logging in with its saved password. Farscape keeps the latest 500 readings and charts battery, noise floor, SNR and packets an hour; download them as CSV or show them as a table.
 - **Share contacts:** hold (or right-click) a companion or room in Chat's list and choose **Share contact**, or press **Share** beside a contact in Settings → Contacts, where **Share this companion…** shares your own. Copy the share code or the `meshcore://` link, send it through the device's share sheet, or put the code in the open chat's message box: Farscape and other MeshCore apps offer to add the contact from it.
 - **B** closes the big bubble again, as well as opening it.

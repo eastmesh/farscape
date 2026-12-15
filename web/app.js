@@ -6881,3 +6881,30 @@ document.addEventListener('pointermove',e=>{
   titleTooltipTimer=setTimeout(()=>{titleTooltipTimer=0;showTitleTooltip();},450);
 },{capture:true,passive:true});
 for(const type of ['pointerdown','wheel','keydown','scroll'])document.addEventListener(type,()=>{if(!$('titleTooltip').hidden || titleTooltipTimer)hideTitleTooltip();},{capture:true,passive:true});
+// Installing Farscape as an app (a PWA). The service worker (sw.js) is what browsers ask for, and it needs a page
+// served over HTTPS (or from this computer itself); Settings → Updates says how to install it on this browser.
+let appInstallPrompt=null;
+function appInstalled(){return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone===true;}
+function appInstallText(){
+  if(appInstalled())return 'Farscape is open as an app.';
+  if(!window.isSecureContext)return 'To install Farscape as an app, open it over HTTPS: start Farscape with a certificate (see “HTTPS and installing as an app” in the README), then open its https:// address here.';
+  if(appInstallPrompt)return 'Install Farscape to open it from its own icon, in a window of its own.';
+  if(/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1))return 'On iPhone or iPad, tap Share, then Add to Home Screen.';
+  return 'Use your browser’s Install option, in its address bar or menu (in Safari on a Mac: File → Add to Dock).';
+}
+function syncAppInstall(){
+  const status=$('appInstallStatus'),button=$('appInstall');if(!status||!button)return;
+  status.textContent=appInstallText();
+  button.hidden=!appInstallPrompt || appInstalled();
+}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();appInstallPrompt=e;syncAppInstall();});
+window.addEventListener('appinstalled',()=>{appInstallPrompt=null;syncAppInstall();});
+$('appInstall').onclick=async()=>{
+  const prompt=appInstallPrompt;if(!prompt)return;
+  appInstallPrompt=null;
+  try{await prompt.prompt();await prompt.userChoice;}catch{}
+  syncAppInstall();
+};
+syncAppInstall();
+if(window.isSecureContext && 'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+

@@ -1,5 +1,7 @@
 {
+  "id": "/",
   "name": "Farscape",
+  "description": "MeshCore chat and conversation timeline for your companion radio",
   "short_name": "Farscape",
   "start_url": "/",
   "scope": "/",

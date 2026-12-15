@@ -34,6 +34,10 @@ Your companion profiles, settings and message history stay in the data folder; d
 - Windows: `%APPDATA%\meshcore-client`
 - macOS: `~/Library/Application Support/meshcore-client`
 
+## HTTPS
+
+To serve HTTPS (needed to install Farscape as an app, and for notifications), put a certificate and its private key, as PEM files, in the data folder above as `tls/cert.pem` and `tls/key.pem`, then restart the service. Use a certificate your devices trust; see "HTTPS and installing as an app" in [README.md](README.md).
+
 ## Connect a companion
 
 In the browser, open **Settings → Connection** and choose USB serial, Bluetooth LE, or TCP. USB/Bluetooth discovery and permissions depend on the host OS. Connect once; the service saves the profile after the companion responds.

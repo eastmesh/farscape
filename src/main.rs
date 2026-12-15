@@ -195,10 +195,34 @@ fn web_bind(args: &[String], env: Option<&str>) -> Result<std::net::SocketAddr, 
     explicit.or(env).unwrap_or("0.0.0.0:8876").parse().map_err(|_|"Web bind must be an IPv4 IP:port, e.g. 0.0.0.0:8876".into())
 }
 
+/// Where the certificate and key for HTTPS come from: `--tls-cert`/`--tls-key`, else MESHCORE_TLS_CERT/MESHCORE_TLS_KEY,
+/// else `cert.pem` and `key.pem` in the `tls` folder of the data folder if both are there. None serves plain HTTP.
+fn tls_files(args: &[String], env: impl Fn(&str) -> Option<String>, data: &std::path::Path) -> Result<Option<(std::path::PathBuf, std::path::PathBuf)>, String> {
+    let arg = |name: &str| args.iter().position(|a| a == name).map(|i| args.get(i + 1).cloned().ok_or(format!("{name} needs a file")));
+    let cert = arg("--tls-cert").transpose()?.or_else(|| env("MESHCORE_TLS_CERT")).filter(|p| !p.is_empty());
+    let key = arg("--tls-key").transpose()?.or_else(|| env("MESHCORE_TLS_KEY")).filter(|p| !p.is_empty());
+    match (cert, key) {
+        (Some(c), Some(k)) => Ok(Some((c.into(), k.into()))),
+        (None, None) => {
+            let (c, k) = (data.join("tls").join("cert.pem"), data.join("tls").join("key.pem"));
+            Ok((c.is_file() && k.is_file()).then_some((c, k)))
+        }
+        _ => Err("HTTPS needs both a certificate (--tls-cert) and its private key (--tls-key)".into()),
+    }
+}
+
+/// The certificate chain and private key, read from their PEM files.
+fn read_tls(files: Option<(std::path::PathBuf, std::path::PathBuf)>) -> Result<Option<web::Tls>, String> {
+    let Some((cert, key)) = files else { return Ok(None) };
+    let read = |p: &std::path::Path| std::fs::read(p).map_err(|e| format!("Can't read {}: {e}", p.display()));
+    Ok(Some(web::Tls { certificate: read(&cert)?, private_key: read(&key)? }))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a|a=="--help" || a=="-h") {
-        println!("MeshCore web client\nUsage: farscape [--web|--bind IPv4:PORT] [--scan | --probe DEVICE | --version]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876");
+        println!("MeshCore web client\nUsage: farscape [--web|--bind IPv4:PORT] [--tls-cert CERT.pem --tls-key KEY.pem] [--scan | --probe DEVICE | --version]\nDefault bind: MESHCORE_BIND or 0.0.0.0:8876\nHTTPS: --tls-cert/--tls-key, MESHCORE_TLS_CERT/MESHCORE_TLS_KEY, or cert.pem and key.pem in {}",
+            util::data_dir().join("tls").display());
         return;
     }
     if args.iter().any(|a|a=="--version" || a=="-V") {
@@ -210,7 +234,8 @@ fn main() {
         let pin=args.get(i+2).and_then(|p|p.parse().ok()).unwrap_or(123456);
         probe_cli(args.get(i+1).map(String::as_str).unwrap_or(""),pin); return;
     }
-    match web_bind(&args,std::env::var("MESHCORE_BIND").ok().as_deref()).and_then(web::run) {
+    let tls = tls_files(&args, |name| std::env::var(name).ok(), &util::data_dir()).and_then(read_tls);
+    match web_bind(&args,std::env::var("MESHCORE_BIND").ok().as_deref()).and_then(|addr| web::run(addr, tls?)) {
         Ok(())=>{},
         Err(e)=>{eprintln!("MeshCore web client failed: {e}");std::process::exit(1);}
     }
@@ -225,5 +250,25 @@ mod web_startup_tests {
         assert_eq!(web_bind(&[],Some("127.0.0.1:9000")).unwrap().to_string(),"127.0.0.1:9000");
         assert_eq!(web_bind(&["--web".into(),"127.0.0.1:8000".into()],None).unwrap().to_string(),"127.0.0.1:8000");
         assert!(web_bind(&["--bind".into(),"not-an-address".into()],None).is_err());
+    }
+
+    #[test]
+    fn https_files_come_from_the_options_the_environment_or_the_data_folder() {
+        let dir = std::env::temp_dir().join(format!("farscape-tls-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let none = |_: &str| None;
+        assert_eq!(tls_files(&[], none, &dir).unwrap(), None, "plain HTTP by default");
+        let args: Vec<String> = ["--tls-cert", "a.pem", "--tls-key", "b.pem"].map(String::from).to_vec();
+        assert_eq!(tls_files(&args, none, &dir).unwrap(), Some(("a.pem".into(), "b.pem".into())));
+        let env = |n: &str| Some(if n == "MESHCORE_TLS_CERT" { "c.pem" } else { "d.pem" }.to_string());
+        assert_eq!(tls_files(&[], env, &dir).unwrap(), Some(("c.pem".into(), "d.pem".into())));
+        assert!(tls_files(&args[..2], none, &dir).is_err(), "a certificate without its key");
+        assert!(tls_files(&["--tls-cert".into()], none, &dir).is_err());
+        std::fs::create_dir_all(dir.join("tls")).unwrap();
+        std::fs::write(dir.join("tls/cert.pem"), "x").unwrap();
+        assert_eq!(tls_files(&[], none, &dir).unwrap(), None, "only with both files");
+        std::fs::write(dir.join("tls/key.pem"), "y").unwrap();
+        assert_eq!(tls_files(&[], none, &dir).unwrap(), Some((dir.join("tls/cert.pem"), dir.join("tls/key.pem"))));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

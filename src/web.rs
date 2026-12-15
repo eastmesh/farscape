@@ -523,7 +523,22 @@ fn startup_retry_target(paused:bool,disconnected:bool,retry_due:bool,pending:Opt
     if !paused && disconnected && retry_due { pending.or(saved).cloned() } else { None }
 }
 
-fn valid_host(addr: SocketAddr, host: &str) -> bool {
+/// Whether a request's Host header names this server. Plain HTTP takes only its address, so a page on another site
+/// can't reach it under a name of its own (DNS rebinding). Over HTTPS a browser only gets as far as a request for a
+/// name the certificate covers, so any name on the right port will do: certificates are issued for names.
+fn valid_host(addr: SocketAddr, host: &str, tls: bool) -> bool {
+    if tls {
+        // "name", "name:port", "[v6]" or "[v6]:port"; with no port, HTTPS's own.
+        let (name, port) = match host.strip_prefix('[') {
+            Some(rest) => match rest.split_once(']') {
+                Some((ip, "")) => (ip, Some(443)),
+                Some((ip, tail)) => (ip, tail.strip_prefix(':').and_then(|p| p.parse().ok())),
+                None => return false,
+            },
+            None => match host.rsplit_once(':') { Some((n, p)) => (n, p.parse().ok()), None => (host, Some(443)) },
+        };
+        return !name.is_empty() && port == Some(addr.port()) && name.chars().all(|c| c.is_ascii_alphanumeric() || "-.:".contains(c));
+    }
     if !addr.ip().is_unspecified() {
         // Browsers leave the default port out of the Host header.
         let bare = match addr { SocketAddr::V4(a) => a.ip().to_string(), SocketAddr::V6(a) => format!("[{}]", a.ip()) };
@@ -618,17 +633,22 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/assets/farscape-app-192.png", "image/png", include_bytes!("../web/assets/farscape-app-192.png")),
     ("/assets/farscape-app-512.png", "image/png", include_bytes!("../web/assets/farscape-app-512.png")),
     ("/manifest.webmanifest", "application/manifest+json", include_bytes!("../web/manifest.webmanifest")),
+    ("/sw.js", "text/javascript; charset=utf-8", include_bytes!("../web/sw.js")),
     ("/fonts/Lora-Variable.ttf", "font/ttf", include_bytes!("../assets/fonts/Lora-Variable.ttf")),
     ("/fonts/Ubuntu-Light.ttf", "font/ttf", include_bytes!("../assets/fonts/Ubuntu-Light.ttf")),
 ];
 
 /// Listens on `addr`. A program started by its own update waits a little for the one it replaced to let go of
 /// the address.
-fn bind(addr: SocketAddr) -> Result<Server, String> {
+fn bind(addr: SocketAddr, tls: Option<&Tls>) -> Result<Server, String> {
     let wait = std::env::var_os("FARSCAPE_RESTART_WAIT").is_some();
     let deadline = std::time::Instant::now() + Duration::from_secs(if wait { 20 } else { 0 });
     loop {
-        match Server::http(addr) {
+        let server = match tls {
+            Some(t) => Server::https(addr, tiny_http::SslConfig { certificate: t.certificate.clone(), private_key: t.private_key.clone() }),
+            None => Server::http(addr),
+        };
+        match server {
             Ok(server) => return Ok(server),
             Err(e) if std::time::Instant::now() >= deadline => return Err(e.to_string()),
             Err(_) => std::thread::sleep(Duration::from_millis(250)),
@@ -636,8 +656,16 @@ fn bind(addr: SocketAddr) -> Result<Server, String> {
     }
 }
 
-pub fn run(addr: SocketAddr) -> Result<(), String> {
-    let server = bind(addr)?;
+/// A certificate chain and its private key, as PEM, to serve HTTPS with.
+pub struct Tls {
+    pub certificate: Vec<u8>,
+    pub private_key: Vec<u8>,
+}
+
+pub fn run(addr: SocketAddr, tls: Option<Tls>) -> Result<(), String> {
+    let server = bind(addr, tls.as_ref()).map_err(|e| if tls.is_some() { format!("HTTPS could not start: {e}") } else { e })?;
+    let scheme = if tls.is_some() { "https" } else { "http" };
+    let tls = tls.is_some();
     let updater = crate::updater::Updater::load(crate::util::data_dir().join("update.json"));
     let mut app = App::new(Arc::new(|| {}));
     // Conversation numbers are kept between runs: the page stores its track layout by them.
@@ -722,7 +750,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         let Some(mut req) = server.recv_timeout(Duration::from_millis(50)).map_err(|e| e.to_string())? else { continue };
         let header = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str());
         let host = header("Host").unwrap_or("");
-        if !valid_host(addr, host) {
+        if !valid_host(addr, host, tls) {
             reply(req, 403, json!({"error":"Use the configured server address"})); continue;
         }
         let path = req.url().split('?').next().unwrap_or("");
@@ -817,7 +845,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             reply(req,200,value); continue;
         }
         if req.method() == &Method::Post && path == "/api/profile" {
-            if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") {
+            if header("Origin") != Some(format!("{scheme}://{host}").as_str()) || header("Content-Type") != Some("application/json") {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
             }
             if !matches!(req.body_length(), Some(1..=MAX_PROFILE_BYTES)) {
@@ -834,7 +862,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
             continue;
         }
         if req.method() == &Method::Post && path == "/api/layout-sync" {
-            if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") {
+            if header("Origin") != Some(format!("{scheme}://{host}").as_str()) || header("Content-Type") != Some("application/json") {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
             }
             if !matches!(req.body_length(), Some(1..=MAX_LAYOUT_BYTES)) {
@@ -863,7 +891,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
         // For the lite page, the conversation (to return to it) and the text typed.
         let mut lite_form: Option<(Option<u64>, String)> = None;
         let value = if let Some(page) = form_page {
-            let own = format!("http://{host}");
+            let own = format!("{scheme}://{host}");
             // Same-origin by the Origin header, or by the Referer for old browsers that send no Origin.
             let same_origin = match header("Origin") { Some(o) => o == own, None => header("Referer").is_some_and(|r| r.starts_with(&format!("{own}{page}"))) };
             let form_type = header("Content-Type").is_some_and(|t| t.starts_with("application/x-www-form-urlencoded"));
@@ -885,7 +913,7 @@ pub fn run(addr: SocketAddr) -> Result<(), String> {
                 json!({"op":"send","destination":chat,"text":field("text")})
             }
         } else {
-            if header("Origin") != Some(format!("http://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
+            if header("Origin") != Some(format!("{scheme}://{host}").as_str()) || header("Content-Type") != Some("application/json") || !matches!(req.body_length(), Some(1..=MAX_ACTION_BYTES)) {
                 reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
             }
             let mut body = Vec::new();
@@ -1521,23 +1549,42 @@ mod tests {
         assert_eq!(startup_retry_target(false,true,false,None,Some(&target)),None);
     }
 
+    fn valid_host_http(addr: SocketAddr, host: &str) -> bool { valid_host(addr, host, false) }
+
+    #[test]
+    fn over_https_any_name_on_the_port_is_accepted() {
+        let wildcard: SocketAddr = "0.0.0.0:8876".parse().unwrap();
+        assert!(valid_host(wildcard, "farscape.home.arpa:8876", true));
+        assert!(valid_host(wildcard, "192.168.1.25:8876", true));
+        assert!(valid_host(wildcard, "[fd00::1]:8876", true));
+        assert!(!valid_host(wildcard, "farscape.home.arpa:9999", true));
+        assert!(!valid_host(wildcard, "farscape.home.arpa", true), "no port means 443");
+        assert!(!valid_host(wildcard, "bad/name:8876", true));
+        assert!(!valid_host(wildcard, ":8876", true));
+        let https: SocketAddr = "0.0.0.0:443".parse().unwrap();
+        assert!(valid_host(https, "farscape.home.arpa", true));
+        assert!(valid_host(https, "[fd00::1]", true));
+        assert!(!valid_host(https, "[fd00::1", true));
+        assert!(!valid_host(wildcard, "example.com:8876", false), "plain HTTP still takes addresses only");
+    }
+
     #[test]
     fn wildcard_bind_accepts_numeric_hosts_on_its_port() {
         let wildcard = "0.0.0.0:8876".parse().unwrap();
-        assert!(valid_host(wildcard, "127.0.0.1:8876"));
-        assert!(valid_host(wildcard, "192.168.1.25:8876"));
-        assert!(!valid_host(wildcard, "example.com:8876"));
-        assert!(!valid_host(wildcard, "192.168.1.25:9999"));
-        assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "192.168.1.25:8876"));
-        assert!(!valid_host("127.0.0.1:8876".parse().unwrap(), "127.0.0.1"));
+        assert!(valid_host_http(wildcard, "127.0.0.1:8876"));
+        assert!(valid_host_http(wildcard, "192.168.1.25:8876"));
+        assert!(!valid_host_http(wildcard, "example.com:8876"));
+        assert!(!valid_host_http(wildcard, "192.168.1.25:9999"));
+        assert!(!valid_host_http("127.0.0.1:8876".parse().unwrap(), "192.168.1.25:8876"));
+        assert!(!valid_host_http("127.0.0.1:8876".parse().unwrap(), "127.0.0.1"));
     }
 
     #[test]
     fn specific_bind_on_port_80_accepts_host_without_port() {
-        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25"));
-        assert!(valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.25:80"));
-        assert!(valid_host("[::1]:80".parse().unwrap(), "[::1]"));
-        assert!(!valid_host("192.168.1.25:80".parse().unwrap(), "192.168.1.26"));
+        assert!(valid_host_http("192.168.1.25:80".parse().unwrap(), "192.168.1.25"));
+        assert!(valid_host_http("192.168.1.25:80".parse().unwrap(), "192.168.1.25:80"));
+        assert!(valid_host_http("[::1]:80".parse().unwrap(), "[::1]"));
+        assert!(!valid_host_http("192.168.1.25:80".parse().unwrap(), "192.168.1.26"));
     }
 
     #[test]
