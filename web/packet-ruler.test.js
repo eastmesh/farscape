@@ -8,9 +8,10 @@ test('the ruler is the first thing in the large bubble, and is redrawn with the 
   assert.match(app,/markMessageLength\(form,Number\(form\.dataset\.destination\),input\.value\);\n  renderPacketRuler\(\);/);
   assert.match(app,/const measure=zoomReplying && packetRulerShown\?messageLengthMeasure\(/,'hidden when turned off or no limit is known');
 });
-test('the ruler is a plain bar: no tick marks, caret or text labels',()=>{
-  assert.match(app,/track\.append\(part\('packet-ruler-zone'\),part\('packet-ruler-fill'\)\);\n    ruler\.append\(track,part\('packet-ruler-handle'\)\);/);
-  assert.doesNotMatch(app+html,/packet-ruler-(ticks|caret|label|used|margin)/);
+test('the ruler is a bar with a tick every 10 bytes: no caret or text labels',()=>{
+  assert.match(app,/track\.append\(part\('packet-ruler-ticks'\),part\('packet-ruler-zone'\),part\('packet-ruler-fill'\)\);\n    ruler\.append\(track,part\('packet-ruler-handle'\)\);/);
+  assert.match(app,/el\.ticks\.style\.backgroundSize=`\$\{10\/limit\*100\}% 100%`;/);
+  assert.doesNotMatch(app+html,/packet-ruler-(caret|label|used|margin)/);
 });
 test('dragging the ruler does not swipe the bubble or take focus from its text',()=>{
   assert.match(app,/\$\('packetRuler'\)\.addEventListener\('pointerdown',e=>\{\n[^\n]*\n  e\.stopPropagation\(\);e\.preventDefault\(\);/);

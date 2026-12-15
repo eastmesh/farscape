@@ -950,11 +950,12 @@ html[data-theme] #timelineComposeBubble button:hover{background:color-mix(in srg
 /* Every big bubble keeps its drop shadow: the enlarged message, and writing or replying in the large bubble, whose
    length colours add their ring to the shadow instead of replacing it. Dragging one lifts it further. */
 #messageZoomReply[data-length]{box-shadow:0 0 0 2px var(--length-glow,rgba(48,164,108,.6)),var(--zoom-drop)!important}
-/* The packet ruler at the top of the large bubble: a bar for the part being typed, filled as far as it is used, the
+/* The packet ruler at the top of the large bubble: a bar for the part being typed, a tick every 10 bytes, filled as far as it is used, the
    margin shaded green to red at its end, and a marker at the margin to drag. */
 .packet-ruler{position:relative;flex:none;height:24px;margin:2px 0 0;touch-action:none;cursor:ew-resize;-webkit-user-select:none;user-select:none}
 .packet-ruler[hidden]{display:none}
 .packet-ruler-track{position:absolute;left:0;right:0;top:11px;height:8px;border-radius:4px;background:rgba(127,127,127,.2);overflow:hidden}
+.packet-ruler-ticks{position:absolute;top:0;right:0;bottom:0;left:0;z-index:1;background-image:linear-gradient(90deg,currentColor 1px,transparent 1px);background-repeat:repeat-x;opacity:.35;pointer-events:none}
 .packet-ruler-zone{position:absolute;top:0;bottom:0;right:0;background:linear-gradient(90deg,#30a46c,#f5a524,#e5484d);opacity:.45}
 .packet-ruler-fill{position:absolute;left:0;top:0;bottom:0;background:var(--length-colour,#30a46c);transition:width .12s ease-out}
 .packet-ruler-handle{position:absolute;top:0;width:0;height:0;margin-left:-7px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:9px solid #30a46c}

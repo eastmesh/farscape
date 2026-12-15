@@ -3936,19 +3936,19 @@ function resizeMessageZoomReply(){
   // Short text can be swiped away in any direction; text long enough to scroll keeps vertical drags for scrolling.
   form.style.touchAction=input.style.overflowY==='auto'?'pan-y':'none';
 }
-// The packet ruler at the top of the large bubble (Settings → Messages, or its shortcut, Alt+R by default): a plain bar
-// for the part being typed, filled as far as it is used, with the margin shaded at its end and a marker that can be
+// The packet ruler at the top of the large bubble (Settings → Messages, or its shortcut, Alt+R by default): a bar for
+// the part being typed with a tick every 10 bytes, filled as far as it is used, with the margin shaded at its end and a marker that can be
 // dragged (by mouse or touch) to move the margin for every message box. Hidden when no byte limit is known.
 let packetRulerShown=true;
 try{packetRulerShown=localStorage.getItem('packetRulerShown')!=='off';}catch{}
 function packetRulerParts(ruler){
   if(!ruler.firstChild){
     const part=cls=>{const el=document.createElement('div');el.className=cls;return el;};
-    const track=part('packet-ruler-track');track.append(part('packet-ruler-zone'),part('packet-ruler-fill'));
+    const track=part('packet-ruler-track');track.append(part('packet-ruler-ticks'),part('packet-ruler-zone'),part('packet-ruler-fill'));
     ruler.append(track,part('packet-ruler-handle'));
   }
   const find=cls=>ruler.querySelector('.'+cls);
-  return {zone:find('packet-ruler-zone'),fill:find('packet-ruler-fill'),handle:find('packet-ruler-handle')};
+  return {ticks:find('packet-ruler-ticks'),zone:find('packet-ruler-zone'),fill:find('packet-ruler-fill'),handle:find('packet-ruler-handle')};
 }
 function renderPacketRuler(){
   const ruler=$('packetRuler'),form=$('messageZoomReply');
@@ -3956,6 +3956,7 @@ function renderPacketRuler(){
   ruler.hidden=!measure;
   if(!measure)return;
   const {limit,used,from}=measure,at=bytes=>`${Math.min(100,Math.max(0,bytes/limit*100))}%`,el=packetRulerParts(ruler);
+  el.ticks.style.backgroundSize=`${10/limit*100}% 100%`;
   el.zone.style.width=at(limit-from);el.fill.style.width=at(used);el.handle.style.left=at(from);
 }
 function setPacketMargin(value,persist=true){

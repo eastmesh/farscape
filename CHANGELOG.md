@@ -11,7 +11,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 - **Share contacts:** hold (or right-click) a companion or room in Chat's list and choose **Share contact**, or press **Share** beside a contact in Settings → Contacts, where **Share this companion…** shares your own. Copy the share code or the `meshcore://` link, send it through the device's share sheet, or put the code in the open chat's message box: Farscape and other MeshCore apps offer to add the contact from it.
 - **B** closes the big bubble again, as well as opening it.
-- The packet ruler on the large bubble is now just a bar with the margin marker, without the tick marks and byte counts.
+- The packet ruler on the large bubble is now just a bar with a tick every 10 bytes and the margin marker, without the byte counts.
 
 ## 2026-12-14
 
