@@ -8,7 +8,7 @@ test('every section has one tab and one page, and the old Display page is gone',
  assert.deepEqual([...tabs].sort(),[...pages].sort());
  assert.equal(new Set(tabs).size,tabs.length);
  assert.ok(!tabs.includes('display'));
- for(const page of ['appearance','messages','timeline','clocks','profile'])assert.ok(tabs.includes(page),page);
+ for(const page of ['appearance','messages','sounds','timeline','clocks','profile'])assert.ok(tabs.includes(page),page);
 });
 test('tabs are grouped: companion, this browser, then Farscape itself',()=>{
  const groups=[...nav.matchAll(/<span class="settings-nav-group" aria-hidden="true">([^<]+)<\/span>/g)].map(m=>m[1]);
@@ -38,7 +38,7 @@ test('wide screens show the sections as a sidebar; narrow ones keep the tabs acr
 
 test('every settings section button has a decorative icon drawn like the header icons',()=>{
  const buttons=[...nav.matchAll(/<button type="button" data-settings-tab="(\w+)"[^>]*>(.*?)<\/button>/g)];
- assert.equal(buttons.length,13);
+ assert.equal(buttons.length,14);
  for(const [,tab,inner] of buttons){
   assert.match(inner,/^<svg class="settings-tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">.+<\/svg>[A-Z][a-z]+$/,`${tab} has an icon before its name`);
  }

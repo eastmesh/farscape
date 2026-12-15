@@ -1,19 +1,21 @@
 // Typing sounds: a typewriter bell as the text being typed reaches the packet margin, and a carriage return as it
-// moves on to its next packet; with their switches and volume in Settings → Messages.
+// moves on to its next packet; with their switches and volume in Settings → Sounds, which also controls the sound a
+// message makes when it arrives.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const js=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirname+'/index.html','utf8');
 const ChannelAudio=require('./channel-audio.js');
 
-function load(saved){
+function load(saved,sounds){
   const played=[],box={dataset:{},style:{},contains:el=>el===box.input},store={};
   if(saved)store['farscape.typing-sounds.v1']=JSON.stringify(saved);
-  const ctx={TextEncoder,played,box,document:{activeElement:null},trackKind:()=>'channel',
+  if(sounds)store['farscape.sounds.v1']=JSON.stringify(sounds);
+  const ctx={TextEncoder,played,box,document:{activeElement:null},trackKind:()=>'channel',chatMuted:new Set(['pref:quiet']),
     localStorage:{getItem:k=>store[k]??null,setItem:(k,v)=>{store[k]=v;}},
-    window:{ChannelAudio:{playTyping:(kind,volume)=>{played.push([kind,volume]);return true;}}}};
+    window:{ChannelAudio:{playTyping:(kind,volume)=>{played.push([kind,volume]);return true;},builtInSound:mode=>`sound:${mode}`,defaultSound:()=>'sound:default'}}};
   box.input={};ctx.document.activeElement=box.input;
   vm.createContext(ctx);
   vm.runInContext(js.slice(js.indexOf('let byteLimits ='),js.indexOf('const appearanceThemes='))+
-    ';byteLimits={dm:100,room:100,channel:100};packetMargin=20;showPacketDots=()=>{};this.api={markMessageLength,get settings(){return typingSounds;}};',ctx);
+    ';byteLimits={dm:100,room:100,channel:100};packetMargin=20;showPacketDots=()=>{};this.api={markMessageLength,messageSoundWanted,messageSoundFor,get settings(){return typingSounds;},get sounds(){return soundSettings;}};',ctx);
   return ctx;
 }
 // Types `text` one character at a time into the box, the way input events arrive.
@@ -59,7 +61,41 @@ test('the sounds are made in the browser, on the shared audio context',()=>{
   assert.equal(ChannelAudio.playTyping('bell',0,env),false,'nothing at 0%');
   assert.equal(ChannelAudio.playTyping('bell',.5,{}),false,'nothing where there is no Web Audio');
 });
-test('Settings → Messages has the switches, the volume and a button to try each sound, and profiles keep them',()=>{
-  for(const id of ['typingSoundBell','typingSoundReturn','typingSoundVolume','typingSoundTestBell','typingSoundTestReturn'])assert.match(html,new RegExp(`id="${id}"`));
-  assert.match(js,/'packetRulerShown',TYPING_SOUNDS_STORAGE,/);
+test('Play sounds off silences the typing sounds too',()=>{
+  const ctx=load(null,{enabled:false});type(ctx,sentence);assert.deepEqual(ctx.played,[]);
+});
+test('message sounds: on or off, quiet for muted chats if chosen, and the default sound can be changed',()=>{
+  const ctx=load();
+  assert.deepEqual({...ctx.api.sounds},{enabled:true,messages:true,skipMuted:true,defaultSound:'default',volume:100});
+  assert.equal(ctx.api.messageSoundWanted('loud'),true);
+  assert.equal(ctx.api.messageSoundWanted('quiet'),false,'a muted channel');
+  assert.equal(ctx.api.messageSoundWanted('dm:quiet'),false,'a muted direct message (mutes are keyed without dm:)');
+  assert.equal(ctx.api.messageSoundFor('default'),'sound:default');assert.equal(ctx.api.messageSoundFor('ping'),'sound:ping');
+  const chosen=load(null,{defaultSound:'bell',skipMuted:false});
+  assert.equal(chosen.api.messageSoundFor('default'),'sound:bell','conversations on the default play the chosen sound');
+  assert.equal(chosen.api.messageSoundFor('double'),'sound:double','one with its own sound keeps it');
+  assert.equal(chosen.api.messageSoundWanted('quiet'),true,'muted chats still sound when that is turned off');
+  for(const off of [{enabled:false},{messages:false},{volume:0}])assert.equal(load(null,off).api.messageSoundWanted('loud'),false,JSON.stringify(off));
+  assert.deepEqual({...load(null,{defaultSound:'kazoo',volume:-4}).api.sounds},{enabled:true,messages:true,skipMuted:true,defaultSound:'default',volume:0});
+});
+test('a message sound plays at the chosen volume',async()=>{
+  const gains=[];let connected=[];
+  class FakeContext{constructor(){this.state='running';this.destination={name:'out'};}
+    decodeAudioData(){return Promise.resolve({});}
+    createBufferSource(){return {connect(to){connected.push(to.name||'gain');},start(){}};}
+    createGain(){const g={name:'gain',gain:{value:1},connect(to){connected.push(to.name);}};gains.push(g);return g;}}
+  const blob=new Blob(['x'],{type:'audio/wav'});
+  await ChannelAudio.play(blob,{AudioContext:FakeContext},2000,.4);
+  assert.equal(gains.length,1);assert.equal(gains[0].gain.value,.4);assert.deepEqual(connected,['gain','out']);
+  connected=[];await ChannelAudio.play(blob,{AudioContext:FakeContext},2000);
+  assert.deepEqual(connected,['out'],'full volume, as before, goes straight out');
+});
+test('Settings → Sounds is its own tab, with every sound control on it, and profiles keep them',()=>{
+  assert.match(html,/data-settings-tab="sounds"[^>]*>.*?Sounds<\/button>/);
+  const page=html.slice(html.indexOf('data-settings-page="sounds"'),html.indexOf('</section>',html.indexOf('data-settings-page="sounds"')));
+  for(const id of ['soundsEnabled','messageSoundsEnabled','messageSoundDefault','messageSoundsSkipMuted','messageSoundVolume','messageSoundTest',
+    'typingSoundBell','typingSoundReturn','typingSoundVolume','typingSoundTestBell','typingSoundTestReturn'])assert.match(page,new RegExp(`id="${id}"`),id);
+  const messages=html.slice(html.indexOf('data-settings-page="messages"'),html.indexOf('</section>',html.indexOf('data-settings-page="messages"')));
+  assert.doesNotMatch(messages,/typingSound/,'typing sounds moved off the Messages page');
+  assert.match(js,/'packetRulerShown',TYPING_SOUNDS_STORAGE,SOUND_SETTINGS_STORAGE,/);
 });

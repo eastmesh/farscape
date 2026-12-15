@@ -414,8 +414,27 @@ function sanitizeTypingSounds(value){
 }
 let typingSounds=sanitizeTypingSounds(null);
 try{typingSounds=sanitizeTypingSounds(JSON.parse(localStorage.getItem(TYPING_SOUNDS_STORAGE)||'null'));}catch{}
+// Settings → Sounds: one switch for every sound, and what plays when a message arrives.
+const SOUND_SETTINGS_STORAGE='farscape.sounds.v1',MESSAGE_SOUND_CHOICES=['default','ping','double','bell'];
+function sanitizeSoundSettings(value){
+  const saved=value && typeof value==='object'?value:{},volume=Number(saved.volume);
+  return {enabled:saved.enabled!==false,messages:saved.messages!==false,skipMuted:saved.skipMuted!==false,
+    defaultSound:MESSAGE_SOUND_CHOICES.includes(saved.defaultSound)?saved.defaultSound:'default',
+    volume:Number.isFinite(volume)?Math.min(100,Math.max(0,Math.round(volume))):100};
+}
+let soundSettings=sanitizeSoundSettings(null);
+try{soundSettings=sanitizeSoundSettings(JSON.parse(localStorage.getItem(SOUND_SETTINGS_STORAGE)||'null'));}catch{}
+// A conversation left on the default sound plays the one chosen in Settings → Sounds.
+function messageSoundFor(mode){
+  return window.ChannelAudio.builtInSound(mode==='default'?soundSettings.defaultSound:mode)||window.ChannelAudio.defaultSound();
+}
+// Arrival keys are a channel's preference id, or `dm:`/`room:` and the contact's; mutes are keyed by the bare id.
+function messageSoundWanted(key){
+  if(!soundSettings.enabled || !soundSettings.messages || !(soundSettings.volume>0))return false;
+  return !(soundSettings.skipMuted && chatMuted.has(`pref:${String(key).replace(/^(dm|room):/,'')}`));
+}
 function playTypingSound(kind){
-  if(!typingSounds[kind] || !(typingSounds.volume>0))return false;
+  if(!soundSettings.enabled || !typingSounds[kind] || !(typingSounds.volume>0))return false;
   try{return !!window.ChannelAudio?.playTyping?.(kind,typingSounds.volume/100);}catch{return false;}
 }
 const typingSoundState=new WeakMap();
@@ -3449,10 +3468,10 @@ $('channelSettingsTest').onclick=async()=>{
     const selected=$('channelSettingsAudio').files[0],mode=$('channelSettingsSoundMode').value;
     if(selected)window.ChannelAudio.validateSound(target.key,selected);
     if(mode==='silent')throw Error('This channel is set to silent.');
-    const sound=window.ChannelAudio.builtInSound(mode)||(selected||(!channelSoundRemovePending && target.record?.blob));
+    const sound=(window.ChannelAudio.builtInSound(mode)?messageSoundFor(mode):null)||(selected||(!channelSoundRemovePending && target.record?.blob));
     if(!sound)throw Error('Choose a sound file first.');
     if(channelSettingsTarget!==target)return;
-    await window.ChannelAudio.play(sound);if(channelSettingsTarget===target)$('channelSettingsStatus').textContent='Sound playback started.';
+    await window.ChannelAudio.play(sound,window,2000,soundSettings.volume/100);if(channelSettingsTarget===target)$('channelSettingsStatus').textContent='Sound playback started.';
   }catch(error){if(channelSettingsTarget===target)$('channelSettingsStatus').textContent=`Unable to play sound: ${error.message || error}. ${/timed out/i.test(String(error?.message||error))?' The browser did not start audio output. Check that an output device is available and the site is allowed to play sound.':' Your browser may require a tap to allow audio.'}`;}
 };
 $('channelSettingsSave').onclick=async()=>{
@@ -3489,12 +3508,13 @@ function processChannelNotifications(state){
   const conversations=(state.contacts||[]).filter(c=>(c.kind==='dm'||c.kind==='room') && c.preferenceId).map(c=>({id:`${c.kind}:${c.preferenceId}`,messages:c.messages}));
   const arrived=channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,[...channels,...conversations]);
   for(const key of arrived){
+    if(!messageSoundWanted(key))continue;
     Promise.resolve().then(()=>readConversationRecord(key)).catch(()=>conversationRecords.get(key)||{
       mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!channelSoundKeys[key]),blob:null
     }).then(record=>{
       if(record.mode==='silent')return;
-      const blob=record.mode==='custom'?record.blob:(window.ChannelAudio.builtInSound(record.mode)||window.ChannelAudio.defaultSound());
-      if(blob)return window.ChannelAudio.play(blob);
+      const blob=record.mode==='custom'?record.blob:messageSoundFor(record.mode);
+      if(blob)return window.ChannelAudio.play(blob,window,2000,soundSettings.volume/100);
       throw Error('The saved sound is unavailable.');
     }).catch(()=>{});
   }
@@ -4025,6 +4045,27 @@ setTypingSounds({});
 $('typingSoundBell').onchange=()=>setTypingSounds({bell:$('typingSoundBell').checked});
 $('typingSoundReturn').onchange=()=>setTypingSounds({carriageReturn:$('typingSoundReturn').checked});
 $('typingSoundVolume').oninput=()=>setTypingSounds({volume:$('typingSoundVolume').value});
+function setSoundSettings(change){
+  soundSettings=sanitizeSoundSettings({...soundSettings,...change});
+  try{localStorage.setItem(SOUND_SETTINGS_STORAGE,JSON.stringify(soundSettings));}catch{}
+  $('soundsEnabled').checked=soundSettings.enabled;$('messageSoundsEnabled').checked=soundSettings.messages;
+  $('messageSoundsSkipMuted').checked=soundSettings.skipMuted;$('messageSoundDefault').value=soundSettings.defaultSound;
+  $('messageSoundVolume').value=String(soundSettings.volume);$('messageSoundVolumeValue').textContent=`${soundSettings.volume}%`;
+  // With every sound off, the rest of the page is shown but greyed out.
+  for(const fieldset of document.querySelectorAll('.message-sounds,.typing-sounds'))fieldset.disabled=!soundSettings.enabled;
+}
+setSoundSettings({});
+$('soundsEnabled').onchange=()=>setSoundSettings({enabled:$('soundsEnabled').checked});
+$('messageSoundsEnabled').onchange=()=>setSoundSettings({messages:$('messageSoundsEnabled').checked});
+$('messageSoundsSkipMuted').onchange=()=>setSoundSettings({skipMuted:$('messageSoundsSkipMuted').checked});
+$('messageSoundDefault').onchange=()=>{setSoundSettings({defaultSound:$('messageSoundDefault').value});$('messageSoundTest').click();};
+$('messageSoundVolume').oninput=()=>setSoundSettings({volume:$('messageSoundVolume').value});
+$('messageSoundTest').onclick=()=>{
+  if(!(soundSettings.volume>0)){$('messageSoundStatus').textContent='The volume is at 0%.';return;}
+  $('messageSoundStatus').textContent='';
+  window.ChannelAudio.play(messageSoundFor('default'),window,2000,soundSettings.volume/100)
+    .catch(error=>{$('messageSoundStatus').textContent=`Unable to play the sound: ${error.message||error}`;});
+};
 // The test buttons play at the chosen volume even when that sound is switched off, so it can be heard before choosing.
 for(const [id,kind] of [['typingSoundTestBell','bell'],['typingSoundTestReturn','carriageReturn']])$(id).onclick=()=>{
   window.ChannelAudio.unlock().catch(()=>{});
@@ -6189,7 +6230,7 @@ const TRACK_LAYOUT_KEYS=[TIMELINE_VIEWS_STORAGE,TRACK_COLOR_STORAGE,HIDDEN_TRACK
   'compactTrackColumn','channelLabelMode','channelEmojiSize','showTrackHeightButtons','hideChannelNamesMobile'];
 const PROFILE_KEYS=[...TRACK_LAYOUT_KEYS,TRACK_HEIGHT_STORAGE,'themeStyle','colorScheme','themeChoice','vividTimeline','messageOutlines','messageEdgeHighlights','buttonOutlines',
   'noExtraPadding','timelineGridLines','timeFormat',CLOCK_COLOR_STORAGE,'meshcore.timeline.clock-style.v1','meshcore.timeline.clock-layout.v1','playheadClockSide','rulerPlayheadClock','rulerDayNight','largeBubblesOnly','distinctSenderColors','pageColorPicker','tooltipFade','jumpZoom','smallMeridiem','headerClockSeconds','headerClockPhones','headerClockLandscape',
-  'showBottomComposer',PACKET_MARGIN_STORAGE,'packetRulerShown',TYPING_SOUNDS_STORAGE,'tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
+  'showBottomComposer',PACKET_MARGIN_STORAGE,'packetRulerShown',TYPING_SOUNDS_STORAGE,SOUND_SETTINGS_STORAGE,'tooltipsEnabled','messageGestures','trackClickAction','zoomArrowsEnabled','messageStacking','channelEmojiFamily',
   'farscape.favorite-emoji.v1','farscape.button-shortcuts.v1',SENDER_COLOR_STORAGE,OWN_BUBBLE_COLOR_STORAGE,'farscape.recent-colors.v1',
   CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground','chatArrivalAnimation','chatSideGlow','chatCentredBubbles','chatShowComposer','farscape.chat-muted.v1',CHAT_COMPOSER_LIFT_STORAGE,'chatTextSize'];
 // Notification choices travel with profiles; the browser's permission does not.
