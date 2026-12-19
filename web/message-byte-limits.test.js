@@ -69,26 +69,74 @@ test('composers split long messages instead of cutting what was typed',()=>{
   assert.match(js,/await sendMessageParts\(destination,text,sendProgress\(destination\),dots\)/);
   assert.doesNotMatch(html,/byte-count/);
 });
-test('host limits from the state replace the defaults',()=>{
-  assert.match(js,/if\(state\.limits\) byteLimits=\{\.\.\.byteLimits,\.\.\.state\.limits\}/);
+test('channel packets include the UTF-8 node name and separator exactly once',async()=>{
+  const ctx=limits({5:'dm',6:'room'}),sent=[];
+  ctx.action=async(_,body)=>sent.push(body.text);
+  for(const name of ['A','Desk Node','Bob 🚲','é'.repeat(15)+'x']){
+    const prefix=name+': ',capacity=160-bytes(prefix);
+    for(const state of [{limit:160},{limits:{channel:capacity}},{limits:{channel:160}},{}]){
+      ctx.updateByteLimits({...state,radio:{name}});
+      assert.equal(ctx.messageByteLimit(0),capacity);
+      assert.equal(ctx.messageByteLimit(5),160);
+      assert.equal(ctx.messageByteLimit(6),151);
+      sent.length=0;
+      const exact='a'.repeat(capacity);
+      assert.equal(await ctx.sendParts(0,exact),1);
+      assert.equal(sent.pop(),exact);
+      assert.equal(await ctx.sendParts(0,exact+'b'),2);
+      assert.equal(bytes(prefix+sent[0]),160);
+      assert.equal(ctx.readPart(sent[0]).text.length,capacity-4);
+      assert.equal(sent.map(p=>ctx.readPart(p).text).join(''),exact+'b');
+    }
+  }
+  ctx.updateByteLimits({radio:{name:'A'},limits:{channel:120}});
+  assert.equal(ctx.messageByteLimit(0),120,'respect a tighter host limit');
+  ctx.updateByteLimits({limit:148});
+  assert.equal(ctx.messageByteLimit(0),148,'legacy host without a name');
 });
-test('compose boxes are green with room, red near each split point, and green again in the next part',()=>{
+test('word boundaries use byte occupancy when a word has multibyte characters',()=>{
+  const ctx=limits(),word='🚲'.repeat(20);
+  const parts=ctx.split(word+' '+'x'.repeat(90),160);
+  assert.equal(ctx.readPart(parts[0]).text,word);
+});
+test('the preview crosses the multipart boundary while a single send still fits',async()=>{
+  const ctx=limits({5:'dm'}),sent=[];
+  ctx.action=async(_,body)=>sent.push(body.text);
+  const first="Testing this is a longer message to test the auto splitting features this should all fit into on message it hasn't started going red yet I don't remember";
+  const second=" whe end New packet";
+  const text=first+second;
+  assert.equal(bytes(first),153);
+  assert.equal(ctx.messageLengthState(5,first),'near');
+  assert.equal(ctx.messageLengthMeasure(5,first+' wh').progress,1);
+  for(const n of [157,159,160,161,172]){
+    const draft=text.slice(0,n),measure=ctx.messageLengthMeasure(5,draft);
+    assert.equal(measure.part,2);
+    assert.equal(measure.limit,156);
+    assert.equal(measure.used,n-153,'starts at the space before whe');
+    assert.equal(measure.parts,n<=160?1:2);
+    sent.length=0;
+    assert.equal(await ctx.sendParts(5,draft),measure.parts);
+    if(n<=160)assert.deepEqual(sent,[draft]);
+    else assert.deepEqual(sent.map(p=>ctx.readPart(p).text),[first,draft.slice(first.length)]);
+  }
+});
+test('compose boxes use the visible text capacity on every part',()=>{
   const ctx=limits({5:'dm'});ctx.set({dm:160,room:151,channel:149});
   assert.equal(ctx.messageLengthState(5,''),'room','green from the start');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(135)),'room');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(136)),'near','the last 24 bytes of 160');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(160)),'near','exactly full still fits');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(161)),'room','a new part has begun');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(134+110)),'near','nearing the second split');
-  const words=Array.from({length:40},()=>'word').join(' ');// 199 bytes: 159 in the first part, 39 in the second
-  assert.equal(ctx.messageLengthState(5,words),'room','measured on the part being typed, split between words as sent');
-  assert.equal(ctx.messageLengthState(5,'🚲'.repeat(35)),'near','counted in bytes, as sent');
+  for(const offset of [0,156]){
+    assert.equal(ctx.messageLengthState(5,'a'.repeat(offset+132)),'room');
+    assert.equal(ctx.messageLengthState(5,'a'.repeat(offset+133)),'near','the last 23 bytes of 156');
+    assert.equal(ctx.messageLengthState(5,'a'.repeat(offset+156)),'near','exactly full');
+    assert.equal(ctx.messageLengthState(5,'a'.repeat(offset+157)),'room','a new part has begun');
+  }
+  assert.equal(ctx.messageLengthState(5,'🚲'.repeat(34)),'near','counted in bytes');
+  assert.equal(ctx.messageLengthState(5,'🚲'.repeat(40)),'room');
+  assert.equal(ctx.messageLengthMeasure(0,'a'.repeat(145)).progress,1);
+  assert.equal(ctx.messageLengthMeasure(0,'a'.repeat(146)).part,2);
   ctx.set({dm:160,room:151,channel:0});assert.equal(ctx.messageLengthState(0,'a'.repeat(200)),'','no limit known, no colour');
-  ctx.set({dm:60,room:151,channel:149});assert.equal(ctx.messageLengthState(5,'a'.repeat(50)),'room','15% of 60 is 9 bytes');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(51)),'near');
 });
 test('the packet margin can be moved, and the colour runs from green at the margin to red at the end of the part',()=>{
-  const ctx=limits({5:'dm'});ctx.set({dm:100,room:151,channel:149});
+  const ctx=limits({5:'dm'});ctx.set({dm:104,room:151,channel:149});
   vm.runInContext('this.measure=messageLengthMeasure;this.colour=packetColour;this.sanitize=sanitizePacketMargin;this.setMargin=v=>packetMargin=sanitizePacketMargin(v);',ctx);
   assert.equal(ctx.sanitize(null),15,'15% unless set');assert.equal(ctx.sanitize('2'),5);assert.equal(ctx.sanitize(90),60);assert.equal(ctx.sanitize('nonsense'),15);
   ctx.setMargin(40);
@@ -96,7 +144,8 @@ test('the packet margin can be moved, and the colour runs from green at the marg
   const m=ctx.measure(5,'a'.repeat(80));
   assert.deepEqual({...m},{limit:100,used:80,from:60,part:1,parts:1,progress:.5});
   assert.equal(ctx.measure(5,'a'.repeat(100)).progress,1,'red once the part is full');
-  assert.deepEqual({...ctx.measure(5,'a'.repeat(110))},{limit:100,used:62,from:60,part:2,parts:2,progress:.05},'includes both packet headers');
+  assert.deepEqual({...ctx.measure(5,'a'.repeat(104))},{limit:100,used:4,from:60,part:2,parts:1,progress:0});
+  assert.deepEqual({...ctx.measure(5,'a'.repeat(162))},{limit:100,used:62,from:60,part:2,parts:2,progress:.05});
   assert.equal(ctx.colour(0),'rgb(48,164,108)');assert.equal(ctx.colour(.5),'rgb(245,165,36)');assert.equal(ctx.colour(1),'rgb(229,72,77)');
   assert.equal(ctx.colour(.25,.5),'rgba(147,165,72,0.5)');
   ctx.set({dm:100,room:151,channel:0});assert.equal(ctx.measure(0,'hello'),null);
@@ -132,4 +181,44 @@ test('interleaved sends stay separate and failed sends restore clean text',async
   ctx.action=async(_,body)=>{if(first)throw Error('busy');first=ctx.readPart(body.text).text;};
   const text='abc  def\n'.repeat(50).trim();
   await assert.rejects(ctx.sendParts(5,text),err=>first+err.unsent===text);
+});
+test('compact markers cost four bytes and cover up to sixteen parts',()=>{
+  const ctx=limits();
+  for(let count=2;count<=16;count++){
+    const text='a'.repeat(156*count);
+    const parts=ctx.split(text,160,true);
+    assert.equal(parts.length,count);
+    const rows=parts.map((p,i)=>{
+      assert.equal(bytes(p),160);
+      assert.equal(ctx.readPart(p).index,i);
+      assert.equal(ctx.readPart(p).text.length,156);
+      return [1,100+5*i,'Alice',p,i];
+    });
+    assert.equal(ctx.stitchMessages(rows.slice(0,-1)).length,count-1,'wait for final marker');
+    const merged=ctx.stitchMessages(rows.reverse());
+    assert.equal(merged.length,1);
+    assert.equal(merged[0][3],text);
+  }
+});
+test('sender timestamps separate reused markers and incomplete or conflicting parts stay readable',()=>{
+  const ctx=limits(),[a,b]=ctx.split('x'.repeat(165),160);
+  const row=(time,text)=>[1,time,'Alice',text,time];
+  const one=row(100,a),two=row(105,b);
+  assert.equal(ctx.stitchMessages([one,row(121,b)]).length,2);
+  assert.equal(ctx.stitchMessages([one,two,row(200,a),row(205,b)]).length,2);
+  assert.equal(ctx.stitchMessages([one,row(100,a+'!'),two]).length,3);
+  const ordinary=row(101,'🚲\ufe0f the middle \u{e0100} stays intact');
+  assert.equal(ctx.stitchMessages([ordinary])[0],ordinary);
+});
+test('guarded v0.9.9 history and unusually long whitespace runs still reassemble',()=>{
+  const ctx=limits(),row=(text,i)=>[1,100+i*5,'Alice',text,i];
+  const legacy=(i,text)=>'\u2060'+String.fromCodePoint(0xe0101,0xe0102,0xe0103,0xe0100+i,0xe0101)+text+'\u2060';
+  assert.equal(ctx.stitchMessages([row(legacy(1,' world'),1),row(legacy(0,'hello'),0)])[0][3],'hello world');
+  for(const text of ['abc'+' '.repeat(300)+'def','🚲'.repeat(700)]){
+    const parts=ctx.split(text,160,true);
+    assert.ok(parts.every(p=>p===p.trim() && bytes(p)<=160));
+    const merged=ctx.stitchMessages(parts.map(row).reverse());
+    assert.equal(merged.length,1);
+    assert.equal(merged[0][3],text);
+  }
 });

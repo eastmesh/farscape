@@ -24,9 +24,18 @@ const sentence='abcdefghi '.repeat(25);
 
 test('typing rings the bell at the margin and plays a carriage return at each new packet',()=>{
   const ctx=load();type(ctx,sentence);
-  // 100-byte packets with a 20% margin: the bell rings at 80 bytes of each packet, the return as the next one starts.
-  assert.deepEqual(ctx.played.map(([kind])=>kind),['bell','carriageReturn','bell','carriageReturn','bell','carriageReturn'],'26 bytes of metadata leave room for seven words per full multipart packet');
+  // 100-byte packets with a 20% margin: the bell rings at 77 of the 96 text bytes, the return as the next one starts.
+  assert.deepEqual(ctx.played.map(([kind])=>kind),['bell','carriageReturn','bell','carriageReturn'],'4 bytes of metadata leave room for nine words per full multipart packet');
   assert.ok(ctx.played.every(([,volume])=>volume===.5),'at the default volume of 50%');
+});
+test('the carriage return follows the preview and does not repeat when markers become necessary',()=>{
+  const ctx=load(),body='a'.repeat(101);
+  type(ctx,body.slice(0,96));
+  assert.deepEqual(ctx.played.map(([kind])=>kind),['bell']);
+  type(ctx,body.slice(0,97),body.slice(0,96));
+  assert.deepEqual(ctx.played.map(([kind])=>kind),['bell','carriageReturn']);
+  type(ctx,body,body.slice(0,97));
+  assert.equal(ctx.played.length,2);
 });
 test('deleting, opening a box with text in it, or typing elsewhere is quiet',()=>{
   const ctx=load();type(ctx,sentence.slice(0,95));ctx.played.length=0;

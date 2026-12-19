@@ -4,7 +4,7 @@
 //! sent, retries and timers, and sends the next request.
 
 use crate::radio::packet::{decrypt_channel_post, payload, ContactCard, Packet};
-use crate::radio::protocol::{error_text, ReceivedMessage, Origin};
+use crate::radio::protocol::{channel_text_limit, error_text, ReceivedMessage, Origin};
 use crate::radio::session::{ContactList, Event, Session};
 use crate::radio::transport::Target;
 use crate::radio::protocol::SendScope;
@@ -431,11 +431,18 @@ impl App {
             _ => true,
         };
         let Some((request, purpose)) = self.session.next(ready) else { return };
-        if let (Request::SendChannelText { index, .. }, Purpose::Send(key @ ChatKey::Channel(secret), id)) = (&request, &purpose) {
+        if let (Request::SendChannelText { index, text, .. }, Purpose::Send(key @ ChatKey::Channel(secret), id)) = (&request, &purpose) {
             // The slot was checked when the message was written; it may have been changed since.
             if !self.channels.iter().any(|c| c.idx == *index && c.secret == *secret && self.confirmed_channels.contains(index)) {
                 self.set_status(*key, *id, Status::Failed);
                 self.note("Channel changed before queued message could be sent".into());
+                return;
+            }
+            // A rename can leave a queued packet too long. The firmware silently
+            // truncates it, which would also strip the multipart end marker.
+            if !self.channel_text_fits(text) {
+                self.set_status(*key, *id, Status::Failed);
+                self.note("Channel message no longer fits with the current node name".into());
                 return;
             }
         }
@@ -597,7 +604,11 @@ impl App {
             (Request::DeviceQuery, Purpose::Refresh, Reply::DeviceInfo(d)) => self.device = Some(d),
             (Request::DeviceQuery, _, Reply::DeviceInfo(d)) => self.on_device_info(d),
             (Request::AppStart, _, Reply::SelfInfo(me)) => self.on_self_info(me),
-            (_, Purpose::NodeChange(id), Reply::Ok) => {
+            (change, Purpose::NodeChange(id), Reply::Ok) => {
+                // Sends already queued will run before the AppStart readback.
+                if let (Request::SetName(name), Some(me)) = (change, self.me.as_mut()) {
+                    me.name = name;
+                }
                 self.settle(id, Ok("saved"));
                 self.ask(Request::AppStart, Purpose::Plain);
             }
@@ -1108,6 +1119,10 @@ impl App {
         self.channels.iter().any(|c| &c.secret == secret && self.confirmed_channels.contains(&c.idx))
     }
 
+    fn channel_text_fits(&self, text: &str) -> bool {
+        self.me.as_ref().is_some_and(|me| text.len() <= channel_text_limit(&me.name))
+    }
+
     pub fn send_text(&mut self, key: ChatKey, body: &str) {
         let body = body.trim();
         if body.is_empty() || !self.connected() {
@@ -1116,6 +1131,8 @@ impl App {
         let timestamp = now() as u32;
         let (request, txt_type) = match key {
             ChatKey::Channel(secret) => {
+                // Retries reuse the original packet, possibly under a longer name.
+                if !self.channel_text_fits(body) { return; }
                 let Some(ch) = self.channels.iter().find(|c| c.secret == secret && self.confirmed_channels.contains(&c.idx)) else { return };
                 (Request::SendChannelText { index: ch.idx, timestamp, text: body.to_string() }, text::PLAIN)
             }
@@ -2587,6 +2604,28 @@ pub(crate) mod tests {
         assert_eq!(app.conn, Conn::Disconnected);
         assert!(!app.session.is_open(), "the link is closed rather than risk a late answer");
         assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn channel_packets_fit_the_acknowledged_name_even_before_readback() {
+        let (mut app, sent) = connected_app();
+        let key = ChatKey::Channel([5; 16]);
+        app.channels.push(Channel { idx: 0, name: "Public".into(), secret: [5; 16] });
+        app.confirmed_channels.insert(0);
+        app.save_name("Desk Node 🚲");
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap()[0], 8);
+        // Exactly full with "Desk Node: ", five bytes too long after the rename.
+        app.send_text(key, &"x".repeat(149));
+        let id = app.chats[&key].msgs.last().unwrap().id;
+        app.receive(&[0]);
+        app.pump();
+        assert!(sent.try_recv().is_err());
+        assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Failed);
+        assert!(!app.retry_text(key, id));
+        assert!(app.msg_ref(key, id).is_some(), "keep the original for editing");
+        app.send_text(key, &"x".repeat(144));
+        assert_eq!(app.chats[&key].msgs.last().unwrap().text.len(), 144);
     }
 
     #[test]

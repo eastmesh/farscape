@@ -370,6 +370,15 @@ let syncChatComposerLift=()=>{},renderChatSide=()=>{};
 // MeshCore firmware limits in UTF-8 bytes; the host reports them, the channel one depends on the companion's name.
 let byteLimits = {dm:160, room:151, channel:0};
 const utf8Length = text => new TextEncoder().encode(String(text ?? '')).length;
+function updateByteLimits(state){
+  const reported=state.limits?.channel ?? state.limit;
+  const name=state.radio?.name;
+  // The host normally deducts "name: " already. Cap a generic or stale
+  // limit at what the current radio can send, without charging twice.
+  const capacity=typeof name==='string'?Math.max(0,160-utf8Length(name+': ')):null;
+  const channel=Number.isFinite(reported)?Math.min(reported,capacity??reported):capacity??0;
+  byteLimits={...byteLimits,...state.limits,channel};
+}
 function messageByteLimit(destination) { const kind=trackKind(destination); return kind==='room' ? byteLimits.room : kind==='channel' ? byteLimits.channel : byteLimits.dm; }
 // What is sent is the trimmed text, so that is what counts toward the limit.
 function messageBytes(destination,text) { const used=utf8Length(String(text ?? '').trim()), limit=messageByteLimit(destination); return {used,limit,left:limit-used,over:used>limit}; }
@@ -384,14 +393,15 @@ function sanitizePacketMargin(value){
 }
 let packetMargin=PACKET_MARGIN_DEFAULT;
 try{packetMargin=sanitizePacketMargin(localStorage.getItem(PACKET_MARGIN_STORAGE));}catch{}
-// Where the part being typed stands: its limit, the bytes used in it, the byte where the margin begins, which part it
-// is, and how far through the margin it is (0 at the margin or before it, 1 when the part is full). Null with no limit.
+// Preview the multipart boundary from the first keystroke. The ruler and
+// sounds follow "part", while the dots show the actual send count "parts".
 function messageLengthMeasure(destination,text){
-  const limit=messageByteLimit(destination);
-  if(!(limit>0))return null; // no limit known (demo mode, or before the radio reports one)
-  const parts=splitMessage(text,limit),used=parts.length?utf8Length(parts[parts.length-1]):0;
+  const packetLimit=messageByteLimit(destination);
+  if(!(packetLimit>0))return null;
+  const {payloads,capacity:limit,count}=messagePlan(text,packetLimit);
+  const used=payloads.length?utf8Length(payloads[payloads.length-1]):0;
   const margin=Math.max(1,Math.round(limit*packetMargin/100)),from=limit-margin;
-  return {limit,used,from,part:Math.max(1,parts.length),parts:parts.length,progress:Math.min(1,Math.max(0,(used-from)/margin))};
+  return {limit,used,from,part:Math.max(1,payloads.length),parts:count,progress:Math.min(1,Math.max(0,(used-from)/margin))};
 }
 function messageLengthState(destination,text){
   const measure=messageLengthMeasure(destination,text);
@@ -447,13 +457,13 @@ const typingSoundState=new WeakMap();
 // margin within the same packet is the bell. Only when the text grew, so deleting back across either stays quiet.
 function typingSoundFor(before,measure,destination,text){
   if(!before || !measure || before.destination!==destination || text.length<=before.length)return null;
-  if(measure.parts>before.parts && before.parts>0)return 'carriageReturn';
-  if(measure.parts===before.parts && measure.used>=measure.from && !before.near)return 'bell';
+  if(measure.part>before.part && before.length>0)return 'carriageReturn';
+  if(measure.part===before.part && measure.used>=measure.from && !before.near)return 'bell';
   return null;
 }
 function cueTypingSound(box,measure,destination,text){
   const before=typingSoundState.get(box),active=typeof document!=='undefined'?document.activeElement:null;
-  typingSoundState.set(box,measure?{destination,length:text.length,parts:measure.parts,near:measure.used>=measure.from}:null);
+  typingSoundState.set(box,measure?{destination,length:text.length,part:measure.part,near:measure.used>=measure.from}:null);
   if(!active || (active!==box && !box.contains?.(active)))return null;
   const kind=typingSoundFor(before,measure,destination,text);
   if(kind)playTypingSound(kind);
@@ -468,7 +478,7 @@ function markMessageLength(box,destination,text){
     box.style.setProperty?.('--length-glow',packetColour(measure.progress,.6));
     box.style.setProperty?.('--length-tint',packetColour(measure.progress,.16+.1*measure.progress));
   }else delete box.dataset.length;
-  showPacketDots(box,destination,text);
+  showPacketDots(box,destination,text,measure);
 }
 // Packet dots: above a compose box, one dot for each message a long text will go out as (none while it fits in one).
 // Once sent, the dots stay while the parts go out, and each fades away as its part has been sent.
@@ -477,7 +487,7 @@ function packetDotsHost(box){return box.tagName==='TEXTAREA' || box.id==='messag
 function packetDotsRow(box,create){
   const host=packetDotsHost(box);
   let row=[...host.children].find(child=>child.classList.contains('packet-dots'));
-  if(!row && create){row=document.createElement('div');row.className='packet-dots';row.setAttribute('aria-hidden','true');host.append(row);}
+  if(!row && create){row=document.createElement('div');row.className='packet-dots';row.setAttribute('role','img');host.append(row);}
   return row;
 }
 // Over a box that is the text area itself (the bottom composer), its form makes room at its top while the dots show, and
@@ -491,30 +501,35 @@ function placePacketDots(box,row){
   if(box.tagName!=='TEXTAREA')return;
   requestAnimationFrame(()=>{
     const first=Math.min(...[...packetDotsHost(box).children].filter(child=>child!==row && child.offsetParent).map(child=>child.offsetTop),box.offsetTop);
-    row.style.left=`${box.offsetLeft}px`;row.style.width=`${box.offsetWidth}px`;row.style.top=`${Math.max(0,first-9)}px`;
+    row.style.left=`${box.offsetLeft}px`;row.style.width=`${box.offsetWidth}px`;row.style.top=`${Math.max(0,first-15)}px`;
   });
 }
-function renderPacketDots(box,count){
-  const row=packetDotsRow(box,count>1);if(!row)return null;
-  row.hidden=count<2;
-  if(box.tagName==='TEXTAREA')packetDotsHost(box).classList.toggle('has-packet-dots',count>1);
-  if(row.children.length!==count || row.querySelector('.sent'))row.replaceChildren(...Array.from({length:count},()=>document.createElement('i')));
-  if(count>1)placePacketDots(box,row);
-  row.title=count>1?`Sends as ${count} messages`:'';
+function renderPacketDots(box,count,measure=null){
+  const row=packetDotsRow(box,count>0);if(!row)return null;
+  row.hidden=count===0;
+  if(box.tagName==='TEXTAREA')packetDotsHost(box).classList.toggle('has-packet-dots',count>0);
+  const dots=count>1?count:0;
+  if(row.children.length!==dots || row.querySelector('.sent'))row.replaceChildren(...Array.from({length:dots},()=>document.createElement('i')));
+  // Capacity already excludes the channel prefix and the invisible marker.
+  // While the preview is ahead of the send count, make the distinction explicit.
+  const usage=measure && count ? measure.used+'/'+measure.limit+' B'+(measure.part>count?' · 1 packet':'') : '';
+  if(usage)row.dataset.usage=usage;else delete row.dataset.usage;
+  row.title=count?'Sends as '+count+(count===1?' packet':' packets'):'';
+  row.setAttribute('aria-label',usage?('Part '+measure.part+', '+measure.used+' of '+measure.limit+' text bytes. '+row.title):row.title);
+  if(count)placePacketDots(box,row);
   return row;
 }
 // The room the dots take above a box, so a bubble kept on screen keeps its dots there too.
-function packetDotsSpace(box){const row=packetDotsRow(box,false);return row && !row.hidden?16:0;}
-function showPacketDots(box,destination,text){
+function packetDotsSpace(box){const row=packetDotsRow(box,false);return row && !row.hidden?Math.max(18,row.offsetHeight):0;}
+function showPacketDots(box,destination,text,measure=messageLengthMeasure(destination,text)){
   if(box.dataset.packetsSending)return;
-  const limit=messageByteLimit(destination);
-  renderPacketDots(box,limit>0?splitMessage(text,limit).length:0);
+  renderPacketDots(box,measure?.parts??0,measure);
 }
 // Shows the dots of a send that is starting from `box` and returns the onSent callback for sendMessageParts, which
 // fades each part's dot as it goes. Its `done()` puts the dots back to what the box holds by then (`current()`).
 let packetSendCount=0;
 function packetDotsSending(box,destination,text,current){
-  const total=splitMessage(text,messageByteLimit(destination)).length;
+  const total=messagePlan(text,messageByteLimit(destination)).count;
   const sent=part=>{if(box.dataset.packetsSending===token)row?.children[part-1]?.classList.add('sent');};
   const token=String(++packetSendCount),row=total>1?renderPacketDots(box,total):null;
   if(row)box.dataset.packetsSending=token;
@@ -525,8 +540,8 @@ function packetDotsSending(box,destination,text,current){
   },row?400:0);
   return sent;
 }
-// A message longer than the destination's byte limit is sent as several messages, in order. Each part breaks after
-// the last space or line break that fits (a word too long for one part is cut between characters), and is trimmed.
+// Prefer a word boundary if it fills at least half the available bytes.
+// Marked parts keep the whitespace so the receiver can join them exactly.
 const charBytes=ch=>{const code=ch.codePointAt(0);return code<0x80?1:code<0x800?2:code<0x10000?3:4;};
 function splitPayload(text,limit,preserve=false){
   const chars=Array.from(String(text ?? '').trim()),parts=[];
@@ -536,8 +551,15 @@ function splitPayload(text,limit,preserve=false){
     let to=from,bytes=0;
     while(to<chars.length && bytes+charBytes(chars[to])<=limit) bytes+=charBytes(chars[to++]);
     if(to<chars.length){
-      let space=to;while(space>from && !/\s/.test(chars[space])) space--;
-      if(space>from && space-from>=(to-from)/2) to=space;
+      let space=to,wordBytes=bytes;
+      while(space>from && !/\s/.test(chars[space])) wordBytes-=charBytes(chars[--space]);
+      if(space>from && wordBytes>=bytes/2) to=space;
+      // Keep a run of spaces together behind the next packet's prefix.
+      if(preserve){
+        let end=to;
+        while(end>from && /[\s\u0085]/.test(chars[end-1]))end--;
+        if(end>from)to=end;
+      }
     }
     if(preserve){parts.push(chars.slice(from,to).join(''));from=to;continue;}
     const part=chars.slice(from,to).join('').trim();if(part) parts.push(part);
@@ -545,21 +567,49 @@ function splitPayload(text,limit,preserve=false){
   }
   return parts;
 }
-// Word joiners protect boundary whitespace from trim(). Five supplementary
-// variation selectors encode three base-240 ID digits, zero-based index and count-1.
-const partGuard='\u2060',partBase=0xe0100,partOverhead=26;
+// One 4-byte variation selector. Each of eight rotating slots has 30 codes:
+// 0..14 for non-final indices 0..14, 15..29 for final indices 1..15.
+// Keep the guarded v0.9.9 format for longer series and whitespace-only chunks.
+const partGuard='\u2060',partBase=0xe0100,partOverhead=4,legacyOverhead=26;
+let nextPartSlot=Math.floor(Math.random()*8);
 const partPattern=/^\u2060([\u{e0100}-\u{e01ef}]{3})([\u{e0100}-\u{e01ef}])([\u{e0100}-\u{e01ef}])([\s\S]+)\u2060$/u;
+// Even when the whole draft fits unmarked, preview where it would break
+// if typing continues. Only multiple transmitted packets need markers.
+function messagePlan(text,limit){
+  const body=String(text??'').trim(),capacity=limit-partOverhead;
+  if(limit>=legacyOverhead+4){
+    const payloads=splitPayload(body,capacity,true);
+    if(payloads.length<=16 && !payloads.some(p=>/[\s\u0085]$/.test(p))){
+      const count=payloads.length>1 && utf8Length(body)<=limit?1:payloads.length;
+      return {body,payloads,capacity,count,format:'compact'};
+    }
+    if(utf8Length(body)<=limit)return {body,payloads:[body],capacity:limit,count:1};
+    const guarded=splitPayload(body,limit-legacyOverhead,true);
+    if(guarded.length<=240)return {body,payloads:guarded,capacity:limit-legacyOverhead,count:guarded.length,format:'legacy'};
+  }
+  // Plain splitting for tiny limits or pastes beyond the history window.
+  const payloads=splitPayload(body,limit);
+  return {body,payloads,capacity:limit,count:payloads.length};
+}
 function splitMessage(text,limit,send=false){
-  const body=String(text??'').trim();
-  if(!body || utf8Length(body)<=limit || limit<partOverhead+4)return splitPayload(body,limit);
-  const parts=splitPayload(body,limit-partOverhead,true);
-  // Keep legacy splitting for pastes beyond the format and history window.
-  if(parts.length>240)return splitPayload(body,limit);
+  const {body,payloads:parts,count,format}=messagePlan(text,limit);
+  if(count===1)return [body];
+  if(!format || !count)return parts;
+  if(format==='compact'){
+    const slot=send?nextPartSlot++%8:0;
+    return parts.map((part,i)=>String.fromCodePoint(partBase+slot*30+i+(i===count-1?14:0))+part);
+  }
   const id=send?Math.floor(Math.random()*240**3):0;
   const prefix=partGuard+String.fromCodePoint(partBase+Math.floor(id/57600),partBase+Math.floor(id/240)%240,partBase+id%240);
   return parts.map((part,i)=>prefix+String.fromCodePoint(partBase+i,partBase+parts.length-1)+part+partGuard);
 }
 function readPart(text){
+  if(typeof text!=='string')return null;
+  const code=text.codePointAt(0)-partBase;
+  if(code>=0 && code<240 && text.length>2){
+    const order=code%30,last=order>=15,index=last?order-14:order;
+    return {id:Math.floor(code/30),index,total:last?index+1:null,text:text.slice(2)};
+  }
   const match=partPattern.exec(text);
   if(!match)return null;
   const index=match[2].codePointAt(0)-partBase,total=match[3].codePointAt(0)-partBase+1;
@@ -575,23 +625,44 @@ function stitchMessages(rows){
     const clean=row.slice();clean[3]=part.text;
     result.push(clean);
     if(row[7])continue;
-    const key=JSON.stringify([row[0],row[2],part.id,part.total]);
-    if(!groups.has(key))groups.set(key,{total:part.total,parts:new Map(),rows:[],conflict:false});
-    const group=groups.get(key),previous=group.parts.get(part.index);
-    if(previous && previous[3]!==part.text)group.conflict=true;
-    group.parts.set(part.index,clean);
-    group.rows.push(clean);
+    const key=JSON.stringify([row[0],row[2],part.id]);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push({part,row:clean});
   }
   const hidden=new Set();
-  for(const {total,parts,rows:members,conflict} of groups.values()){
-    const first=parts.get(0);
-    if(conflict || !first || parts.size!==total)continue;
-    const times=members.map(m=>m[1]);
-    if(Math.max(...times)-Math.min(...times)>3600)continue;
-    first[3]=Array.from({length:parts.size},(_,i)=>parts.get(i)[3]).join('');
-    for(const m of members)if(m!==first)hidden.add(m);
+  for(const entries of groups.values()){
+    // History can arrive backwards. Use sender timestamps (seconds), allowing
+    // four normal five-second send intervals between compact packets.
+    entries.sort((a,b)=>a.row[1]-b.row[1]);
+    const compact=typeof entries[0].part.id==='number';
+    let from=0;
+    for(let i=1;i<=entries.length;i++){
+      if(i<entries.length && (!compact || entries[i].row[1]-entries[i-1].row[1]<=20))continue;
+      const batch=entries.slice(from,i);
+      from=i;
+      if(batch[batch.length-1].row[1]-batch[0].row[1]<=3600)mergeParts(batch,hidden);
+    }
   }
   return result.filter(m=>!hidden.has(m));
+}
+function mergeParts(batch,hidden){
+  const parts=new Map();
+  let total=null;
+  for(const {part,row} of batch){
+    if(part.total!==null){
+      if(total!==null && part.total!==total)return;
+      total=part.total;
+    }
+    const previous=parts.get(part.index);
+    if(previous && (previous[3]!==part.text || previous[1]!==row[1]))return;
+    parts.set(part.index,row);
+  }
+  if(total===null || parts.size!==total)return;
+  const ordered=Array.from({length:total},(_,i)=>parts.get(i));
+  if(ordered.some(row=>!row))return;
+  const first=ordered[0];
+  first[3]=ordered.map(row=>row[3]).join('');
+  for(const {row} of batch)if(row!==first)hidden.add(row);
 }
 // Send `text` to `destination`, split to fit the radio's limit. If a part fails, the error says what was not sent.
 // A long message goes out as several, five seconds apart, so the mesh carries each before the next.
@@ -5143,7 +5214,8 @@ async function refresh() {
     renderConnectionNow(state);
     $('forget').hidden=!state.remembered;
     radioReady=state.connection==='Connected' && !!state.radio;
-    if(state.limits) byteLimits={...byteLimits,...state.limits}; else if(Number.isFinite(state.limit)) byteLimits.channel=state.limit;
+    const previousChannelLimit=byteLimits.channel;
+    updateByteLimits(state);
     regionSupport=state.regions&&typeof state.regions==='object'?state.regions:{supported:false,everywhere:false,default:null};
     $('radioSettings').hidden=!radioReady;
     $('deviceSettings').hidden=!radioReady;
@@ -5181,6 +5253,10 @@ async function refresh() {
       view(mode);
       signature=next;
     } else syncComposer();
+    if(previousChannelLimit!==byteLimits.channel){
+      if(!$('timelineComposeBubble').hidden)markTimelineComposerLength();
+      if(zoomReplying)resizeMessageZoomReply();
+    }
     const arrived=processChannelNotifications(state);
     if(arrived?.length)glowForArrivals(arrived,state);
     if(arrived?.length)notifyArrivals(arrived);

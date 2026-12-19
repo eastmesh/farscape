@@ -7,6 +7,13 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-19 · 0.9.91
+
+- **Track groups** have larger arrows for expanding and collapsing the group.
+- **Long messages** now use a four-byte ordering marker for up to 16 parts in most cases. Update both clients to reassemble the new format. Older messages still join as before.
+- **Message composers** show the UTF-8 bytes used and available per part, allowing for the radio name on channels and the invisible marker. The dots show how many packets will actually go out.
+- Renaming a radio updates open composers. Queued or retried channel packets that no longer fit stay visible as failed instead of being cut short.
+
 ## 2026-12-19 · 0.9.9
 
 - **Long messages** from updated Farscape clients now appear as one message when all packets arrive, even out of order. Incomplete messages stay readable, and each sent packet can still be retried separately.

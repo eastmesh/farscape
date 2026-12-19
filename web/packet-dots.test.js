@@ -26,17 +26,17 @@ const dots=box=>box.children.find(c=>c.classes.has('packet-dots'));
 
 test('a message that fits shows no dots; a longer one shows one per part',()=>{
   const {api}=load(),box=element();
-  api.showPacketDots(box,0,'short');assert.equal(dots(box),undefined,'nothing added while it fits');
+  api.showPacketDots(box,0,'short');assert.equal(dots(box).children.length,0);assert.equal(dots(box).dataset.usage,'5/20 B');
   api.showPacketDots(box,0,words(8));const row=dots(box);
   assert.equal(row.hidden,false);assert.equal(row.children.length,3,'three parts of up to 20 bytes');
-  assert.equal(api.packetDotsSpace(box),16);
-  api.showPacketDots(box,0,'short again');assert.equal(row.hidden,true);assert.equal(api.packetDotsSpace(box),0);
+  assert.equal(api.packetDotsSpace(box),40);
+  api.showPacketDots(box,0,'');assert.equal(row.hidden,true);assert.equal(api.packetDotsSpace(box),0);
 });
 test('over the bottom composer the dots sit above the text area, and its form makes room for them',()=>{
   const {api}=load(),form=element('FORM'),draft=element('TEXTAREA');form.append(draft);
   api.showPacketDots(draft,0,words(8));const row=dots(form);
   assert.equal(row.children.length,3);assert.ok(form.classes.has('has-packet-dots'));
-  assert.deepEqual({...row.style},{left:'10px',width:'300px',top:'11px'});
+  assert.deepEqual({...row.style},{left:'10px',width:'300px',top:'5px'});
   api.showPacketDots(draft,0,'');assert.ok(!form.classes.has('has-packet-dots'));
 });
 test('when the destination wraps above the text area, the dots sit above the destination',()=>{
@@ -44,7 +44,7 @@ test('when the destination wraps above the text area, the dots sit above the des
   Object.assign(destination,{offsetTop:12,offsetParent:form});Object.assign(draft,{offsetTop:40,offsetParent:form});
   form.append(destination);form.append(draft);
   api.showPacketDots(draft,0,words(8));
-  assert.equal(dots(form).style.top,'3px');
+  assert.equal(dots(form).style.top,'0px');
 });
 test('the dots go above every compose box and the big reply, so they sit above its ruler',()=>{
   assert.match(html,/\.packet-dots\{position:absolute;left:0;right:0;bottom:100%;/);
@@ -72,10 +72,25 @@ test('a newer send keeps its dots when an older one finishes',()=>{
   first(1,3);assert.ok(!dots(box).children[0].classes.has('sent'),'the older send no longer marks dots');
   second(1,4);assert.ok(dots(box).children[0].classes.has('sent'));
 });
+test('the colour previews a second part before the dots show two actual sends',()=>{
+  const ctx=load(),box=element();
+  ctx.set({dm:160,room:151,channel:149});
+  ctx.markMessageLength(box,0,'x'.repeat(145));
+  assert.equal(box.dataset.length,'near');
+  for(const length of [146,149]){
+    ctx.markMessageLength(box,0,'x'.repeat(length));
+    assert.equal(box.dataset.length,'room');
+    assert.equal(dots(box).children.length,0,'still a single packet');
+    assert.equal(dots(box).dataset.usage,(length-145)+'/145 B · 1 packet');
+  }
+  ctx.markMessageLength(box,0,'x'.repeat(150));
+  assert.equal(dots(box).dataset.usage,'5/145 B');
+  assert.equal(dots(box).children.length,2);
+  assert.equal(dots(box).hidden,false);
+});
 test('all three composers show dots and pass them to the send',()=>{
-  assert.match(js,/function markMessageLength\(box,destination,text\)\{[\s\S]*?\n  \}else delete box\.dataset\.length;\n  showPacketDots\(box,destination,text\);/);
   assert.equal(js.match(/const dots=(?:live\?)?packetDotsSending\(/g).length,3);
   assert.equal(js.match(/,dots\);/g).length,3);
   assert.match(html,/\.packet-dots i\.sent\{opacity:0;/);
-  assert.match(html,/#composer\.has-packet-dots\{padding-top:11px\}/);
+  assert.match(html,/#composer\.has-packet-dots\{padding-top:17px\}/);
 });
