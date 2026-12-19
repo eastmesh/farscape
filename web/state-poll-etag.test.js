@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const server=readFileSync(new URL('../src/web.rs',import.meta.url),'utf8');
-const source=app.slice(app.indexOf("let signature = '', refreshing = false;"),app.indexOf('async function devices()'));
+const source=app.slice(app.indexOf('const partGuard='),app.indexOf('// Send '))+app.slice(app.indexOf("let signature = '', refreshing = false;"),app.indexOf('async function devices()'));
 const connectionIndicator=app.slice(app.indexOf('function setConnectionIndicator('),app.indexOf('const messageActionCopy='));
 function harness(fetchImpl,view) {
  const elements=new Map();const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'Loading…',hidden:false,value:'',dataset:{},querySelector:()=>({textContent:''}),querySelectorAll:()=>[],setAttribute(k,v){this[k]=v}});return elements.get(id)};

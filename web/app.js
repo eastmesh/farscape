@@ -528,7 +528,7 @@ function packetDotsSending(box,destination,text,current){
 // A message longer than the destination's byte limit is sent as several messages, in order. Each part breaks after
 // the last space or line break that fits (a word too long for one part is cut between characters), and is trimmed.
 const charBytes=ch=>{const code=ch.codePointAt(0);return code<0x80?1:code<0x800?2:code<0x10000?3:4;};
-function splitMessage(text,limit){
+function splitPayload(text,limit,preserve=false){
   const chars=Array.from(String(text ?? '').trim()),parts=[];
   if(!chars.length || !(limit>=4)) return chars.length && utf8Length(chars.join(''))<=limit ? [chars.join('')] : [];
   let from=0;
@@ -539,10 +539,59 @@ function splitMessage(text,limit){
       let space=to;while(space>from && !/\s/.test(chars[space])) space--;
       if(space>from && space-from>=(to-from)/2) to=space;
     }
+    if(preserve){parts.push(chars.slice(from,to).join(''));from=to;continue;}
     const part=chars.slice(from,to).join('').trim();if(part) parts.push(part);
     from=to;while(from<chars.length && /\s/.test(chars[from])) from++;
   }
   return parts;
+}
+// Word joiners protect boundary whitespace from trim(). Five supplementary
+// variation selectors encode three base-240 ID digits, zero-based index and count-1.
+const partGuard='\u2060',partBase=0xe0100,partOverhead=26;
+const partPattern=/^\u2060([\u{e0100}-\u{e01ef}]{3})([\u{e0100}-\u{e01ef}])([\u{e0100}-\u{e01ef}])([\s\S]+)\u2060$/u;
+function splitMessage(text,limit,send=false){
+  const body=String(text??'').trim();
+  if(!body || utf8Length(body)<=limit || limit<partOverhead+4)return splitPayload(body,limit);
+  const parts=splitPayload(body,limit-partOverhead,true);
+  // Keep legacy splitting for pastes beyond the format and history window.
+  if(parts.length>240)return splitPayload(body,limit);
+  const id=send?Math.floor(Math.random()*240**3):0;
+  const prefix=partGuard+String.fromCodePoint(partBase+Math.floor(id/57600),partBase+Math.floor(id/240)%240,partBase+id%240);
+  return parts.map((part,i)=>prefix+String.fromCodePoint(partBase+i,partBase+parts.length-1)+part+partGuard);
+}
+function readPart(text){
+  const match=partPattern.exec(text);
+  if(!match)return null;
+  const index=match[2].codePointAt(0)-partBase,total=match[3].codePointAt(0)-partBase+1;
+  return total>=2 && index<total?{id:match[1],index,total,text:match[4]}:null;
+}
+// Project the radio history into chat rows. Keep outgoing packets separate for
+// individual delivery status and retries. Missing or conflicting parts stay visible.
+function stitchMessages(rows){
+  const groups=new Map(),result=[];
+  for(const row of rows){
+    const part=readPart(row[3]);
+    if(!part){result.push(row);continue;}
+    const clean=row.slice();clean[3]=part.text;
+    result.push(clean);
+    if(row[7])continue;
+    const key=JSON.stringify([row[0],row[2],part.id,part.total]);
+    if(!groups.has(key))groups.set(key,{total:part.total,parts:new Map(),rows:[],conflict:false});
+    const group=groups.get(key),previous=group.parts.get(part.index);
+    if(previous && previous[3]!==part.text)group.conflict=true;
+    group.parts.set(part.index,clean);
+    group.rows.push(clean);
+  }
+  const hidden=new Set();
+  for(const {total,parts,rows:members,conflict} of groups.values()){
+    const first=parts.get(0);
+    if(conflict || !first || parts.size!==total)continue;
+    const times=members.map(m=>m[1]);
+    if(Math.max(...times)-Math.min(...times)>3600)continue;
+    first[3]=Array.from({length:parts.size},(_,i)=>parts.get(i)[3]).join('');
+    for(const m of members)if(m!==first)hidden.add(m);
+  }
+  return result.filter(m=>!hidden.has(m));
 }
 // Send `text` to `destination`, split to fit the radio's limit. If a part fails, the error says what was not sent.
 // A long message goes out as several, five seconds apart, so the mesh carries each before the next.
@@ -553,12 +602,12 @@ const splitPartGap=()=>new Promise(resolve=>setTimeout(resolve,SPLIT_PART_GAP_MS
 // Sends in progress, which a reload (layout sync) must wait for: it would stop the parts still to go.
 let messageSendsInFlight=0;
 async function sendMessageParts(destination,text,onPart,onSent) {
-  const parts=splitMessage(text,messageByteLimit(destination));
+  const parts=splitMessage(text,messageByteLimit(destination),true);
   messageSendsInFlight++;
   try{
     for(let i=0;i<parts.length;i++){
       try{if(i)await splitPartGap();if(onPart)onPart(i+1,parts.length);await action('send',{destination,text:parts[i]});}
-      catch(err){if(i)err.unsent=parts.slice(i).join(' ');if(onPart)onPart(parts.length+1,parts.length);throw err;}
+      catch(err){if(i)err.unsent=readPart(parts[0])?parts.slice(i).map(p=>readPart(p).text).join(''):parts.slice(i).join(' ');if(onPart)onPart(parts.length+1,parts.length);throw err;}
       if(onSent)onSent(i+1,parts.length);
     }
   }finally{messageSendsInFlight--;}
@@ -5119,7 +5168,7 @@ async function refresh() {
       channelPreferenceIds.clear();channelSlots.clear();channelRegions.clear();
       state.channels.forEach(ch=>{if(Number.isInteger(ch.slot))channelSlots.set(ch.id,ch.slot);if(typeof ch.region==='string')channelRegions.set(ch.id,ch.region);channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
       resetDefaultTrackColors();contacts.clear();contactPreferenceIds.clear(); (state.contacts||[]).forEach(c=>{contacts.set(c.id,c);if(c.preferenceId)contactPreferenceIds.set(c.id,c.preferenceId);});
-      data=[...state.channels,...contacts.values()].flatMap(ch=>ch.messages).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
+      data=[...state.channels,...contacts.values()].flatMap(ch=>stitchMessages(ch.messages)).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
       if (prior) selected=data.find(m=>m[0]===prior[0] && m[4]===prior[4]) || null;
       // The enlarged message follows its refreshed copy; a reply being typed is left alone.
       if (priorZoom) {

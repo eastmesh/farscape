@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-19 · 0.9.9
+
+- **Long messages** from updated Farscape clients now appear as one message when all packets arrive, even out of order. Incomplete messages stay readable, and each sent packet can still be retried separately.
+
 ## 2026-12-15
 
 - **Reverse proxy** support lets one Farscape server work on multiple domain names. Set `--trusted-proxy IP` or `MESHCORE_TRUSTED_PROXY` and follow the Caddy or nginx examples in INSTALL.md.

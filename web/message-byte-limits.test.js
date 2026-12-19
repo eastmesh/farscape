@@ -29,7 +29,7 @@ test('a long message is split between words, every part within the limit',()=>{
   const ctx=limits(),text=Array.from({length:60},(_,i)=>`word${i}`).join(' ');
   const parts=[...ctx.split(text,40)];
   assert.ok(parts.length>1);for(const part of parts){assert.ok(bytes(part)<=40,part);assert.equal(part,part.trim());}
-  assert.equal(parts.join(' '),text,'no text is lost and words are not cut');
+  assert.equal(parts.map(p=>ctx.readPart(p).text).join(''),text,'no text is lost and words are not cut');
   assert.deepEqual([...ctx.split('line one\nline two',12)],['line one','line two'],'line breaks are break points too');
 });
 test('a word longer than a part is cut between whole characters',()=>{
@@ -79,7 +79,7 @@ test('compose boxes are green with room, red near each split point, and green ag
   assert.equal(ctx.messageLengthState(5,'a'.repeat(136)),'near','the last 24 bytes of 160');
   assert.equal(ctx.messageLengthState(5,'a'.repeat(160)),'near','exactly full still fits');
   assert.equal(ctx.messageLengthState(5,'a'.repeat(161)),'room','a new part has begun');
-  assert.equal(ctx.messageLengthState(5,'a'.repeat(160+136)),'near','nearing the second split');
+  assert.equal(ctx.messageLengthState(5,'a'.repeat(134+110)),'near','nearing the second split');
   const words=Array.from({length:40},()=>'word').join(' ');// 199 bytes: 159 in the first part, 39 in the second
   assert.equal(ctx.messageLengthState(5,words),'room','measured on the part being typed, split between words as sent');
   assert.equal(ctx.messageLengthState(5,'🚲'.repeat(35)),'near','counted in bytes, as sent');
@@ -96,8 +96,40 @@ test('the packet margin can be moved, and the colour runs from green at the marg
   const m=ctx.measure(5,'a'.repeat(80));
   assert.deepEqual({...m},{limit:100,used:80,from:60,part:1,parts:1,progress:.5});
   assert.equal(ctx.measure(5,'a'.repeat(100)).progress,1,'red once the part is full');
-  assert.deepEqual({...ctx.measure(5,'a'.repeat(110))},{limit:100,used:10,from:60,part:2,parts:2,progress:0},'green again in the next part');
+  assert.deepEqual({...ctx.measure(5,'a'.repeat(110))},{limit:100,used:62,from:60,part:2,parts:2,progress:.05},'includes both packet headers');
   assert.equal(ctx.colour(0),'rgb(48,164,108)');assert.equal(ctx.colour(.5),'rgb(245,165,36)');assert.equal(ctx.colour(1),'rgb(229,72,77)');
   assert.equal(ctx.colour(.25,.5),'rgba(147,165,72,0.5)');
   ctx.set({dm:100,room:151,channel:0});assert.equal(ctx.measure(0,'hello'),null);
+});
+test('radio packets reassemble out of order without losing whitespace or Unicode',async()=>{
+  const ctx=limits(),sent=[];
+  ctx.set({channel:149});
+  ctx.action=async(_,body)=>sent.push(body.text);
+  const text=('🚲'.repeat(30)+'  \n\t'+'x'.repeat(200)+'é').repeat(2);
+  await ctx.sendParts(0,text);
+  assert.ok(sent.length>2 && sent.every(p=>bytes(p)<=149 && p===p.trim()));
+  const rows=sent.map((p,i)=>[0,100+i,'Alice',p,i,'Received',0,false]);
+  const merged=ctx.stitchMessages([...rows,rows[1]].reverse());
+  assert.equal(merged.length,1);
+  assert.equal(merged[0][3],text);
+  assert.equal(rows[0][3],sent[0]);
+  assert.equal(ctx.stitchMessages(rows.slice(1)).length,rows.length-1);
+  for(const [field,value] of [[0,1],[2,'Bob'],[7,true],[1,5000]]){
+    const mixed=rows.map(r=>r.slice());mixed[0][field]=value;
+    assert.equal(ctx.stitchMessages(mixed).length,rows.length);
+  }
+  const plain=[0,0,'Alice','\u2060ordinary\u2060'];
+  assert.equal(ctx.stitchMessages([plain])[0],plain);
+});
+test('interleaved sends stay separate and failed sends restore clean text',async()=>{
+  const ctx=limits({5:'dm'}),rows=[];
+  ctx.set({dm:160});
+  ctx.action=async(_,body)=>rows.push([5,100,'Alice',body.text]);
+  for(const c of ['a','b'])await ctx.sendParts(5,c.repeat(250));
+  const merged=ctx.stitchMessages([rows[0],rows[2],rows[3],rows[1]]);
+  assert.deepEqual(Array.from(merged,m=>m[3]),['a'.repeat(250),'b'.repeat(250)]);
+  let first;
+  ctx.action=async(_,body)=>{if(first)throw Error('busy');first=ctx.readPart(body.text).text;};
+  const text='abc  def\n'.repeat(50).trim();
+  await assert.rejects(ctx.sendParts(5,text),err=>first+err.unsent===text);
 });

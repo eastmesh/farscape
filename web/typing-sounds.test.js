@@ -25,7 +25,7 @@ const sentence='abcdefghi '.repeat(25);
 test('typing rings the bell at the margin and plays a carriage return at each new packet',()=>{
   const ctx=load();type(ctx,sentence);
   // 100-byte packets with a 20% margin: the bell rings at 80 bytes of each packet, the return as the next one starts.
-  assert.deepEqual(ctx.played.map(([kind])=>kind),['bell','carriageReturn','bell','carriageReturn'],'the third packet holds about 50 bytes, short of its margin');
+  assert.deepEqual(ctx.played.map(([kind])=>kind),['bell','carriageReturn','bell','carriageReturn','bell','carriageReturn'],'26 bytes of metadata leave room for seven words per full multipart packet');
   assert.ok(ctx.played.every(([,volume])=>volume===.5),'at the default volume of 50%');
 });
 test('deleting, opening a box with text in it, or typing elsewhere is quiet',()=>{
