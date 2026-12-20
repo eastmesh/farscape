@@ -29,6 +29,7 @@ pub struct Packet<'a> {
     /// Flooded (relayed by everyone, each adding itself to the path) rather than sent along a set route.
     pub flood: bool,
     pub hash_size: usize,
+    pub path_len: u8,
     /// For a flood, the relays so far, oldest first; for a set route, the relays still to come.
     pub path: &'a [u8],
     pub payload: &'a [u8],
@@ -43,9 +44,10 @@ impl<'a> Packet<'a> {
         if route == 0 || route == 3 {
             r.take(4)?;
         }
-        let (hops, hash_size) = path_shape(r.u8()?);
+        let path_len = r.u8()?;
+        let (hops, hash_size) = path_shape(path_len);
         let path = r.take(hops * hash_size)?;
-        Some(Packet { payload_type: (header >> 2) & 0x0F, flood: route <= 1, hash_size, path, payload: r.rest() })
+        Some(Packet { payload_type: (header >> 2) & 0x0F, flood: route <= 1, hash_size, path_len, path, payload: r.rest() })
     }
 
     /// The hash of the relay that sent this copy, on a flood.

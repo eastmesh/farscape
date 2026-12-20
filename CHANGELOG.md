@@ -7,6 +7,13 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-20 · 0.10.0
+
+- **Address book** groups companions, rooms and channels under a person's name. Add people from Chat or Settings → Contacts, then search by name to open their chats. Each browser keeps a separate book for each radio.
+- **Extra channels** in Settings → Advanced → Channels lets you save more channels on the server than fit on the radio. With rotation enabled, Farscape checks for an existing copy and fills empty slots first, starting outside the reserved range. Only the final slots you choose (two by default) can swap channels when the radio is full.
+- **Channel usage** shows which slots Farscape loaded and logs the last 256 successful channel sends per radio. After 30 seconds without a send, Farscape can restore frequently used channels to the reserved slots.
+- **Receiving extra channels** requires a connected Farscape server and a radio that forwards live packet logs. The radio cannot queue messages for channels it does not have loaded.
+
 ## 2026-12-19 · 0.9.91
 
 - **Track groups** have larger arrows for expanding and collapsing the group.

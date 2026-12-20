@@ -25,7 +25,7 @@ fn save_channels_at(dir: &Path, pubkey: &[u8; 32], channels: &[crate::app::Chann
     write_private(&channel_cache_path(dir, pubkey), &serde_json::to_vec(&records)?)
 }
 /// Writes a file readable only by this user, replacing any old copy in one step.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let temp = path.with_extension("tmp");
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);

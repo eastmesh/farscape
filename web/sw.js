@@ -7,7 +7,7 @@
 const CACHE='farscape-shell-v2';
 // The page and what it loads, kept at install so the app opens even if it has only been opened once.
 const SHELL=['/','/compat.js','/color-picker.js','/channel-audio.js','/notifications.js','/app.js','/repeater-admin.js','/button-shortcuts.js',
-  '/global-search.js','/custom-themes.css','/manifest.webmanifest','/assets/farscape-app-192.png','/assets/farscape-app-512.png',
+  '/global-search.js','/address-book.js','/custom-themes.css','/manifest.webmanifest','/assets/farscape-app-192.png','/assets/farscape-app-512.png',
   '/assets/farscape-icon-black.png','/assets/farscape-icon-white.png','/assets/farscape-wordmark.png'];
 
 // Reader pages contain messages and depend on the query string. Only cache static files.

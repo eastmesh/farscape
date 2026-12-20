@@ -59,6 +59,7 @@ fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate
     use crate::app::Status;
     use crate::kindle::{Entry, Kind, Snapshot, Track};
     let mut conversations: Vec<(ChatKey, Kind)> = app.channels.iter().map(|c| (ChatKey::Channel(c.secret), Kind::Channel)).collect();
+    conversations.extend(app.extra_channels().map(|(secret,_)| (ChatKey::Channel(*secret), Kind::Channel)));
     conversations.extend(app.contacts.iter().filter(|c| !app.is_blocked_contact(&c.pubkey)).filter_map(|c| {
         let kind = match contact_kind(c.kind)? { "room" => Kind::Room, _ => Kind::Dm };
         Some((ChatKey::Contact(c.pubkey), kind))
@@ -175,7 +176,7 @@ fn contacts_json(app: &App, ids: &mut HashMap<ChatKey, usize>) -> Value {
     };
     // Message history kept for channels and contacts no longer on the radio, newest first, so it can be deleted.
     let mut histories: Vec<_> = app.chats.iter().filter(|(k, h)| !h.msgs.is_empty() && match k {
-        ChatKey::Channel(secret) => !app.channels.iter().any(|ch| &ch.secret == secret),
+        ChatKey::Channel(secret) => !app.library.saved.contains_key(secret) && !app.channels.iter().any(|ch| &ch.secret == secret),
         ChatKey::Contact(pk) => app.contact(pk).is_none(),
     }).map(|(k, h)| {
         let last = h.msgs.iter().max_by_key(|m| m.recv);
@@ -345,8 +346,16 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
         let key = ChatKey::Channel(ch.secret);
         let (id, chat) = (id_of(key), app.chats.get(&key));
         shown.insert(key);
-        let meta = json!({"id":id,"slot":ch.idx,"preferenceId":cache.preference_id(key, seed),"name":app.chat_title(&key),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"region":app.channel_region(&ch.secret)});
+        let meta = json!({"id":id,"slot":(!app.managed_slot(ch.idx)).then_some(ch.idx),"preferenceId":cache.preference_id(key, seed),"name":app.chat_title(&key),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"region":app.channel_region(&ch.secret)});
         channels.push(with_raw_member(&meta, "messages", cache.messages(app, key, id)));
+    }
+    for (secret,name) in app.extra_channels() {
+        let key = ChatKey::Channel(*secret);
+        let id = id_of(key);
+        shown.insert(key);
+        let meta = json!({"id":id,"slot":null,"preferenceId":cache.preference_id(key,seed),"name":name,
+            "confirmed":true,"unread":app.chats.get(&key).map_or(0,|c|c.unread),"region":app.channel_region(secret)});
+        channels.push(with_raw_member(&meta,"messages",cache.messages(app,key,id)));
     }
     let mut contacts = Vec::new();
     for c in app.contacts.iter().filter(|c| !app.is_blocked_contact(&c.pubkey)) {
@@ -669,6 +678,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/app.js", "text/javascript; charset=utf-8", include_bytes!("../web/app.js")),
     ("/button-shortcuts.js", "text/javascript; charset=utf-8", include_bytes!("../web/button-shortcuts.js")),
     ("/global-search.js", "text/javascript; charset=utf-8", include_bytes!("../web/global-search.js")),
+    ("/address-book.js", "text/javascript; charset=utf-8", include_bytes!("../web/address-book.js")),
     ("/repeater-admin.js", "text/javascript; charset=utf-8", include_bytes!("../web/repeater-admin.js")),
     ("/color-picker.js", "text/javascript; charset=utf-8", include_bytes!("../web/color-picker.js")),
     ("/assets/farscape-wordmark.png", "image/png", include_bytes!("../web/assets/farscape-wordmark.png")),
@@ -860,7 +870,18 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
                 }
                 "/api/settings" if app.connected() => {
                     let device = app.device.as_ref();
-                    json!({"model":device.map(|d| &d.model),"firmware":device.map(|d| &d.version),"console":device.is_some_and(|d|d.protocol>=14),"pathHash":device.and_then(|d|d.path_hash_mode),"scope":app.default_scope.as_ref().map(|s|s.as_ref().map(|c|c.0.as_str()).unwrap_or("")),"tuning":app.tuning,"autoadd":app.autoadd,"preferences":app.me.as_ref().map(|m|[m.manual_add_contacts,m.telemetry_modes,m.advert_loc_policy,m.multi_acks]),"channels":app.channels.iter().map(|c|json!([c.idx,c.name])).collect::<Vec<_>>(),"free":app.free_channel_slot(),"custom":app.custom_vars,"battery":app.batt})
+                    let saved: Vec<_> = app.library.saved.iter().map(|(secret,name)| {
+                        let next=ids.len();
+                        let id=*ids.entry(ChatKey::Channel(*secret)).or_insert(next);
+                        let slot=app.channels.iter().find(|ch|ch.secret==*secret).map(|c|c.idx);
+                        json!({"name":name,"id":id,"slot":slot,"sends":app.library.rank(secret).0,
+                            "placed":slot.is_some_and(|i|app.library.placed(i,secret) && app.channel_confirmed(secret))})
+                    }).collect();
+                    let usage: Vec<_>=app.library.usage.iter().rev().map(|u|json!({"name":u.name,"slot":u.slot,"time":u.time})).collect();
+                    let library=json!({"saved":saved,"usage":usage,"slots":app.rotation_slots().map(|slots|slots.collect::<Vec<_>>()),"count":app.library.count,"capacity":device.map(|d|d.max_channels),
+                        "enabled":app.library.capacity.is_some(),"ready":app.channel_sync_ready(),
+                        "radio":app.me.as_ref().map(|me|crate::util::hex(&me.pubkey))});
+                    json!({"library":library,"model":device.map(|d| &d.model),"firmware":device.map(|d| &d.version),"console":device.is_some_and(|d|d.protocol>=14),"pathHash":device.and_then(|d|d.path_hash_mode),"scope":app.default_scope.as_ref().map(|s|s.as_ref().map(|c|c.0.as_str()).unwrap_or("")),"tuning":app.tuning,"autoadd":app.autoadd,"preferences":app.me.as_ref().map(|m|[m.manual_add_contacts,m.telemetry_modes,m.advert_loc_policy,m.multi_acks]),"channels":app.channels.iter().map(|c|json!([c.idx,c.name])).collect::<Vec<_>>(),"free":app.free_channel_slot(),"custom":app.custom_vars,"battery":app.batt})
                 }
                 "/api/contacts" => contacts_json(&app, &mut ids),
                 "/api/repeater" => {
@@ -1045,8 +1066,12 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
                 let mut limit=MAX_TEXT_BYTES;
                 match key {
                     ChatKey::Channel(secret) => {
-                        if !app.channels.iter().any(|c|c.secret==secret) {return Err("Channel unavailable");}
-                        if !app.channel_confirmed(&secret) {return Err("Channel is cached but not confirmed by the radio; verification will retry automatically");}
+                        if app.rotation_slots().is_some() && app.library.saved.contains_key(&secret) {
+                            if !app.channel_sync_ready() {return Err("Wait for channel verification before sending");}
+                        } else {
+                            if !app.channels.iter().any(|c|c.secret==secret) {return Err("Channel unavailable");}
+                            if !app.channel_confirmed(&secret) {return Err("Channel is cached but not confirmed by the radio; verification will retry automatically");}
+                        }
                         limit=channel_text_limit(&app.me.as_ref().unwrap().name);
                     }
                     ChatKey::Contact(pk) if contact.is_some_and(|c|c.kind==kind::ROOM) => {
@@ -1153,9 +1178,33 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
                 app.save_other(manual,telemetry,share,acks); Ok(())
             })(),
             "custom" if app.custom_vars.iter().any(|(k,_)|k==text("name")) && value["value"].is_string() && text("value").len()<=100 && !text("value").contains('\0') => {app.save_custom_var(text("name"),text("value"));Ok(())}
+            "channel-rotation" | "channel-save" | "channel-forget" => (|| {
+                if text("radio")!=crate::util::hex(&app.me.as_ref().unwrap().pubkey) {return Err("The radio changed. Reload Settings.");}
+                match text("op") {
+                    "channel-rotation" if confirmed(&value,"ROTATE") => {
+                        let count=if value["enabled"].as_bool().ok_or("Choose whether to rotate channels")? {
+                            Some(value["count"].as_u64().and_then(|v|u8::try_from(v).ok()).ok_or("Choose a valid slot count")?)
+                        }else{None};
+                        app.configure_rotation(count)
+                    }
+                    "channel-save" => {
+                        let name=text("name").trim();
+                        let key=if text("key").is_empty() && name.starts_with('#') {crate::util::hashtag_secret(name)}
+                            else {crate::util::unhex(text("key")).and_then(|v|v.try_into().ok()).ok_or("Enter a 32-digit hex key or a #hashtag name")?};
+                        app.save_extra(name,key)
+                    }
+                    "channel-forget" if confirmed(&value,"FORGET") => {
+                        let id=value["id"].as_u64().ok_or("Choose a saved channel")?;
+                        let secret=ids.iter().find_map(|(k,v)|match k { ChatKey::Channel(s) if *v as u64==id=>Some(*s),_=>None });
+                        app.forget_extra(secret.ok_or("Unknown channel")?)
+                    }
+                    _=>Err("Confirm this change first")
+                }
+            })(),
             "channel" => (|| {
                 let max=app.device.as_ref().ok_or("Channel capacity not available")?.max_channels;
                 let slot=value["slot"].as_u64().filter(|&s|s<u64::from(max)).ok_or("Invalid channel slot")? as u8;
+                if app.managed_slot(slot) {return Err("Disable rotation or forget the saved copy before editing this slot");}
                 let existing=app.channels.iter().find(|c|c.idx==slot);
                 if value["remove"].as_bool()==Some(true) {
                     let Some(secret)=existing.map(|c|c.secret).filter(|_|confirmed(&value,"REMOVE")) else {return Err("Channel removal requires confirmation")};

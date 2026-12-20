@@ -5831,6 +5831,7 @@ function renderChatSidePanel(){
   syncMarkAllRead();
   loadSideDevices();
   const query=$('chatSidebarSearch').value.trim().toLowerCase(),match=(...texts)=>!query || texts.some(t=>String(t||'').toLowerCase().includes(query));
+  const linked=window.addressBookMatches?.(query) || new Set();
   const entries=destinationEntries(),kindOf=entry=>entry.kind==='channel'?'channel':entry.kind;
   // Every chat, with its newest message, for the recent list, the groups and the sort.
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
@@ -5841,7 +5842,7 @@ function renderChatSidePanel(){
   for(const [id,label] of CHAT_SIDE_SECTIONS){
     if(chatSideHidden.has(id))continue;
     if(id==='recent'){
-      const recent=[...chats.values()].filter(item=>Number.isFinite(item.time) && match(destinationLabel(item.entry))).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,10);
+      const recent=[...chats.values()].filter(item=>Number.isFinite(item.time) && (linked.has(item.entry.id) || match(destinationLabel(item.entry)))).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,10);
       sections.push(sideSection(id,label,recent.map(item=>chatRow('chat',item)),query?'No chats match.':'No messages yet.'));
     } else if(id==='groups'){
       const blocks=[];
@@ -5849,7 +5850,7 @@ function renderChatSidePanel(){
         const members=[...chats.values()].filter(item=>trackGroupOf(trackKey(kindOf(item.entry),item.entry.id))===group.id);
         // A group hidden on the timeline is left out here too, unless the timeline is showing hidden tracks.
         if(!showAllOverride && trackGroupHidden(members.map(item=>({kind:kindOf(item.entry),id:item.entry.id}))))continue;
-        const shown=match(group.name)?members:members.filter(item=>match(destinationLabel(item.entry)));
+        const shown=match(group.name)?members:members.filter(item=>(linked.has(item.entry.id) || match(destinationLabel(item.entry))));
         if(query && !shown.length)continue;
         const items=sortSideItems(shown.map(item=>({...item,name:item.entry.name})),chatSideSort);
         // A group without its own colour takes its first chat's, as its bar on the timeline does.
@@ -5858,11 +5859,11 @@ function renderChatSidePanel(){
       }
       sections.push(sideSection(id,label,blocks,query?'No groups match.':trackGroups.length?'Every group is hidden on the timeline.':'No groups yet. Make one in Settings → Groups, or from a track’s palette button on the timeline.'));
     } else if(id==='channels'){
-      const items=sortSideItems([...chats.values()].filter(item=>item.entry.kind==='channel' && match(item.entry.name)).map(item=>({...item,name:item.entry.name})),chatSideSort);
+      const items=sortSideItems([...chats.values()].filter(item=>item.entry.kind==='channel' && (linked.has(item.entry.id)||match(item.entry.name))).map(item=>({...item,name:item.entry.name})),chatSideSort);
       sections.push(sideSection(id,label,items.map(item=>chatRow('channel',item,'')),query?'No channels match.':'No channels yet.'));
     } else {
       // Blocked companions are left out; Settings → Contacts lists them, to unblock.
-      const devices=sideDeviceList().filter(d=>!d.blocked && sideDeviceSection(d)===id && match(d.name,CONTACT_TYPES[d.type]));
+      const devices=sideDeviceList().filter(d=>!d.blocked && sideDeviceSection(d)===id && (linked.has(d.id)||match(d.name,CONTACT_TYPES[d.type])));
       const items=sortSideItems(devices.map(d=>({device:d,name:d.name||d.key.slice(0,8),heard:d.lastAdvert||-Infinity,time:Number.isInteger(d.id)&&contacts.has(d.id)?newestTime(d.id):-Infinity})),chatSideSort);
       const rows=items.map(({device:d,name})=>{
         if(d.type==='repeater' && d.key)return sideRow(`device:${d.key}`,{name,sub:[sideDeviceDetails(d),repeaterLoginText(d.login)].filter(Boolean).join(' · '),freshness:sideDeviceFreshness(d.lastAdvert),favourite:d.favourite===true,
@@ -6961,8 +6962,88 @@ async function loadSettings() {
     run(node,'Save preferences','preferences',()=>({manual:+m.checked,share:+l.checked,acks:+a.checked,basic:+modes[0].value,location:+modes[1].value,sensor:+modes[2].value,config:types.reduce((v,e,i)=>v|(+e.checked<<i),0),hops:hops?.valueAsNumber}));
   }
   const ch=group('Channels'),channelLink=pendingChannelLink;let channelLinkButton=null;
-  if(channelLink){pendingChannelLink='';ch.open=true;if(cfg.free===null)ch.append(element('p',`No free channel slot for ${channelLink}: remove a channel first.`,'muted'));}
+  const library=cfg.library,rotating=library?.slots;
+  if(library && (library.capacity>=1 || library.enabled)){
+    const box=element('section','','channel-library');
+    const range=n=>n===1?'slot '+(library.capacity-1):'slots '+(library.capacity-n)+'–'+(library.capacity-1);
+    box.dataset.shortcutScope='Channels:library';
+    ch.append(box);
+    box.append(element('h3','Extra channels'));
+    const change=async(op,values)=>{
+      await action(op,{radio:library.radio,...values});
+      if(op==='channel-save'){
+        for(const input of advanced.querySelectorAll('.channel-library .channel-slot input')){
+          input.value='';delete input.dataset.edited;
+        }
+      }
+      settingsSignature='';
+      await refresh();await loadSettings();
+    };
+    if(rotating){
+      box.append(element('p',`Farscape fills empty slots first, starting outside ${range(rotating.length)}. When full, only ${range(rotating.length)} can rotate. Frequent sends get priority. Keep Farscape connected to hear unloaded channels through the live packet feed.`));
+      const row=element('div','','channel-slot');box.append(row);
+      const name=field(row,'Channel name',channelLink||''),secret=field(row,'Key (optional for #names)','','password');
+      secret.autocomplete='new-password';
+      button(row,'Save extra channel',async()=>{
+        await change('channel-save',{name:name.value.trim(),key:secret.value.trim()});
+        radioStatus('Channel saved in Farscape.','ok');
+      });
+      if(channelLink)channelLinkButton=row.querySelector('button');
+    }else if(library.enabled){
+      box.append(element('p','Radio capacity has changed. Confirm the number of slots to resume rotation.'));
+    }else{
+      box.append(element('p','Store extra channels on the server. Farscape fills empty slots first. Once full, it can swap channels in the slots you reserve at the end of the list.'));
+    }
+    if(library.ready){
+      const count=field(box,'Slots to reserve',Math.min(library.count||2,library.capacity),'number');
+      count.min='1';count.max=String(library.capacity);count.step='1';count.required=true;
+      const preview=element('small','');box.append(preview);
+      const updateRange=()=>{preview.textContent=count.validity.valid?'Reserve '+range(count.valueAsNumber):'Choose 1–'+library.capacity+' slots';};
+      count.addEventListener('input',updateRange);updateRange();
+      button(box,library.enabled?'Apply slot count':'Enable rotation',async()=>{
+        if(!count.reportValidity())return;
+        const n=count.valueAsNumber;
+        if(!confirm(`Reserve ${range(n)} for swapping? Farscape will save their channels on the server and use any empty slots first. Only the reserved slots can be replaced, including automatically to keep frequently used channels loaded.`))return;
+        delete count.dataset.edited;
+        await change('channel-rotation',{enabled:true,count:n,confirm:'ROTATE'});
+        radioStatus('Reserved '+range(n)+'.','ok');
+      });
+      if(library.enabled)button(box,'Disable rotation',async()=>{
+        if(!confirm('Stop rotating slots? Current channels stay on the radio and saved copies remain on this server.'))return;
+        delete count.dataset.edited;
+        await change('channel-rotation',{enabled:false,confirm:'ROTATE'});
+        radioStatus('Rotation disabled.','ok');
+      });
+    }else box.append(element('p','Waiting for the radio to verify its slots.','muted'));
+    if(rotating || library.usage?.length){
+      const log=element('details','','channel-usage');
+      log.dataset.shortcutScope='Channels:usage';log.open=openGroups.has(log.dataset.shortcutScope);
+      log.append(element('summary','Channel usage ('+library.usage.length+')'));
+      log.append(element('p','Last 256 channel packets accepted for sending by this radio while rotation was enabled. After 30 seconds without a send, Farscape can reload more frequently used channels.'));
+      const list=element('div','','usage-events');
+      for(const event of library.usage){
+        const row=element('div','','saved-channel');
+        row.append(element('span',event.name),element('small','Slot '+event.slot),element('small',new Date(event.time*1000).toLocaleString()));
+        list.append(row);
+      }
+      log.append(list);box.append(log);
+    }
+    for(const item of [...library.saved].sort((a,b)=>b.sends-a.sends||a.name.localeCompare(b.name))){
+      const row=element('div','','saved-channel'),label=element('span',item.name);
+      const location=item.slot!=null?'Slot '+item.slot+(item.placed?' · Loaded by Farscape':''):rotating?'On server':'Inactive';
+      label.append(element('small',location));
+      row.append(label,element('small',item.sends+(item.sends===1?' send':' sends')));
+      if(!rotating?.includes(item.slot))button(row,'Forget',async()=>{
+        if(!confirm(`Forget the server copy of ${item.name}? ${item.slot!=null?'The channel stays on the radio and can be edited there.':'You may need its key to add it again.'} This clears its usage log and keeps chat history.`))return;
+        await change('channel-forget',{id:item.id,confirm:'FORGET'});
+        radioStatus('Saved channel removed.','ok');
+      });
+      box.append(row);
+    }
+  }
+  if(channelLink){pendingChannelLink='';ch.open=true;if(cfg.free===null&&!rotating)ch.append(element('p',`No free slot for ${channelLink}. Enable rotation to add extra channels, or free a slot.`,'muted'));}
   for(const [slot,name] of [...cfg.channels,...(cfg.free===null?[]:[[cfg.free,'']])]){
+    if(rotating && (!name || rotating.includes(slot) || library.saved.some(item=>item.placed && item.slot===slot)))continue;
     const row=element('div','','channel-slot');row.dataset.shortcutScope=`Channels:slot:${slot}`;ch.append(row);
     const n=field(row,`Slot ${slot}`,name), key=field(row,'Channel key','','password');
     run(row,name?'Save channel':'Add channel','channel',()=>({slot,name:n.value,key:key.value}));

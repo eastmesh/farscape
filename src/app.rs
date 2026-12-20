@@ -3,6 +3,8 @@
 //! The web layer calls the methods here for what the user does, and `tick` regularly; `tick` handles what the radio
 //! sent, retries and timers, and sends the next request.
 
+mod library;
+use library::Library;
 use crate::radio::packet::{decrypt_channel_post, payload, ContactCard, Packet};
 use crate::radio::protocol::{channel_text_limit, error_text, ReceivedMessage, Origin};
 use crate::radio::session::{ContactList, Event, Session};
@@ -146,6 +148,8 @@ enum Purpose {
     NodeChange(u64),
     /// One of our messages going out.
     Send(ChatKey, u64),
+    /// Verify or load a saved channel for a send or idle maintenance.
+    Rotate(library::Rotation),
     /// Asking about a node the radio just heard: whether it saved it decides contact or heard-only.
     NewNode(Box<Contact>),
     /// Removing a contact, by name.
@@ -179,6 +183,8 @@ pub struct App {
     /// The contact list changed since it was last written to the radio's contact cache.
     contacts_dirty: bool,
     pub channels: Vec<Channel>,
+    pub library: Library,
+    library_unreadable: bool,
     channel_cache_identity: Option<[u8; 32]>,
     confirmed_channels: HashSet<u8>,
     pub chats: HashMap<ChatKey, Chat>,
@@ -292,6 +298,8 @@ impl App {
             contacts: Vec::new(),
             contacts_dirty: false,
             channels: Vec::new(),
+            library: Library::default(),
+            library_unreadable: false,
             channel_cache_identity: None,
             confirmed_channels: HashSet::new(),
             chats: HashMap::new(),
@@ -366,7 +374,9 @@ impl App {
             admin.stop("Disconnected", now());
         }
         for purpose in abandoned {
-            if let Purpose::Send(key, id) = purpose {
+            if let Purpose::Rotate(op) = purpose {
+                self.fail_rotation(op);
+            } else if let Purpose::Send(key, id) = purpose {
                 self.set_status(key, id, Status::Failed);
             }
         }
@@ -393,6 +403,7 @@ impl App {
         self.contact_retries = 0;
         // Contacts stay listed through a reconnect; the radio's list replaces them once it has arrived in full.
         self.channels.clear();
+        self.library = Library::default();
         self.channel_cache_identity = None;
         self.confirmed_channels.clear();
         self.device = None;
@@ -431,6 +442,12 @@ impl App {
             _ => true,
         };
         let Some((request, purpose)) = self.session.next(ready) else { return };
+        if let Purpose::Rotate(op) = &purpose {
+            if !self.rotation_valid(*op, &request) {
+                self.fail_rotation(*op);
+                return;
+            }
+        }
         if let (Request::SendChannelText { index, text, .. }, Purpose::Send(key @ ChatKey::Channel(secret), id)) = (&request, &purpose) {
             // The slot was checked when the message was written; it may have been changed since.
             if !self.channels.iter().any(|c| c.idx == *index && c.secret == *secret && self.confirmed_channels.contains(index)) {
@@ -523,6 +540,7 @@ impl App {
             }
             self.note("Channel verification incomplete; retrying before fetching queued messages".into());
         }
+        self.maintain_channels(instant);
         self.pump();
         while self.toasts.front().is_some_and(|t| t.1.elapsed() > Duration::from_secs(6)) {
             self.toasts.pop_front();
@@ -572,6 +590,7 @@ impl App {
                 // Answers carry no request id: once one is missed, a late one could be taken for the next request's.
                 self.note(format!("No reply to command ({}); reconnecting before retry", request.name()));
                 match (&request, purpose) {
+                    (_, Purpose::Rotate(op)) => self.fail_rotation(op),
                     (Request::NextMessage, _) => self.syncing = false,
                     (Request::Login { to, .. }, _) => {
                         let remote = self.remote(*to);
@@ -594,6 +613,9 @@ impl App {
     }
 
     fn on_answer(&mut self, request: Request, purpose: Purpose, reply: Reply) {
+        if let Purpose::Rotate(op) = purpose {
+            return self.rotation_reply(op, request, reply);
+        }
         match reply {
             Reply::Error(code) => return self.on_refusal(request, purpose, error_text(code)),
             Reply::Disabled => return self.on_disabled(request, purpose),
@@ -657,7 +679,10 @@ impl App {
                     self.note("Message sent by flood routing".into());
                 }
             }
-            (Request::SendChannelText { .. }, Purpose::Send(key, id), Reply::Ok) => self.set_status(key, id, Status::Sent),
+            (Request::SendChannelText { index, .. }, Purpose::Send(key, id), Reply::Ok) => {
+                self.set_status(key, id, Status::Sent);
+                if let ChatKey::Channel(secret) = key { self.record_send(index, secret); }
+            }
             (Request::Login { to, .. }, _, Reply::Sent { timeout_ms, .. }) => {
                 let remote = self.remote(to);
                 remote.busy = Some("Logging in…");
@@ -715,6 +740,7 @@ impl App {
     /// The radio refused a request.
     fn on_refusal(&mut self, request: Request, purpose: Purpose, why: &str) {
         match (&request, purpose) {
+            (_, Purpose::Rotate(op)) => self.fail_rotation(op),
             // The radio's region is no longer known: it is set again before the next send.
             (Request::SetSendScope(_), _) => self.send_scope = None,
             (_, Purpose::Quiet) => {}
@@ -790,6 +816,10 @@ impl App {
         if self.channel_cache_identity != Some(me.pubkey) {
             self.confirmed_channels.clear();
             self.channels = crate::store::load_channels(&me.pubkey);
+            let saved = Library::load(&Library::path(&me.pubkey));
+            self.library_unreadable = saved.is_err();
+            if self.library_unreadable { self.note("Cannot read channel library. Rotation disabled.".into()); }
+            self.library = saved.unwrap_or_default();
             self.channel_cache_identity = Some(me.pubkey);
         }
         if self.me.as_ref().map(|m| m.pubkey) != Some(me.pubkey) {
@@ -853,6 +883,7 @@ impl App {
             self.channels.push(Channel { idx: index, name, secret });
             self.channels.sort_by_key(|c| c.idx);
         }
+        self.reconcile_placement(index);
         if let Some(identity) = self.channel_cache_identity {
             if let Err(err) = crate::store::save_channels(&identity, &self.channels) {
                 self.note(format!("Could not save channel cache: {err}"));
@@ -981,12 +1012,7 @@ impl App {
                     self.note(format!("Message on unknown channel {index}: {}", m.text));
                     return;
                 };
-                // Channel posts carry their author in the text.
-                let (author, text) = match m.text.split_once(": ") {
-                    Some((a, t)) if a.len() <= 32 => (a.to_string(), t.to_string()),
-                    _ => (String::new(), m.text.clone()),
-                };
-                (ChatKey::Channel(ch.secret), author, text)
+                return self.receive_channel(ch.secret, m.timestamp, &m.text, m.kind, m.snr, m.path_len);
             }
             Origin::Contact(prefix) if self.contact_by_prefix(&prefix).is_some_and(|c| c.kind == kind::REPEATER) => {
                 // A repeater only ever answers console commands.
@@ -1028,6 +1054,17 @@ impl App {
                 (ChatKey::Contact(pk), author, m.text.clone())
             }
         };
+        self.store_received(key, (author, text), m.timestamp, m.kind, m.snr, m.path_len);
+    }
+
+    fn receive_channel(&mut self, secret: [u8; 16], ts: u32, post: &str, kind: u8, snr: Option<f32>, path: u8) {
+        let (author, text) = post.split_once(": ").filter(|(a,_)| a.len() <= 32).unwrap_or(("",post));
+        self.store_received(ChatKey::Channel(secret), (author.into(), text.into()), ts, kind, snr, path);
+    }
+
+    // Frames from the live packet feed and messages fetched from the radio use
+    // the same block list, duplicate detection, history and unread counters.
+    fn store_received(&mut self, key: ChatKey, (author, text): (String, String), timestamp: u32, kind: u8, snr: Option<f32>, path_len: u8) {
         if let ChatKey::Contact(pk) = key {
             if self.blocked_keys.contains(&pk) {
                 self.note(format!("Dropped message from blocked contact {}", self.name_of(&pk)));
@@ -1040,21 +1077,21 @@ impl App {
         }
         // The same message can arrive by more than one path.
         if let Some(chat) = self.chats.get(&key) {
-            if chat.msgs.iter().rev().take(50).any(|x| !x.out && x.ts == m.timestamp && x.text == text && x.author == author) {
+            if chat.msgs.iter().rev().take(50).any(|x| !x.out && x.ts == timestamp && x.text == text && x.author == author) {
                 return;
             }
         }
         let msg = Message {
             id: self.next_id,
             out: false,
-            ts: m.timestamp,
+            ts: timestamp,
             recv: now(),
             author,
             text,
             status: Status::Received,
-            txt_type: m.kind,
-            snr: m.snr,
-            path_len: m.path_len,
+            txt_type: kind,
+            snr,
+            path_len,
             ack: 0,
             attempt: 0,
             deadline: None,
@@ -1129,17 +1166,18 @@ impl App {
             return;
         }
         let timestamp = now() as u32;
-        let (request, txt_type) = match key {
+        let id = self.next_id;
+        let (request, purpose, txt_type) = match key {
             ChatKey::Channel(secret) => {
                 // Retries reuse the original packet, possibly under a longer name.
                 if !self.channel_text_fits(body) { return; }
-                let Some(ch) = self.channels.iter().find(|c| c.secret == secret && self.confirmed_channels.contains(&c.idx)) else { return };
-                (Request::SendChannelText { index: ch.idx, timestamp, text: body.to_string() }, text::PLAIN)
+                let Some((request, purpose)) = self.channel_send(secret, timestamp, body, id) else { return };
+                (request, purpose, text::PLAIN)
             }
             ChatKey::Contact(pk) => {
                 // A repeater takes what it is sent as a command for its console.
                 let kind = if self.contact(&pk).is_some_and(|c| c.kind == kind::REPEATER) { text::COMMAND } else { text::PLAIN };
-                (Request::SendText { kind, attempt: 0, timestamp, to: pk, text: body.to_string() }, kind)
+                (Request::SendText { kind, attempt: 0, timestamp, to: pk, text: body.to_string() }, Purpose::Send(key, id), kind)
             }
         };
         let author = self.me.as_ref().map(|m| m.name.clone()).unwrap_or_default();
@@ -1159,13 +1197,12 @@ impl App {
             deadline: None,
             repeats: Vec::new(),
         };
-        let id = msg.id;
         self.next_id += 1;
         if let Some(s) = &mut self.store {
             s.add(&key, &msg);
         }
         self.chats.entry(key).or_default().msgs.push(msg);
-        self.ask(request, Purpose::Send(key, id));
+        self.ask(request, purpose);
         if let ChatKey::Contact(pk) = key {
             self.keep_favourite(pk);
         }
@@ -1230,15 +1267,19 @@ impl App {
         let my_prefix = format!("{}: ", me.name);
         let my_hash = me.pubkey[0];
         match packet.payload_type {
-            payload::GROUP_TEXT if packet.flood => {
-                let Some(relay) = packet.last_relay() else { return };
-                let found = self.channels.iter().find_map(|ch| decrypt_channel_post(packet.payload, &ch.secret).map(|post| (ch.secret, post)));
-                let Some((secret, (ts, text))) = found else { return };
-                let Some(body) = text.strip_prefix(&my_prefix) else { return };
+            payload::GROUP_TEXT => {
+                let keys = self.channels.iter().map(|c|&c.secret).chain(self.extra_channels().map(|(secret,_)|secret));
+                let found = keys.into_iter().find_map(|secret| decrypt_channel_post(packet.payload,secret).map(|post|(*secret,post)));
+                let Some((secret,(ts,post))) = found else {return};
                 let key = ChatKey::Channel(secret);
-                let id = self.chats.get(&key).and_then(|c| c.msgs.iter().rev().find(|m| m.out && m.ts == ts && m.text == body).map(|m| m.id));
-                if let Some(id) = id {
-                    self.add_repeat(key, id, relay.to_vec(), snr);
+                let own = post.strip_prefix(&my_prefix).and_then(|body| self.chats.get(&key)?.msgs.iter().rev()
+                    .find(|m| m.out && m.ts==ts && m.text==body).map(|m|m.id));
+                if let Some(id) = own {
+                    if packet.flood {
+                        if let Some(relay) = packet.last_relay() { self.add_repeat(key,id,relay.to_vec(),snr); }
+                    }
+                } else if self.library.capacity.is_some() && self.library.saved.contains_key(&secret) && self.channel_cache_identity.is_some() {
+                    self.receive_channel(secret,ts,&post,text::PLAIN,Some(snr),packet.path_len);
                 }
             }
             // A direct message from us (source hash) to a contact (destination hash): put it down to our latest
@@ -1754,7 +1795,7 @@ impl App {
 
     pub fn free_channel_slot(&self) -> Option<u8> {
         let max = self.device.as_ref().map(|d| d.max_channels).unwrap_or(8);
-        (0..max).find(|i| !self.channels.iter().any(|c| c.idx == *i))
+        (0..max).find(|i| !self.reserved(*i) && !self.channels.iter().any(|c| c.idx == *i))
     }
 
     pub fn save_name(&mut self, name: &str) {
@@ -1947,6 +1988,7 @@ impl App {
                 .iter()
                 .find(|c| &c.secret == s)
                 .map(|c| c.name.clone())
+                .or_else(|| self.library.saved.get(s).cloned())
                 .or_else(|| self.store.as_ref().and_then(|st| st.names.get(key).cloned()))
                 .unwrap_or_else(|| "Old channel".into()),
             ChatKey::Contact(pk) => self.name_of(pk),
@@ -2626,6 +2668,299 @@ pub(crate) mod tests {
         assert!(app.msg_ref(key, id).is_some(), "keep the original for editing");
         app.send_text(key, &"x".repeat(144));
         assert_eq!(app.chats[&key].msgs.last().unwrap().text.len(), 144);
+    }
+
+    fn rotating_radio() -> (App, Receiver<Vec<u8>>) {
+        let (mut app, sent) = connected_app();
+        let mut identity = [0; 32];
+        getrandom::fill(&mut identity).unwrap();
+        app.me.as_mut().unwrap().pubkey = identity;
+        app.channel_cache_identity = Some(identity);
+        app.device = Some(DeviceInfo { max_channels: 4, ..Default::default() });
+        for i in 0..4 {
+            app.confirmed_channels.insert(i);
+            app.channels.push(Channel { idx: i, name: format!("ch{i}"), secret: [i + 1; 16] });
+        }
+        app.configure_rotation(Some(2)).unwrap();
+        app.save_extra("#new", [8; 16]).unwrap();
+        (app, sent)
+    }
+
+    fn slot_reply(slot: u8, secret: u8) -> Vec<u8> {
+        let mut frame = Request::SetChannel { index: slot, name: format!("ch{secret}"), secret: [secret; 16] }.encode();
+        frame[0] = 18;
+        frame
+    }
+
+    fn scan_before_swap(app: &mut App, sent: &Receiver<Vec<u8>>, slot: u8, old: u8) {
+        for offset in 1..=4 {
+            let index = (slot + offset) % 4;
+            app.pump();
+            assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(index).encode());
+            let secret = if index == slot { old } else { app.channels.iter().find(|ch| ch.idx == index).unwrap().secret[0] };
+            app.receive(&slot_reply(index, secret));
+        }
+    }
+
+    fn empty_slot_reply(slot: u8) -> Vec<u8> {
+        let mut frame = vec![0; 50];
+        frame[..2].copy_from_slice(&[18, slot]);
+        frame
+    }
+
+    // Drive the real command queue against four independent simulated slots.
+    // A zero denotes an empty slot. Return the writes in wire order.
+    fn drive_slots(app: &mut App, sent: &Receiver<Vec<u8>>, radio: &mut [u8; 4]) -> Vec<u8> {
+        let mut writes = vec![];
+        for _ in 0..100 {
+            app.pump();
+            let Ok(frame) = sent.try_recv() else {
+                assert!(!app.session.busy());
+                assert!(app.session.queued().next().is_none());
+                return writes;
+            };
+            match frame[0] {
+                31 => match radio[frame[1] as usize] {
+                    0 => app.receive(&empty_slot_reply(frame[1])),
+                    secret => app.receive(&slot_reply(frame[1], secret)),
+                },
+                10 => app.receive(&[10]),
+                32 => {
+                    writes.push(frame[1]);
+                    radio[frame[1] as usize] = frame[34];
+                    app.receive(&[0]);
+                }
+                3 => app.receive(&[0]),
+                _ => panic!("Unexpected radio command {}", frame[0]),
+            }
+        }
+        panic!("Slot operations did not settle");
+    }
+
+    #[test]
+    fn idle_fill_uses_unclaimed_space_first_and_persists_verified_placements() {
+        let (mut app, sent) = rotating_radio();
+        let mut radio = [1, 0, 3, 0];
+        for i in [1, 3] { app.on_channel(i, String::new(), [0; 16]); }
+        app.maintain_channels(Instant::now());
+        assert_eq!(drive_slots(&mut app, &sent, &mut radio), [1]);
+        assert_eq!(radio, [1, 8, 3, 0]);
+        assert!(app.library.placed(1, &[8; 16]));
+        assert!(!app.reserved(1));
+        assert!(app.library.usage.is_empty() && app.chats.is_empty());
+        let path = Library::path(&app.channel_cache_identity.unwrap());
+        app.library = Library::load(&path).unwrap();
+        assert!(app.library.placed(1, &[8; 16]));
+        app.maintain_channels(Instant::now());
+        assert_eq!(drive_slots(&mut app, &sent, &mut radio), [3]);
+        assert_eq!(radio, [1, 8, 3, 4]);
+        app.save_extra("#next", [9; 16]).unwrap();
+        app.send_text(ChatKey::Channel([9; 16]), "when full");
+        assert_eq!(drive_slots(&mut app, &sent, &mut radio), [2]);
+        assert_eq!(radio, [1, 8, 9, 4], "a filled non-reserved slot stays fixed");
+        app.on_channel(1, "Changed".into(), [77; 16]);
+        assert!(!Library::load(&path).unwrap().placed(1, &[8; 16]));
+    }
+
+    #[test]
+    fn queued_sends_rediscover_free_slots_before_swapping() {
+        let (mut app, sent) = rotating_radio();
+        let mut radio = [0, 0, 3, 4]; // The cache still sees a full radio.
+        app.save_extra("#second", [9; 16]).unwrap();
+        app.send_text(ChatKey::Channel([8; 16]), "one");
+        app.send_text(ChatKey::Channel([9; 16]), "two");
+        assert_eq!(drive_slots(&mut app, &sent, &mut radio), [0, 1]);
+        assert_eq!(radio, [8, 9, 3, 4]);
+        assert_eq!(app.library.usage.len(), 2);
+        assert_eq!(app.library.usage[1].slot, 1);
+    }
+
+    #[test]
+    fn an_empty_slot_taken_during_drain_is_never_overwritten() {
+        let (mut app, sent) = rotating_radio();
+        app.on_channel(1, String::new(), [0; 16]);
+        let key = ChatKey::Channel([8; 16]);
+        app.send_text(key, "test");
+        for index in [2, 3, 0, 1] {
+            app.pump();
+            assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(index).encode());
+            let reply = if index == 1 { empty_slot_reply(index) } else { slot_reply(index, index + 1) };
+            app.receive(&reply);
+        }
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::NextMessage.encode());
+        app.receive(&[10]);
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(1).encode());
+        app.receive(&slot_reply(1, 77));
+        app.pump();
+        assert!(sent.try_recv().is_err());
+        assert!(app.library.usage.is_empty());
+        assert_eq!(app.chats[&key].msgs.last().unwrap().status, Status::Failed);
+    }
+
+    #[test]
+    fn uses_successful_sends_to_choose_a_victim_and_restore_busy_channels_after_idle() {
+        let (mut app, sent) = rotating_radio();
+        let mut radio = [1, 2, 3, 4];
+        for secret in [3, 3, 3, 4, 4, 8] {
+            app.send_text(ChatKey::Channel([secret; 16]), "test");
+            drive_slots(&mut app, &sent, &mut radio);
+        }
+        assert_eq!(radio, [1, 2, 3, 8]); // 4 has fewer sends, though more recent.
+        let path = Library::path(&app.channel_cache_identity.unwrap());
+        let log = Library::load(&path).unwrap();
+        assert_eq!(log.usage.len(), 6);
+        assert_eq!(log.rank(&[3; 16]).0, 3);
+        assert_eq!(log.rank(&[4; 16]).0, 2);
+        app.maintain_channels(Instant::now());
+        assert!(drive_slots(&mut app, &sent, &mut radio).is_empty());
+        app.maintain_channels(Instant::now() + Duration::from_secs(31));
+        assert_eq!(drive_slots(&mut app, &sent, &mut radio), [3]);
+        assert_eq!(radio, [1, 2, 3, 4]);
+        assert_eq!(app.library.usage.len(), 6);
+        app.maintain_channels(Instant::now() + Duration::from_secs(31));
+        assert!(drive_slots(&mut app, &sent, &mut radio).is_empty());
+        app.forget_extra([8; 16]).unwrap();
+        assert_eq!(Library::load(&path).unwrap().usage.len(), 5);
+    }
+
+    #[test]
+    fn disabled_rotation_cancels_pending_fills_and_stops_usage_logging() {
+        let (mut app, sent) = rotating_radio();
+        app.on_channel(1, String::new(), [0; 16]);
+        app.maintain_channels(Instant::now());
+        assert!(app.session.queued().next().is_some());
+        app.configure_rotation(None).unwrap();
+        app.pump();
+        assert!(sent.try_recv().is_err());
+        app.send_text(ChatKey::Channel([3; 16]), "test");
+        assert!(drive_slots(&mut app, &sent, &mut [1, 0, 3, 4]).is_empty());
+        assert!(app.library.usage.is_empty());
+    }
+
+    #[test]
+    fn configurable_rotation_looks_for_a_copy_on_any_radio_slot_before_writing() {
+        let (mut app, sent) = rotating_radio();
+        assert!(app.configure_rotation(Some(0)).is_err());
+        assert!(app.configure_rotation(Some(5)).is_err());
+        app.configure_rotation(Some(3)).unwrap();
+        assert_eq!(app.rotation_slots(), Some(1..4));
+        app.configure_rotation(Some(1)).unwrap();
+        assert_eq!(app.rotation_slots(), Some(3..4));
+        assert_eq!(Library::load(&Library::path(&app.me.as_ref().unwrap().pubkey)).unwrap().count, 1);
+        app.send_text(ChatKey::Channel([8; 16]), "cached elsewhere");
+        // The channel was added to a fixed slot after initial sync.
+        for index in 0..=1 {
+            app.pump();
+            assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(index).encode());
+            app.receive(&slot_reply(index, if index == 1 { 8 } else { 1 }));
+        }
+        app.pump();
+        assert_eq!(&sent.try_recv().unwrap()[..3], &[3, 0, 1], "send directly without a slot write");
+        app.receive(&[0]);
+        app.send_text(ChatKey::Channel([4; 16]), "already loaded");
+        app.pump();
+        assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(3).encode());
+        app.receive(&slot_reply(3, 4));
+        app.pump();
+        assert_eq!(&sent.try_recv().unwrap()[..3], &[3, 0, 3]);
+    }
+
+    #[test]
+    fn rotating_channels_save_old_slots_and_verify_every_write() {
+        let (mut app, sent) = rotating_radio();
+        let library = Library::load(&Library::path(&app.me.as_ref().unwrap().pubkey)).unwrap();
+        assert_eq!(library.capacity, Some(4));
+        assert_eq!(library.saved.keys().copied().collect::<Vec<_>>(), [[3; 16], [4; 16], [8; 16]]);
+        assert!(sent.try_recv().is_err(), "enabling does not write to the radio");
+        app.save_extra("#second", [9; 16]).unwrap();
+        for (slot, old, new) in [(2, 3, 8), (3, 4, 9), (2, 8, 3)] {
+            let key = ChatKey::Channel([new; 16]);
+            app.send_text(key, "hi");
+            scan_before_swap(&mut app, &sent, slot, old);
+            app.pump();
+            assert_eq!(sent.try_recv().unwrap(), Request::NextMessage.encode());
+            app.receive(&[10]);
+            app.pump();
+            assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(slot).encode());
+            app.receive(&slot_reply(slot, old));
+            app.pump();
+            let set = sent.try_recv().unwrap();
+            assert_eq!(&set[..2], &[32, slot]);
+            assert_eq!(&set[34..], &[new; 16]);
+            assert!(!app.channel_sync_ready());
+            app.receive(&[0]);
+            app.pump();
+            assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(slot).encode());
+            app.receive(&slot_reply(slot, new));
+            app.pump();
+            let msg = app.chats[&key].msgs.last().unwrap();
+            assert_eq!(
+                sent.try_recv().unwrap(),
+                Request::SendChannelText { index: slot, timestamp: msg.ts, text: "hi".into() }.encode()
+            );
+            app.receive(&[0]);
+            assert_eq!(app.chats[&key].msgs.last().unwrap().status, Status::Sent);
+        }
+        assert_eq!(app.channels[0].secret, [1; 16]);
+        assert_eq!(app.channels[1].secret, [2; 16]);
+        assert_eq!(app.extra_channels().count(), 2);
+        app.configure_rotation(None).unwrap();
+        assert_eq!(app.extra_channels().count(), 0);
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn rotating_channels_fail_closed_on_external_edits_refusal_or_wrong_readback() {
+        for failure in ["external", "late", "refused", "wrong"] {
+            let (mut app, sent) = rotating_radio();
+            let key = ChatKey::Channel([8; 16]);
+            app.send_text(key, "hi");
+            scan_before_swap(&mut app, &sent, 2, if failure == "external" { 77 } else { 3 });
+            if failure != "external" {
+                app.pump();
+                assert_eq!(sent.try_recv().unwrap(), Request::NextMessage.encode());
+                app.receive(&[10]);
+                app.pump();
+                assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(2).encode());
+                app.receive(&slot_reply(2, if failure == "late" { 77 } else { 3 }));
+                if failure != "late" {
+                    app.pump();
+                    assert_eq!(sent.try_recv().unwrap()[0], 32);
+                    if failure == "refused" {
+                        app.receive(&[1, 1]);
+                    } else {
+                        app.receive(&[0]);
+                        app.pump();
+                        assert_eq!(sent.try_recv().unwrap(), Request::GetChannel(2).encode());
+                        app.receive(&slot_reply(2, 77));
+                    }
+                }
+            }
+            app.pump();
+            assert!(sent.try_recv().is_err(), "{failure}");
+            assert_eq!(app.chats[&key].msgs.last().unwrap().status, Status::Failed);
+        }
+    }
+
+    #[test]
+    fn extra_channel_feed_uses_the_same_history_blocks_and_duplicate_checks() {
+        use crate::radio::packet::tests::channel_post;
+        let (mut app, _) = rotating_radio();
+        let key = ChatKey::Channel([8; 16]);
+        let mut packet = vec![(payload::GROUP_TEXT << 2) | 1, 0];
+        packet.extend(channel_post(&[8; 16], 100, "Maya: hello"));
+        app.blocked_names.push("Maya".into());
+        app.match_repeat(&packet, 1.);
+        assert!(!app.chats.contains_key(&key));
+        app.blocked_names.clear();
+        app.match_repeat(&packet, 1.);
+        app.match_repeat(&packet, 2.);
+        assert_eq!(app.chats[&key].msgs.len(), 1);
+        assert_eq!(app.chats[&key].msgs[0].text, "hello");
+        assert_eq!(app.chats[&key].msgs[0].author, "Maya");
+        assert_eq!(app.chats[&key].unread, 1);
     }
 
     #[test]
