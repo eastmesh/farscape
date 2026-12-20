@@ -3,6 +3,7 @@
 //! The web layer calls the methods here for what the user does, and `tick` regularly; `tick` handles what the radio
 //! sent, retries and timers, and sends the next request.
 
+mod diagnostics;
 mod library;
 use library::Library;
 use crate::radio::packet::{decrypt_channel_post, payload, ContactCard, Packet};
@@ -164,6 +165,7 @@ enum Purpose {
 const MAX_ATTEMPTS: u8 = 3;
 
 pub struct App {
+    pub(crate) diagnostics: diagnostics::Diagnostics,
     session: Session<Purpose>,
     pub conn: Conn,
     pub target: Option<Target>,
@@ -287,6 +289,7 @@ impl App {
             session: Session::new(wake),
             conn: Conn::Disconnected,
             target: None,
+            diagnostics: Default::default(),
             connected_since: None,
             last_error: None,
             syncing: false,
@@ -364,6 +367,7 @@ impl App {
     /// Forget what only holds while the link is up. Messages that never reached the radio are marked failed rather
     /// than left "Sending…" forever.
     fn link_down(&mut self, abandoned: Vec<Purpose>) {
+        if self.connected_since.is_some() { self.diagnostics.link(now(), false); }
         self.conn = Conn::Disconnected;
         self.connected_since = None;
         self.channel_cache_identity = None;
@@ -398,6 +402,7 @@ impl App {
     fn on_connected(&mut self) {
         self.conn = Conn::Connected;
         self.connected_since = Some(now());
+        self.diagnostics.link(now(), true);
         self.last_error = None;
         self.note("Link up, querying device".into());
         self.contact_retries = 0;
@@ -662,6 +667,7 @@ impl App {
             (Request::NextMessage, _, Reply::NoMoreMessages) => self.syncing = false,
             (Request::GetBattery, _, Reply::Battery { millivolts, used_kb, total_kb }) => self.batt = Some((millivolts, used_kb, total_kb)),
             (Request::SendText { .. }, Purpose::Send(key, id), Reply::Sent { flood, ack, timeout_ms }) => {
+                self.diagnostics.accepted += 1;
                 let wait = Duration::from_millis(u64::from(timeout_ms).max(4000) * 3 / 2);
                 let mut track = false;
                 if let Some(m) = self.msg_mut(key, id) {
@@ -680,6 +686,7 @@ impl App {
                 }
             }
             (Request::SendChannelText { index, .. }, Purpose::Send(key, id), Reply::Ok) => {
+                self.diagnostics.accepted += 1;
                 self.set_status(key, id, Status::Sent);
                 if let ChatKey::Channel(secret) = key { self.record_send(index, secret); }
             }
@@ -838,6 +845,7 @@ impl App {
             self.next_id = next;
             self.selected = None;
         }
+        self.diagnostics.identify(me.pubkey, self.connected_since);
         self.me = Some(me);
     }
 
@@ -905,6 +913,7 @@ impl App {
             // auto-add, the hop limit or a full list), so ask it which: a saved node joins the contacts, others are
             // listed as heard. Firmware without the look-up answers with an error, which also means heard.
             Push::NewNode(c) => {
+                self.diagnostics.node(c.pubkey);
                 let pk = c.pubkey;
                 let purpose = if self.contact(&pk).is_some() { Purpose::Plain } else { Purpose::NewNode(Box::new(c)) };
                 self.ask(Request::GetContact(pk), purpose);
@@ -982,7 +991,10 @@ impl App {
                 Some(w) if w.tag == tag => self.on_binary_answer(w, &data),
                 other => self.remote_wait = other,
             },
-            Push::Heard { snr, packet } => self.match_repeat(&packet, snr),
+            Push::Heard { rssi, snr, packet } => {
+                self.diagnostics.heard(&packet,rssi,snr);
+                self.match_repeat(&packet, snr);
+            }
             Push::Telemetry { prefix, data } => match self.remote_wait.take() {
                 Some(w) if w.ask == Ask::Telemetry && w.pk.starts_with(&prefix) => {
                     let readings = telemetry::readings(&data);
@@ -1004,6 +1016,7 @@ impl App {
     fn on_message(&mut self, m: ReceivedMessage) {
         let (key, author, text) = match m.origin {
             Origin::Channel(index) => {
+                self.diagnostics.queued += 1;
                 if !self.confirmed_channels.contains(&index) {
                     self.note(format!("Message on unconfirmed channel {index}; channel could not be verified"));
                     return;
@@ -1078,6 +1091,7 @@ impl App {
         // The same message can arrive by more than one path.
         if let Some(chat) = self.chats.get(&key) {
             if chat.msgs.iter().rev().take(50).any(|x| !x.out && x.ts == timestamp && x.text == text && x.author == author) {
+                self.diagnostics.duplicates += 1;
                 return;
             }
         }
@@ -1130,6 +1144,7 @@ impl App {
                 continue;
             }
             let (attempt, ts, kind, text) = (m.attempt + 1, m.ts, m.txt_type, m.text.clone());
+            self.diagnostics.timeouts += 1;
             self.awaiting_ack.remove(i);
             let ChatKey::Contact(pk) = key else { continue };
             if attempt >= MAX_ATTEMPTS || !self.connected() {
@@ -1279,6 +1294,7 @@ impl App {
                         if let Some(relay) = packet.last_relay() { self.add_repeat(key,id,relay.to_vec(),snr); }
                     }
                 } else if self.library.capacity.is_some() && self.library.saved.contains_key(&secret) && self.channel_cache_identity.is_some() {
+                    self.diagnostics.matched += 1;
                     self.receive_channel(secret,ts,&post,text::PLAIN,Some(snr),packet.path_len);
                 }
             }
@@ -2125,6 +2141,8 @@ impl App {
     }
 
     fn set_status(&mut self, key: ChatKey, id: u64, s: Status) {
+        if matches!(s, Status::Failed) { self.diagnostics.failed += 1; }
+        if matches!(s, Status::Delivered(_)) { self.diagnostics.delivered += 1; }
         if let Some(m) = self.msg_mut(key, id) {
             m.status = s;
             m.deadline = None;

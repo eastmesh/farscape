@@ -38,7 +38,7 @@ test('wide screens show the sections as a sidebar; narrow ones keep the tabs acr
 
 test('every settings section button has a decorative icon drawn like the header icons',()=>{
  const buttons=[...nav.matchAll(/<button type="button" data-settings-tab="(\w+)"[^>]*>(.*?)<\/button>/g)];
- assert.equal(buttons.length,14);
+ assert.equal(buttons.length,15);
  for(const [,tab,inner] of buttons){
   assert.match(inner,/^<svg class="settings-tab-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">.+<\/svg>[A-Z][a-z]+$/,`${tab} has an icon before its name`);
  }

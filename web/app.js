@@ -5194,9 +5194,10 @@ async function refresh() {
   refreshing = true;
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), STATE_REQUEST_TIMEOUT_MS);
   try {
-    let state, next;
+    let state, next, hostTime;
     try {
       const response = await fetch('/api/state',{cache:'no-store',signal:abort.signal,...(stateETag && lastState ? {headers:{'If-None-Match':stateETag}} : {})});
+      hostTime=Math.floor((Date.parse(response.headers?.get?.('Date')) || Date.now())/1000);
       if (response.status===304 && lastState) { state=lastState; next=lastStateSignature; }
       else {
         if (!response.ok) throw Error('Farscape isn’t answering');
@@ -5257,6 +5258,7 @@ async function refresh() {
       if(!$('timelineComposeBubble').hidden)markTimelineComposerLength();
       if(zoomReplying)resizeMessageZoomReply();
     }
+    updateAway(state,hostTime);
     const arrived=processChannelNotifications(state);
     if(arrived?.length)glowForArrivals(arrived,state);
     if(arrived?.length)notifyArrivals(arrived);
@@ -5428,6 +5430,7 @@ function hardwareSettingsPage(page) { return ['radio','device','contacts','advan
 function selectSettingsPage(page) {
   if(hardwareSettingsPage(page) && !radioReady) page='connection';
   $('radio').dataset.page=page;
+  if(page==='diagnostics')loadHealth();
   if(page==='updates')updatePoll();
   if(page==='groups')renderTrackGroupSettings();
   if(page==='profile')refreshServerProfiles();
@@ -7267,3 +7270,164 @@ $('appInstall').onclick=async()=>{
 syncAppInstall();
 if(window.isSecureContext && 'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
+
+// Keep a separate return point per browser and companion. Polling continues in
+// background tabs, so only advance the checkpoint after a visible response.
+let awayRadio='',awaySince=0,awayUntil=0,awayReturning=true,awayTimer=0,awayIndex=-1;
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    awayReturning=true;
+    if($('away').open)$('away').close();
+  }else refresh();
+});
+function awayMessages(rows,since,until,quiet){
+  return rows.filter(m=>!m[7] && m[8]>since && m[8]<=until && !quiet(m[0]));
+}
+function missed(){
+  return awayMessages(data,awaySince,awayUntil,id=>chatIsMuted(id)||hiddenTracks.has(trackKey(trackKind(id),id)));
+}
+function updateAway(state,time){
+  const radio=state.radioIdentity;
+  if(awayRadio!==radio){
+    if($('away').open)$('away').close();
+    awayRadio=radio;awayReturning=true;
+    $('catchUp').disabled=!radio;
+    $('catchUp').textContent='Catch up';
+  }
+  if(!radio || document.hidden || !radioReady || state.channelSyncReady===false)return;
+  const key='farscape.away.'+radio;
+  if(awayReturning){
+    awayReturning=false;
+    let saved=0;
+    try{saved=Number(localStorage.getItem(key));}catch{}
+    awaySince=saved>0 && saved<=time?saved:time;
+    awayUntil=time;
+    const n=missed().length;
+    $('catchUp').textContent=n?'Catch up · '+n:'Catch up';
+  }
+  try{localStorage.setItem(key,String(time));}catch{}
+}
+const localStamp=t=>new Date(t*1000).toLocaleString();
+const isMention=m=>MessageNotifications.mentions(m[3],lastState?.radio?.name);
+function pauseAway(){
+  clearTimeout(awayTimer);awayTimer=0;
+  $('awayReplay').textContent=awayIndex<0?'Replay':'Resume';
+}
+function reviewAway(mentionsOnly=false,auto=false){
+  pauseAway();
+  const rows=missed();
+  const next=rows.findIndex((m,i)=>i>awayIndex && (!mentionsOnly||isMention(m)));
+  if(next<0){
+    awayIndex=-1;
+    $('awayReplay').textContent='Replay';
+    $('awayMessage').textContent=mentionsOnly?'No more mentions.':'Replay complete.';
+    return;
+  }
+  awayIndex=next;
+  const m=rows[next];
+  setFollow(false);
+  cueTime=m[1];cueMessageKey=messageKey(m);playbackQueue=[];playbackIndex=-1;
+  showPlaybackMessage(m);syncPlaybackControls();
+  $('board').querySelector('.clip[aria-current="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  $('away').classList.add('reviewing');
+  $('awayMessage').hidden=false;
+  $('awayMessage').textContent=(next+1)+' / '+rows.length+' · '+title(m[0])+' · '+localStamp(m[1])+'\n'+m[2]+' · '+m[3];
+  $('awayMessage').scrollTop=0;
+  if(auto && next+1<rows.length){
+    $('awayReplay').textContent='Pause';
+    // Skip the empty interval entirely. Give dense exchanges extra reading time.
+    const gap=rows[next+1][1]-m[1];
+    const delay=Math.min(9000,(gap<20?3000:1700)+m[3].length*32);
+    awayTimer=setTimeout(()=>reviewAway(false,true),delay);
+  }else if(next===rows.length-1){
+    awayIndex=-1;$('awayReplay').textContent='Replay';
+  }
+}
+$('away').onclose=pauseAway;
+$('awayClose').onclick=()=>$('away').close();
+$('awayLive').onclick=()=>{$('away').close();setLiveTrack(true);};
+$('awayReplay').onclick=()=>awayTimer?pauseAway():reviewAway(false,true);
+$('awayMention').onclick=()=>reviewAway(true);
+$('catchUp').onclick=async()=>{
+  pausePlayback();awayIndex=-1;pauseAway();
+  const rows=missed(),mentions=rows.filter(isMention).length;
+  $('away').classList.remove('reviewing');
+  $('awayMessage').hidden=true;
+  $('awayPeriod').textContent=awaySince===awayUntil?'Your next visit will show missed activity.':localStamp(awaySince)+' – '+localStamp(awayUntil);
+  const nodes=element('strong','…');
+  $('awayCounts').replaceChildren(element('span','Messages'),element('strong',rows.length),
+    element('span','Mentions'),element('strong',mentions),element('span','Direct messages'),
+    element('strong',rows.filter(m=>trackKind(m[0])==='dm').length),element('span','New nodes heard'),nodes);
+  $('awayReplay').disabled=!rows.length;$('awayMention').disabled=!mentions;
+  $('away').showModal();
+  try{
+    const d=await diagnostics();
+    nodes.textContent=d.radio===awayRadio?d.nodes.filter(t=>t>awaySince&&t<=awayUntil).length:'—';
+  }catch{nodes.textContent='—';}
+};
+
+async function diagnostics(){
+  const response=await fetch('/api/diagnostics',{cache:'no-store'});
+  if(!response.ok)throw Error('Diagnostics unavailable');
+  return response.json();
+}
+function signalChart(samples,index,unit){
+  const values=samples.map(row=>row[index]),low=Math.min(...values),high=Math.max(...values);
+  const canvas=element('canvas','');
+  canvas.width=900;canvas.height=152;
+  const label=values.at(-1)+' '+unit+' now · range '+low+' to '+high+' '+unit;
+  canvas.setAttribute('aria-label',label);
+  const ctx=canvas.getContext('2d');
+  ctx.strokeStyle=ctx.fillStyle=getComputedStyle($('health')).color;
+  ctx.lineWidth=3;ctx.beginPath();
+  values.forEach((v,i)=>{
+    const x=6+888*i/Math.max(1,values.length-1);
+    const y=high===low?76:142-132*(v-low)/(high-low);
+    ctx.lineTo(x,y);ctx.fillRect(x-3,y-3,6,6);
+  });
+  ctx.stroke();
+  return [element('small',label),canvas];
+}
+let healthBusy=false;
+async function loadHealth(){
+  if(healthBusy)return;
+  healthBusy=true;
+  const box=$('health');
+  try{
+    const d=await diagnostics(),link=lastState?.link||{};
+    const sections=[];
+    function card(name,rows){
+      const field=element('fieldset',''),list=element('dl','');
+      for(const [key,value] of rows)list.append(element('dt',key),element('dd',value??'—'));
+      field.append(element('legend',name),list);sections.push(field);return field;
+    }
+    const radio=card('Radio',[
+      ['Link',link.status],['Connected since',link.since?localStamp(link.since):'—'],
+      ['Firmware',link.device?.version],['Battery',link.battery?(link.battery.mv/1000).toFixed(2)+' V':'—']
+    ]);
+    if(d.links.length){
+      const log=element('details','');log.open=!!box.querySelector('details[open]');
+      log.append(element('summary','Connection history'));
+      for(const [t,up] of d.links.reverse())log.append(element('p',localStamp(t)+(up?' · Connected':' · Disconnected')));
+      radio.append(log);
+    }
+    const signal=card('Signal · last 120 RX packets',[]);
+    if(d.samples.length){
+      signal.append(element('p',localStamp(d.samples[0][0])+' – '+localStamp(d.samples.at(-1)[0])),
+        element('strong','RSSI '),...signalChart(d.samples,1,'dBm'),element('strong','SNR '),...signalChart(d.samples,2,'dB'));
+    }else signal.append(element('p','Waiting for packets from the companion’s RX log.'));
+    card('Mesh activity',[
+      ['RX log packets',d.packets],['New nodes reported',d.nodes.length],
+      ...d.hops.map((n,i)=>['Flood packets · '+['direct','1 hop','2 hops','3 hops','4+ hops'][i],n])
+    ]);
+    card('Transmissions',[['Accepted attempts',d.accepted],['Acknowledged',d.delivered],['ACK timeouts including retries',d.timeouts],['Failed messages',d.failed]]);
+    card('Channels and rotation',[['Saved channel RX matches',d.matched],['Queued channel packets',d.queued],
+      ['Duplicates filtered across chats',d.duplicates],['Reserved slots',d.slots??'Off'],['Extra channels',d.extra],
+      ['Verified slot writes',d.placements],['Readback mismatches',d.rejected]]);
+    box.replaceChildren(...sections);
+  }catch{box.textContent='Diagnostics unavailable. Retrying…';}
+  finally{healthBusy=false;}
+}
+setInterval(()=>{
+  if(!document.hidden && $('radio').open && $('radio').dataset.page==='diagnostics')loadHealth();
+},5000);

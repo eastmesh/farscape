@@ -31,7 +31,7 @@ fn message_time(m: &crate::app::Message) -> u64 { if m.ts == 0 { m.recv } else {
 
 fn web_message(id: usize, m: &crate::app::Message) -> Value {
     let timestamp = message_time(m);
-    json!([id,timestamp,if m.out {"You"} else {&m.author},m.text,m.id,format!("{:?}",m.status),m.snr,m.out])
+    json!([id,timestamp,if m.out {"You"} else {&m.author},m.text,m.id,format!("{:?}",m.status),m.snr,m.out,m.recv])
 }
 
 fn contact_kind(kind: u8) -> Option<&'static str> {
@@ -863,6 +863,7 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
             if path == "/custom-themes.json" { reply(req, 200, crate::themes::list_json()); continue; }
             let value = match path {
                 "/api/update" => updater.status(),
+                "/api/diagnostics" => app.diagnostics.snapshot(&app),
                 "/api/state" => {
                     let body = state_body(&app, &mut ids, &mut state_cache, preference_seed.as_ref(), session_id.as_deref(), saved.as_ref(), paused);
                     let tag = etag(body.as_bytes()); let len = body.len();

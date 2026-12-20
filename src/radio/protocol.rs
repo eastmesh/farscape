@@ -630,7 +630,7 @@ pub enum Push {
     /// The answer to a [`Request::RemoteBinary`], with the code its `Sent` reply gave.
     BinaryResponse { tag: u32, data: Vec<u8> },
     /// A packet the radio heard over the air, and its signal-to-noise ratio in dB.
-    Heard { snr: f32, packet: Vec<u8> },
+    Heard { rssi: i8, snr: f32, packet: Vec<u8> },
     /// A node advertising that the radio had not listed before; whether it saved the node depends on its settings.
     NewNode(Contact),
     /// Sensor readings (Cayenne LPP) from the node whose key starts with `prefix`.
@@ -768,11 +768,11 @@ fn decode_push(code: u8, r: &mut Reader) -> Option<Push> {
             r.u8()?;
             Push::BinaryResponse { tag: r.u32()?, data: r.rest().to_vec() }
         }
-        // Signal-to-noise ratio in quarter dB, then an RSSI byte Farscape doesn't use, then the packet.
+        // Signal-to-noise ratio in quarter dB, then signed RSSI in dBm, then the packet.
         c::HEARD => {
             let snr = f32::from(r.i8()?) / 4.0;
-            r.u8();
-            Push::Heard { snr, packet: r.rest().to_vec() }
+            let rssi = r.i8()?;
+            Push::Heard { rssi, snr, packet: r.rest().to_vec() }
         }
         c::NEW_NODE => Push::NewNode(Contact::read(r)?),
         c::TELEMETRY => {
@@ -972,7 +972,7 @@ pub(crate) mod tests {
         assert_eq!(push(&[0x87, 0, 1, 2, 3, 4, 5, 6, 0x68, 0x10]), Push::StatusResponse { prefix: [1, 2, 3, 4, 5, 6], data: vec![0x68, 0x10] });
         assert_eq!(push(&[0x8C, 0, 4, 3, 2, 1, b'v', b'1']), Push::BinaryResponse { tag: 0x01020304, data: b"v1".to_vec() });
         assert_eq!(push(&[0x86, 0, 1, 2, 3, 4, 5, 6]), Push::LoginFailed { prefix: [1, 2, 3, 4, 5, 6] });
-        assert_eq!(push(&[0x88, 24, 0xB0, 0x15, 2]), Push::Heard { snr: 6.0, packet: vec![0x15, 2] });
+        assert_eq!(push(&[0x88, 24, 0xB0, 0x15, 2]), Push::Heard { rssi: -80, snr: 6.0, packet: vec![0x15, 2] });
         assert_eq!(push(&[0x8B, 0, 1, 2, 3, 4, 5, 6, 1, 116]), Push::Telemetry { prefix: [1, 2, 3, 4, 5, 6], data: vec![1, 116] });
         assert_eq!(push(&[0x90]), Push::ContactsFull);
         assert_eq!(push(&[0x8E, 1]), Push::Other(0x8E));

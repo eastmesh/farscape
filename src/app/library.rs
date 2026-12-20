@@ -352,6 +352,7 @@ impl App {
                 }
                 if present && found == secret {
                     if op.stage == Stage::Verify {
+                        self.diagnostics.placements += 1;
                         self.library.placements.insert(index, fingerprint(&secret));
                         self.persist_activity();
                     }
@@ -360,6 +361,7 @@ impl App {
                     // A radio that acknowledges writes but leaves the slot
                     // empty must not trigger an endless automatic write loop.
                     self.library.due = None;
+                    self.diagnostics.rejected += 1;
                     self.note(format!("Channel slot {slot} failed verification"));
                     self.fail_rotation(op);
                 } else if op.stage == Stage::Probe || (op.stage == Stage::Scan && index != slot) {
