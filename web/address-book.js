@@ -23,18 +23,60 @@ function readPeople(raw) {
   return people;
 }
 
+const bookLabels={dm:'Companion',channel:'Channel',room:'Room'};
+function bookLinkMatches(link,query){
+  return [link.name,bookLabels[link.kind]].some(text=>text.toLowerCase().includes(query));
+}
+
+// Resolve each saved link against the current radio. Never use an old runtime
+// ID, even if another chat has since taken the same slot or display name.
+function bookRows(people,available,query){
+  const rows=[],linked=new Set();
+  people.forEach((person,index)=>{
+    const nameMatch=person.name.toLowerCase().includes(query);
+    const links=person.links.map(({key,kind,name})=>available.get(key)||{key,kind,name});
+    if(!nameMatch && !links.some(link=>bookLinkMatches(link,query)))return;
+    if(query && nameMatch)for(const link of links)if(link.id!=null)linked.add(link.id);
+    rows.push({person,index,links});
+  });
+  return {rows,linked};
+}
+
+// Keep expansion in memory through radio polls. A search temporarily opens
+// matches without changing which names were expanded before the search.
+function bookExpansion(){
+  let source,search,normal,searchResults;
+  return (snapshot,query)=>{
+    if(snapshot!==source){source=snapshot;normal=new Map();searchResults=new Map();}
+    if(search!==query){search=query;searchResults=new Map();}
+    const state=query?searchResults:normal;
+    return {
+      isOpen:index=>state.get(index)??Boolean(query),
+      toggle:(index,open)=>state.set(index,open)
+    };
+  };
+}
+
 function installAddressBook(){
   const dialog=$('addressBook'),browse=$('bookBrowse'),editor=$('bookEdit');
   const name=$('bookName'),search=$('bookSearch'),filter=$('bookFilter'),error=$('bookError');
-  const labels={dm:'Companion',channel:'Channel',room:'Room'};
+  const dialogExpansion=bookExpansion(),sideExpansion=bookExpansion();
   const currentKey=()=>{
     const radio=live?lastState?.radioIdentity:'demo';
     return radio?'farscape.address-book.v1.'+radio:null;
   };
-  const destinations=()=>addressBookDestinations(destinationEntries(),channelPreferenceIds,contactPreferenceIds,!live);
+  const destinations=(entries=destinationEntries())=>addressBookDestinations(entries,channelPreferenceIds,contactPreferenceIds,!live);
   const byName=(a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base',numeric:true});
-  const matches=(item,query)=>[item.name,labels[item.kind]].some(value=>value.toLowerCase().includes(query));
   let storageKey,original,people,editing,choices,selected;
+  let cachedKey,cachedRaw,cachedPeople,revision=0;
+  function stored(key){
+    const raw=localStorage.getItem(key);
+    if(key!==cachedKey || raw!==cachedRaw){
+      cachedPeople=readPeople(raw);
+      cachedKey=key;cachedRaw=raw;revision++;
+    }
+    return cachedPeople;
+  }
   function open(){
     storageKey=currentKey();
     dialog.showModal();
@@ -48,42 +90,64 @@ function installAddressBook(){
     people=[];
     try{
       if(storageKey && currentKey()===storageKey){
-        original=localStorage.getItem(storageKey);
-        people=readPeople(original);
+        people=stored(storageKey);
+        original=cachedRaw;
         $('bookAdd').disabled=false;
       }else error.textContent='Connect a radio and reopen the address book.';
     }catch{error.textContent='Could not read this address book. Check browser storage.';}
     renderPeople();
     search.focus();
   }
-  function openChat(link){
-    const target=destinations().get(link.key);
-    if(!target || currentKey()!==storageKey){error.textContent='This chat is no longer available on this radio.';return;}
-    dialog.close();closeChatPicker();
+  function openChat(link,key){
+    const target=currentKey()===key && destinations().get(link.key);
+    if(!target){
+      if(dialog.open)error.textContent='This chat is no longer available on this radio.';
+      else renderChatSideNow();
+      return;
+    }
+    if(dialog.open)dialog.close();
+    closeChatPicker();
     if($('radio').open)$('radio').close();
     if(mode!=='chat')view('chat');
     openConversation(target.id);
   }
-  function renderPeople(){
-    const list=$('bookPeople'),query=search.value.trim().toLowerCase(),available=destinations();
-    list.replaceChildren();
-    for(const person of people){
-      const links=person.links.map(link=>available.get(link.key)||link);
-      if(!person.name.toLowerCase().includes(query) && !links.some(link=>matches(link,query)))continue;
-      const card=element('section','','book-person'),heading=element('div','','book-heading');
-      const edit=element('button','Edit');
-      edit.type='button';edit.setAttribute('aria-label','Edit '+person.name);
-      edit.onclick=()=>editPerson(person);
-      heading.append(element('h3',person.name),edit);
-      card.append(heading);
-      for(const link of links){
-        const button=element('button','','book-chat');
-        button.type='button';button.disabled=!available.has(link.key);
-        button.append(element('span',link.name),element('small',labels[link.kind]+(button.disabled?' · Unavailable':'')));
-        button.onclick=()=>openChat(link);
-        card.append(button);
+  function personList({person,index,links},state,key,sidebar){
+    const group=element('details','',sidebar?'side-group book-group':'book-group');
+    const summary=element('summary','');
+    summary.append(element('strong',person.name,'side-name'),element('span',String(links.length),'side-count'));
+    summary.lastChild.setAttribute('aria-label',links.length+' linked chat'+(links.length===1?'':'s'));
+    if(sidebar)summary.dataset.sideKey='person:'+index;
+    group.append(summary);
+    group.open=state.isOpen(index);
+    group.ontoggle=()=>{if(group.isConnected)state.toggle(index,group.open);};
+    for(const link of links){
+      const button=element('button','','book-chat');
+      button.type='button';button.disabled=link.id==null;
+      button.append(element('span',link.name),element('small',bookLabels[link.kind]+(button.disabled?' · Unavailable':'')));
+      if(sidebar && !button.disabled){
+        button.dataset.sideKey='person:'+index+':'+link.id;
+        button.setAttribute('aria-pressed',String(link.id===activeChannel && !repeaterAdminKey()));
+        const unread=chatUnreadCount(link.id);
+        if(unread){
+          const badge=element('span',String(unread),'unread-count');
+          badge.setAttribute('aria-label',unread+' unread');button.append(badge);
+        }
       }
-      if(!links.length)card.append(element('span','No linked chats','muted'));
+      button.onclick=()=>openChat(link,key);
+      group.append(button);
+    }
+    if(!links.length)group.append(element('p','No linked chats','muted side-empty'));
+    return group;
+  }
+  function renderPeople(){
+    const list=$('bookPeople'),query=search.value.trim().toLowerCase();
+    const state=dialogExpansion(people,query);
+    list.replaceChildren();
+    for(const row of bookRows(people,destinations(),query).rows){
+      const card=element('section','','book-person'),edit=element('button','Edit','book-edit');
+      edit.type='button';edit.setAttribute('aria-label','Edit '+row.person.name);
+      edit.onclick=()=>editPerson(row.person);
+      card.append(personList(row,state,storageKey,false),edit);
       list.append(card);
     }
     if(!list.children.length && !error.textContent)list.append(element('p',query?'No matches.':'Add a person to keep their chats together.','muted'));
@@ -106,14 +170,14 @@ function installAddressBook(){
   function renderChoices(){
     const list=$('bookChoices'),query=filter.value.trim().toLowerCase();
     list.replaceChildren();selectionCount();
-    for(const chat of [...choices.values()].filter(c=>matches(c,query)).sort(byName)){
+    for(const chat of [...choices.values()].filter(c=>bookLinkMatches(c,query)).sort(byName)){
       const label=element('label'),check=element('input');
       check.type='checkbox';check.checked=selected.has(chat.key);
       check.onchange=()=>{
         if(check.checked)selected.add(chat.key);else selected.delete(chat.key);
         selectionCount();
       };
-      label.append(check,element('span',chat.name),element('small',labels[chat.kind]+(chat.id==null?' · Unavailable':'')));
+      label.append(check,element('span',chat.name),element('small',bookLabels[chat.kind]+(chat.id==null?' · Unavailable':'')));
       list.append(label);
     }
     if(!list.children.length)list.append(element('p',query?'No matching chats.':'No conversations available yet. You can link chats later.','muted'));
@@ -143,22 +207,30 @@ function installAddressBook(){
   editor.onsubmit=event=>{event.preventDefault();save(false);};
   search.oninput=renderPeople;filter.oninput=renderChoices;
   dialog.oncancel=event=>{if(!editor.hidden){event.preventDefault();showPeople();}};
-  // Search by a person's name in the ordinary Conversations panel too.
-  return query=>{
-    const ids=new Set(),key=currentKey();
-    if(!query || !key)return ids;
-    try{
-      const matches=readPeople(localStorage.getItem(key)).filter(p=>p.name.toLowerCase().includes(query));
-      if(matches.length){
-        const available=destinations();
-        for(const person of matches)for(const link of person.links){
-          const chat=available.get(link.key);
-          if(chat)ids.add(chat.id);
-        }
-      }
-    }catch{} // A storage error must not prevent normal chat searches.
-    return ids;
+  window.addEventListener('storage',event=>{
+    if(event.key===null || event.key===currentKey())renderChatSideNow();
+  });
+  return (query,entries,show)=>{
+    const key=currentKey();
+    if(!key)return {empty:'Connect a radio to see your address book.'};
+    let saved;
+    try{saved=stored(key);}catch{return {empty:'Could not read the address book.'};}
+    const available=saved.length?destinations(entries):new Map();
+    const {rows,linked}=bookRows(saved,available,query);
+    const state=sideExpansion(saved,query);
+    const groups=show?rows.map(row=>personList(row,state,key,true)):[];
+    if(show && !saved.length && !query){
+      const add=element('button','+ Add person','book-chat');
+      add.type='button';add.setAttribute('aria-haspopup','dialog');
+      add.onclick=()=>{open();if(!$('bookAdd').disabled)editPerson(null);};
+      groups.push(add);
+    }
+    return {groups,linked,revision,count:rows.length,empty:'No people match.'};
   };
 }
-if(typeof module!=='undefined')module.exports={addressBookDestinations,readPeople};
-else window.addressBookMatches=installAddressBook();
+if(typeof module!=='undefined')module.exports={addressBookDestinations,readPeople,bookRows,bookExpansion};
+else {
+  window.addressBookSidebar=installAddressBook();
+  // app.js may already have drawn the panel before this script loaded.
+  renderChatSideNow();
+}

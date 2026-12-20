@@ -66,7 +66,7 @@ test('the filter box offers every section, and the sort orders', () => {
   const offered = [...filters.matchAll(/data-side-filter="(\w+)" checked/g)].map(m => m[1]);
   const sections = [...app.split('const CHAT_SIDE_SECTIONS=')[1].split(';')[0].matchAll(/\['(\w+)'/g)].map(m => m[1]);
   assert.deepEqual(offered, sections);
-  assert.deepEqual(sections, ['recent', 'groups', 'channels', 'companions', 'rooms', 'repeaters'], 'companions, rooms and repeaters are listed separately, repeaters last; sensors are not listed');
+  assert.deepEqual(sections, ['addressBook', 'recent', 'groups', 'channels', 'companions', 'rooms', 'repeaters'], 'companions, rooms and repeaters are listed separately, repeaters last; sensors are not listed');
   assert.deepEqual([...filters.matchAll(/<option value="(\w+)">/g)].map(m => m[1]), ['activity', 'name', 'heard']);
   assert.match(app, /CHAT_SIDE_HIDDEN_STORAGE,CHAT_SIDE_SORT_STORAGE,'chatBubbleColors','chatTrackBackground'[,\]]/, 'the choices travel in profiles');
 });

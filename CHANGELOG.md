@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-20
+
+- **Address book** now lists people by name in the Chat sidebar and on phones in Chats. Expand a name here or in the address book to open a linked companion, room or channel.
+
 ## 2026-12-20 · 0.10.0
 
 - **Address book** groups companions, rooms and channels under a person's name. Add people from Chat or Settings → Contacts, then search by name to open their chats. Each browser keeps a separate book for each radio.

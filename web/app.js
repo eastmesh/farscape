@@ -5649,7 +5649,7 @@ const CHAT_SIDE_PANEL_MEDIA='(min-width:700px) and (min-height:501px)';
 const CHAT_SIDE_COLLAPSED_KEY='farscape.chat-side-collapsed.v1';
 const CHAT_SIDE_HIDDEN_STORAGE='farscape.chat-side-hidden.v1',CHAT_SIDE_SORT_STORAGE='farscape.chat-side-sort.v1';
 // The panel's sections, in order. The filter box turns each on or off.
-const CHAT_SIDE_SECTIONS=[['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','DMs'],['rooms','Rooms'],['repeaters','Repeaters']];
+const CHAT_SIDE_SECTIONS=[['addressBook','Address book'],['recent','Recent chats'],['groups','Groups'],['channels','Channels'],['companions','DMs'],['rooms','Rooms'],['repeaters','Repeaters']];
 // Repeaters come last: choosing one opens its admin panel (repeater-admin.js) in place of the conversation. Sensors
 // cannot be chatted with or managed here, so Chat does not list them; Settings → Contacts does.
 const CHAT_SIDE_SORTS=['activity','name','heard'];
@@ -5676,7 +5676,7 @@ function openChatPicker(){
   dialog.showModal();chatSideSignature='';chatSideScrolledAt=0;renderChatSidePanel();
   // Start at the top, with the current chat in view if it is listed there.
   $('chatSidebarList').scrollTop=0;
-  $('chatSidebarList').querySelector('.side-row[aria-pressed=true]')?.scrollIntoView?.({block:'nearest'});
+  $('chatSidebarList').querySelector('.side-section[open] .book-group[open] .book-chat[aria-pressed=true],.side-row[aria-pressed=true]')?.scrollIntoView?.({block:'nearest'});
   // Focusing the search would raise the keyboard over the list on a phone; there, start on the close button instead.
   (matchMedia('(pointer:coarse)').matches?$('chatPickerClose'):$('chatSidebarSearch')).focus();
 }
@@ -5831,8 +5831,9 @@ function renderChatSidePanel(){
   syncMarkAllRead();
   loadSideDevices();
   const query=$('chatSidebarSearch').value.trim().toLowerCase(),match=(...texts)=>!query || texts.some(t=>String(t||'').toLowerCase().includes(query));
-  const linked=window.addressBookMatches?.(query) || new Set();
   const entries=destinationEntries(),kindOf=entry=>entry.kind==='channel'?'channel':entry.kind;
+  const book=window.addressBookSidebar?.(query,entries,!chatSideHidden.has('addressBook'));
+  const linked=book?.linked||new Set();
   // Every chat, with its newest message, for the recent list, the groups and the sort.
   const chats=new Map(entries.map(entry=>{const messages=trackMessages(entry.id);return [entry.id,{entry,last:messages[messages.length-1],time:newestTime(entry.id)}];}));
   const chatRow=(prefix,{entry,last},sub=last?sidePreview(last):'')=>sideRow(`${prefix}:${entry.id}`,{
@@ -5841,7 +5842,9 @@ function renderChatSidePanel(){
   const sections=[];
   for(const [id,label] of CHAT_SIDE_SECTIONS){
     if(chatSideHidden.has(id))continue;
-    if(id==='recent'){
+    if(id==='addressBook'){
+      if(book)sections.push(sideSection(id,label,book.groups||[],book.empty,book.count));
+    } else if(id==='recent'){
       const recent=[...chats.values()].filter(item=>Number.isFinite(item.time) && (linked.has(item.entry.id) || match(destinationLabel(item.entry)))).sort((a,b)=>b.time-a.time || a.entry.id-b.entry.id).slice(0,10);
       sections.push(sideSection(id,label,recent.map(item=>chatRow('chat',item)),query?'No chats match.':'No messages yet.'));
     } else if(id==='groups'){
@@ -5884,7 +5887,7 @@ function renderChatSidePanel(){
   // Polls redraw the panel only when something in it changed, so hovering, scrolling and keyboard focus stay put.
   // Redrawing under a finger can stop the list's scroll, so a poll waits until it has been still for a moment.
   if(Date.now()-chatSideScrolledAt<1200){clearTimeout(chatSideRedrawTimer);chatSideRedrawTimer=setTimeout(renderChatSidePanel,1200);return;}
-  const signature=sections.map(s=>s.textContent+[...s.querySelectorAll('[aria-pressed=true]')].map(b=>b.dataset.sideKey).join()+[...s.querySelectorAll('.side-avatar')].map(a=>a.style.getPropertyValue('--side-avatar')).join()).join('|');
+  const signature=JSON.stringify([book?.revision,query])+sections.map(s=>s.textContent+[...s.querySelectorAll('[aria-pressed=true]')].map(b=>b.dataset.sideKey).join()+[...s.querySelectorAll('.side-avatar')].map(a=>a.style.getPropertyValue('--side-avatar')).join()).join('|');
   if(signature===chatSideSignature && list.childElementCount)return;
   chatSideSignature=signature;
   const focused=document.activeElement?.dataset?.sideKey;
