@@ -1,12 +1,17 @@
 # Farscape Mixer implementation plan
 
-**Status** In progress after v0.13.0. The first slice implements the Day Mix dialog, offline WAV renderer and per-export controls. The rolling 14-day feed now includes every retained message, so Day Mix reads the browser snapshot instead of calling a separate history endpoint. See web/mixer.js, web/day-mix.js and tools/check_day_mix.py. The next work is stage 1 for live audio, then the persistent third view in stage 2. The export controls currently leave live audio unchanged.
+**Status** Implemented on `feature/mixer` after v0.13.0. Continue from this branch. The stages below describe the target and acceptance checks.
+
+- Stages 1–2 have a shared router, global stop, third view, strip controls, inspector and backing controls. Start at `web/mixer-controller.js`. Indicators show triggers. Peak metering and a combined output limiter remain open.
+- Stage 3 has per-radio browser drafts, named presets and explicit JSON exchange. Reload and import leave code inactive.
+- Stages 4–5 have optional trigger grids, replay cue indexing, sender pitch and duration mapping. Native loops run on their own clocks. Next, measure drift under load and test independent cancellation of overlapping live and replay tails in one Strudel frame. Review licensing before bundling Strudel offline.
+- Day Mix renders built-in instruments to WAV locally using the rolling 14-day snapshot. Its controls are independent of live playback. See `web/mixer.js` and `web/day-mix.js`. Test with `cargo build --locked` followed by `python3 tools/check_day_mix.py`. Use temporary radio data because the host permanently prunes expired records.
 
 This file is the implementation brief. The release contains per-track Strudel editors and a backing editor. It does not contain the Mixer described here.
 
 ## Agent handoff
 
-Implement the stages below in order on a branch from current main. First read the repository instructions, README “Message music”, docs/strudel.md and the existing audio, replay, profile and view tests. Check how the current branch differs from v0.13.0. Keep unrelated edits intact. Record completed stages, changed assumptions, test commands and remaining issues in the pull request. Each stage should leave a working application. Do not tag a release or deploy a website as part of implementation unless requested.
+Verify the implemented stages before extending them. First read the repository instructions, README “Message music”, docs/strudel.md and the existing audio, replay, profile and view tests. Check how the current branch differs from v0.13.0. Keep unrelated edits intact. Record completed stages, changed assumptions, test commands and remaining issues in the pull request. Each stage should leave a working application. Do not tag a release or deploy a website as part of implementation unless requested.
 
 **Outcome** A user opens Mixer, assigns sounds to two conversations, previews them, plays a separate loop, balances and solos tracks, and hears the same routing during live traffic and timeline replay. One visible action immediately silences everything. Reopening the app restores the mix without starting code or loops.
 

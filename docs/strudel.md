@@ -2,6 +2,15 @@
 
 Use this guide with Farscape 0.13.0 or later in the main web client. Start with your volume low. If you hear an unwanted loop, open **Settings → Sounds** and clear **Play sounds**. That stops the players in this tab. Check other open tabs if you still hear music.
 
+## Mixer on the development branch
+
+1. Open Mixer from the header and select a track or the backing loop. Enable message sounds and raise the master and strip levels. Use **Try sound** to check the selected voice.
+2. Paste trusted code. **Preview 3s** auditions a separate player. **Load code** prepares a replacement. Press the playback button inside the player to start it. Stop that player from its inspector or use **Stop audio** to silence everything.
+3. Mixer stores drafts and named presets in this browser for the selected radio. Save a named preset before experimenting. Export JSON for a backup or copy the source for strudel.cc. Import and reload leave code inactive. Review the source before loading it.
+4. Leave timing on Immediate for notifications. For rhythmic triggers choose a sixteenth, eighth, quarter or bar at 40–240 BPM. The grid controls trigger timing. Free-running Strudel loops keep their own tempo. Optional sender pitch and message-length duration controls leave the source unchanged.
+5. Enable replay notes and choose whether live arrivals should sound during replay. Stopping replay can cut short an overlapping live note on the same Strudel track. For a downloadable recording, use Day Mix with its separate built-in instruments and export levels.
+
+
 ## Choose what starts the sound
 
 | What you want | Where to go | What ends it |
@@ -15,7 +24,7 @@ Strudel and the bundled Walzer accompaniment can play together. Leave the ambien
 
 ## Try a track first
 
-1. In **Settings → Sounds**, enable **Play sounds** and **Play a sound when a message arrives**. Set Volume above zero. Choose **Musical notes** as the default if you want to use timeline replay.
+1. In **Settings → Sounds**, enable **Play sounds** and **Play a sound when a message arrives**. Set Volume above zero.
 2. On the timeline, open the palette for one conversation. Set **Sound mode** to **Default**, Pluck, Flute or Glass. If you changed the mode, save it and reopen the palette. Silent, custom files and classic sound overrides take precedence over Strudel.
 3. Expand **Strudel track instrument**. Paste the following single-note test. It uses a synthesizer, so leave the sample maps unchecked.
 
@@ -26,7 +35,7 @@ note("60").s("sine").gain(0.1).release(0.05)
 4. Click **Load code**. When the runtime is ready, click **Enable track and preview** inside the player. Expect one short sound and an **Enabled** status. Close the palette.
 5. Wait for a new incoming message on that track. The first arrival plays the same cycle as the preview. Each later arrival advances one cycle. A pattern that repeats every cycle will sound identical each time. Use a multi-cycle pattern for variation.
 
-For historical messages, enable **Play musical notes during timeline playback** in Sounds and play across an incoming message. Replay advances the same instrument. Muted or hidden tracks normally stay quiet. A message sent by you does not trigger a note.
+For historical messages, enable **Play musical notes during timeline playback** in Sounds and play across an incoming message. Replay uses the track instrument with cycle positions derived from the replay cues. Muted or hidden tracks normally stay quiet. A message sent by you does not trigger a note.
 
 ## Try a backing loop
 
@@ -36,7 +45,7 @@ Each editor has its own player. They do not share a beat clock. To change a runn
 
 ## Move code between Farscape and strudel.cc
 
-Copy plain JavaScript between the editor and [strudel.cc](https://strudel.cc/). Save a copy in a text file before reloading. Editing a draft does not change playback until you load it. Drafts and active players are local to this tab and excluded from profiles and layout sync.
+Copy plain JavaScript between the editor and [strudel.cc](https://strudel.cc/). Save a copy in a text file before reloading. Editing a draft does not change playback until you load it. The Settings and palette editors keep drafts in this tab. Code and active players are excluded from profiles and layout sync.
 
 The player uses [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0). A backing loop uses the Strudel scheduler. A track queries up to 32 event starts from one cycle per trigger, with at most eight triggers per delivery batch. Cycles slower than two seconds are compressed. Releases and effects can last longer, and separate arrivals can overlap. A trigger carries no sender, message text or radio identifier.
 

@@ -52,6 +52,17 @@ with sync_playwright() as playwright:
             assert frame.evaluate('peak') == 0
             assert page.evaluate('TrackStudio.trigger("a")')
             frame.wait_for_function('window.peak > 0', polling=40)
+            # A short audition must leave the live instrument armed.
+            assert page.evaluate('TrackStudio.load("a", TrackStudio.draft("a"), document.body, {preview:true})')
+            audition = page.frames[-1]
+            with page.expect_event('framedetached', predicate=lambda removed: removed == audition):
+                audition.locator('button:enabled').click()
+                page.wait_for_function('TrackStudio.state("a")==="preview"')
+            page.wait_for_function('TrackStudio.state("a")==="ready"')
+            assert audition.is_detached() and not frame.is_detached()
+            frame.evaluate('window.peak=0')
+            assert page.evaluate('TrackStudio.trigger("a")')
+            frame.wait_for_function('window.peak > 0', polling=40)
         panel.locator('button').last.click()
         assert frame.is_detached()
     browser.close()

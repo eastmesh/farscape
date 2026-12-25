@@ -7,7 +7,7 @@ function harness(){
   const values=new Map(),elements={};
   const $=id=>elements[id]||(elements[id]={hidden:false,value:'',textContent:'',blur(){},scrollTop:0,scrollLeft:0,clientHeight:300,listeners:{},addEventListener(type,fn){this.listeners[type]=fn;}});
   const ctx={$,localStorage:{getItem:k=>values.has(k)?values.get(k):null,setItem:(k,v)=>values.set(k,String(v))},JSON,Number,Object,Array,Set,String,setTimeout:()=>0,clearTimeout(){},window:{},
-    TIMELINE_VIEWS_STORAGE:'farscape.timeline-views.v1',TRACK_HEIGHT_LINES_STORAGE:'lines',
+    boardScroll:{top:0,left:0},TIMELINE_VIEWS_STORAGE:'farscape.timeline-views.v1',TRACK_HEIGHT_LINES_STORAGE:'lines',
     hiddenTracks:new Set(['dm:2']),trackOrder:['channel:1','dm:2'],trackHeightLines:5,trackHeightOverrides:{'channel:1':3},
     collapsedTrackGroups:new Set(['g1']),trackGroups:[{id:'g1',heightLines:4},{id:'g2',heightLines:null}],showCollapsedGroupMessages:false,
     focusedTrackKey:null,span:1800,mode:'timeline',showAllOverride:true,selectedTrackGroup:'g1',calls:[],

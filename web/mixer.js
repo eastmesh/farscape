@@ -112,7 +112,7 @@
         save.download='Farscape-'+date.value+'.wav';
         save.href=player.src=url;
         save.hidden=false;
-        player.hidden=!soundSettings.enabled || !soundSettings.messages || !soundSettings.volume;
+        player.hidden=window.MixerRouter?.stopped||!soundSettings.enabled || !soundSettings.messages || !soundSettings.volume;
         player.volume=soundSettings.volume/100;
         status.textContent=result.played+' notes rendered. '+result.skipped+' skipped at the eight-voice limit.'+
           (player.hidden?' Message audio is disabled. Download to listen.':'');
@@ -125,5 +125,5 @@
     button.type='button';button.textContent='Day Mix';button.title='Open Mixer to turn a day into a WAV';
     button.onclick=open;anchor.after(button);
   }
-  window.DayMixer={stop:cancel,checkRadio:identity=>{if(dialog.open && scope!==identity)dialog.close();}};
+  window.DayMixer={open,stop:cancel,checkRadio:identity=>{if(dialog.open && scope!==identity)dialog.close();}};
 })();

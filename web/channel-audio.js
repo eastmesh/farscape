@@ -59,8 +59,8 @@ async function playElement(blob,env,timeoutMs,volume,key){
  }catch(e){finish();throw e;}
 }
 // A stop during codec detection must invalidate both the buffer and its fallback.
-async function play(blob,env=globalThis,timeoutMs=2000,volume=1,key){
- const router=env.MixerRouter,source=key===undefined?'preview':'live';
+async function play(blob,env=globalThis,timeoutMs=2000,volume=1,key,source=key===undefined?'preview':'live'){
+ const router=env.MixerRouter;
  const current=epoch;
  const valid=()=>current===epoch && (!router || router.allowed(key,source));
  if(!valid())return;

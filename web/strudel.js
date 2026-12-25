@@ -86,7 +86,7 @@ window.TrackStudio=(()=>{
     <button disabled>Loading Strudel…</button>
     <script src="https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js" crossorigin="anonymous" integrity="sha384-r7G7LY2jBxNYD8w66e+mddohGtN2TUPDfHE6YyuuEjQuf6tXzQ1W2h+RNRJBobFr"></script>
     <script>(${runner.toString()})()</script>`;
-  const pending=new Map(),errors=new Map();
+  const pending=new Map(),previews=new Map(),errors=new Map();
   const router=()=>window.MixerRouter;
   function dispose(map,key){
     const session=map.get(key);
@@ -100,11 +100,12 @@ window.TrackStudio=(()=>{
     window.MixerClock?.cancelKey(key);
     dispose(pending,key);
     dispose(sessions,key);
+    dispose(previews,key);
     errors.delete(key);
     refresh();
   }
   function stopAll(){
-    for(const map of [pending,sessions])for(const key of map.keys()){
+    for(const map of [pending,sessions,previews])for(const key of map.keys()){
       window.MixerClock?.cancelKey(key);
       dispose(map,key);
     }
@@ -118,12 +119,12 @@ window.TrackStudio=(()=>{
   }
   function fail(session,message){
     errors.set(session.key,String(message).slice(0,300));
-    dispose(session.ready?sessions:pending,session.key);
+    dispose(session.ready?(session.preview?previews:sessions):pending,session.key);
     refresh();
   }
   function state(key){
     if(pending.has(key))return 'loading';
-    const active=sessions.get(key);
+    const active=previews.get(key)||sessions.get(key);
     if(active)return active.preview?'preview':active.loop?'playing':'ready';
     return errors.has(key)?'failed':'stopped';
   }
@@ -134,7 +135,7 @@ window.TrackStudio=(()=>{
     if(!program.trim()||program.length>65536)return reject('Enter a pattern of at most 65,536 characters.');
     if(key===undefined||key==='')return reject('Select a track first.');
     dispose(pending,key);
-    if(sessions.size+pending.size>=9)return reject('Stop a player before loading another.');
+    if(sessions.size+pending.size+previews.size>=9)return reject('Stop a player before loading another.');
     errors.delete(key);
     drafts.set(key,program);
     const frame=document.createElement('iframe');
@@ -151,7 +152,7 @@ window.TrackStudio=(()=>{
     return true;
   }
   window.addEventListener('message',event=>{
-    for(const map of [pending,sessions])for(const [key,session] of map){
+    for(const map of [pending,sessions,previews])for(const [key,session] of map){
       if(!event.source || event.source!==session.frame.contentWindow)continue;
       const {kind,text}=event.data||{};
       if(kind==='loaded'&&!session.sent){
@@ -161,13 +162,14 @@ window.TrackStudio=(()=>{
       if(kind==='ready' && map===pending && session.sent){
         clearTimeout(session.timeout);
         pending.delete(key);
-        dispose(sessions,key);
-        if(session.loop)window.MessageMusic?.stopBacking();
+        dispose(previews,key);
+        if(!session.preview)dispose(sessions,key);
+        if(session.loop&&!session.preview)window.MessageMusic?.stopBacking();
         session.ready=true;
         session.frame.hidden=true;
-        sessions.set(key,session);
+        (session.preview?previews:sessions).set(key,session);
         if(session.preview)session.previewTimeout=setTimeout(()=>{
-          if(sessions.get(key)===session){dispose(sessions,key);refresh();}
+          if(previews.get(key)===session){dispose(previews,key);refresh();}
         },3000);
         refresh();
       }
@@ -201,11 +203,11 @@ window.TrackStudio=(()=>{
   function refresh(){
     for(const ui of [backing,track]){
       const session=sessions.get(ui.key());
-      ui.end.disabled=!session && !pending.has(ui.key());
+      ui.end.disabled=!session && !pending.has(ui.key()) && !previews.has(ui.key());
       ui.status.textContent=errors.get(ui.key())||(pending.has(ui.key())?'Load the program using the button below.':session?(session.loop?'Playing':'Enabled'):'');
     }
-    kill.hidden=!sessions.size&&!pending.size;
-    kill.textContent='Stop all Strudel ('+(sessions.size+pending.size)+')';
+    kill.hidden=!sessions.size&&!pending.size&&!previews.size;
+    kill.textContent='Stop all Strudel ('+(sessions.size+pending.size+previews.size)+')';
     router()?.notify();
   }
   function select(key){
@@ -217,7 +219,7 @@ window.TrackStudio=(()=>{
     refresh();
   }
   function updateLevels(){
-    for(const map of [sessions,pending])for(const session of map.values())if(session.sent)post(session,'volume');
+    for(const map of [sessions,pending,previews])for(const session of map.values())if(session.sent)post(session,'volume');
   }
   return {select,stopAll,stop,load,state,updateLevels,
     get hasBacking(){return sessions.has(null);},

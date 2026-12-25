@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-25
 
+- Mixer joins Chat and Timeline with per-track levels, mute and solo, Strudel previews, local presets, optional rhythmic triggers and a global Stop audio button.
 - Important: Farscape now shows 14 days of messages without the 250-message limit per conversation. The host permanently deletes older history for all radios. Back up your logs before updating.
 - Day Mix turns one local day of incoming messages into a one, two, four or eight minute WAV. Choose tracks, adjust levels and preview the result before downloading.
 

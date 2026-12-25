@@ -29,3 +29,22 @@ test('a link can ask for a view, as the e-ink page\'s Back to timeline does',()=
   assert.equal(ctx.startView('?view=kindle',chat),'chat');
   assert.match(app,/params\.delete\('view'\);[^\n]*history\.replaceState/,'the request is not kept for later refreshes');
 });
+test('Mixer is a first-class saved view and can be selected by link',()=>{
+  const ctx={URLSearchParams};vm.createContext(ctx);
+  vm.runInContext(app.slice(app.indexOf("const VIEW_KEY="),app.indexOf('function view(next')),ctx);
+  const s=storage();
+  assert.equal(ctx.startView('?view=mixer',s),'mixer');
+  s.setItem('farscape.view.v1','mixer');
+  assert.equal(ctx.startView('',s),'mixer');
+  assert.equal(ctx.startView('?view=chat',s),'chat');
+});
+test('replay cycles are stable per track, skip outgoing messages, and restart at a new cue',()=>{
+  const ctx={isOutgoingMessage:row=>row[7]};vm.createContext(ctx);
+  vm.runInContext(app.slice(app.indexOf('const replayCycles='),app.indexOf('function playbackMessagesFromCue('))+';this.cycles=replayCycles;',ctx);
+  const rows=[[3],[4],[3],[3],[4]];
+  rows[2][7]=true;
+  ctx.indexReplayCycles(rows);
+  assert.deepEqual(rows.map(row=>ctx.cycles.get(row)),[0,0,undefined,1,1]);
+  ctx.indexReplayCycles(rows.slice(3));
+  assert.deepEqual(rows.slice(3).map(row=>ctx.cycles.get(row)),[0,0]);
+});

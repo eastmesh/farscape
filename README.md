@@ -90,14 +90,20 @@ In **Settings → Sounds**, choose **Musical notes** or an ambient preset under 
 - Open **Customise Walzer music** with backing enabled to set tempo (50–160 BPM), backing volume and levels for pad, keys, bass, beat and lead. Changes preview automatically and are shared across presets in your browser profile. Reset restores each preset’s own tempo and mix.
 - On plain LAN HTTP, a Web Worker renders Walzer into a rolling 1.5-second stereo buffer. Changes in traffic can take that long to affect the backing. Message notes play immediately. Long browser suspensions can interrupt playback. AudioWorklet is preferred where available. Browsers without either renderer play notes alone. Farscape embeds Walzer 0.2.0 and uses synthesized instruments without remote sample requests. The host needs no npm install. Message text is never interpreted as music code.
 
+### Mixer
+
+Open the sliders button beside Chat and Timeline, or visit `?view=mixer`. Choose a conversation to change its sound, adjust its level or try a short preview. Mute quiets one strip and Solo isolates selected strips. The activity lights show triggers. **Stop audio** silences playback across views. **Resume alerts** allows new events without restarting loops.
+
+The [Mixer and Strudel guide](docs/strudel.md) covers per-radio drafts, presets, replay and timing. Copy any v0.13.0 editor text before updating.
+
 ### Strudel code
 
 [Follow the Strudel guide](docs/strudel.md) to play your first note, try a loop, stop playback and troubleshoot sample loading. Strudel code is excluded from profiles.
 
-Use **Settings → Sounds → Strudel backing loop** for continuous playback. For a track, open its palette and expand **Strudel track instrument**. Paste trusted Strudel JavaScript, choose **Load code**, then press the playback button. Edit and reload to replace a program. Copy the text back into [strudel.cc](https://strudel.cc/) unchanged. Drafts and enabled instruments last until reload. Nothing runs on page load.
+Use **Settings → Sounds → Strudel backing loop** for continuous playback. For a track, open its palette and expand **Strudel track instrument**. Paste trusted Strudel JavaScript, choose **Load code**, then press the playback button. Edit and reload to replace a program. Copy the text back into [strudel.cc](https://strudel.cc/) unchanged. The palette and Settings editors keep text in this tab. Use Mixer to save drafts across reloads. Nothing runs on page load.
 
 - The backing loop runs independently of traffic. **Stop all Strudel** removes every player. Turning off message sounds also stops them.
-- For a track, the preview plays cycle zero. Each incoming message advances one cycle, with up to 32 onsets and a two-second maximum cycle interval. Long releases and effects can extend beyond the cycle. Use a default or musical instrument sound mode. Silent, file and classic overrides keep their existing behaviour. For replay, select Musical notes and enable timeline notes.
+- For a track, the preview plays cycle zero. Each incoming message advances one cycle, with up to 32 onsets and a two-second maximum cycle interval. Long releases and effects can extend beyond the cycle. Use a default or musical instrument sound mode. Silent, file and classic overrides keep their existing behaviour. For replay, enable timeline notes.
 - This uses the official [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) runtime (AGPL-3.0-or-later) from jsDelivr in an isolated frame. Internet access is required. The optional sample maps come from GitHub. Use only trusted code, which can make network requests. The player receives code, volume and triggers without chat content or radio identifiers.
 - The shared target is Strudel's JavaScript pattern language. Browser permissions, sample availability and worklet support can vary. Site-only visual widgets, external MIDI, arbitrary network hosts and editor extensions are outside this integration. Existing bundled Walzer presets still work offline.
 

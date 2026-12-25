@@ -14,6 +14,7 @@
   }
   function reason(t,s){
     if(s.stopped)return 'Audio stopped';
+    if(s.audioEnabled===false)return 'Sounds off';
     if(t.hidden)return 'Hidden';
     if(t.muted)return 'Chat muted';
     if(t.mode==='silent')return 'Silent';

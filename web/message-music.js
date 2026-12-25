@@ -186,7 +186,7 @@ window.MessageMusic = (() => {
     const preset = ambientPreset && !window.TrackStudio?.hasBacking && settings.musicBacking === true ? settings.defaultSound : 'musical';
     const ctx = window.ChannelAudio.getAudioContext(window);
     if (ctx?.state !== 'running') return false;
-    if (preview || (session && (session.preview || session.preset !== preset))) stop();
+    if (!replay && (preview || (session && (session.preview || session.preset !== preset)))) stop();
     if (!mix) {
       mix = ctx.createGain();
       mix.gain.value = settings.volume / 100;

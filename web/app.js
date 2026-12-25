@@ -919,6 +919,9 @@ const trackKind = id => contacts.get(id)?.kind || 'channel';
 const messageKey = m => `${trackKey(trackKind(m[0]),m[0])}:${m[4] ?? `${m[1]}-${m[2]}-${m[3]}`}`;
 // Tracks whose messages are on screen, including those shown in a collapsed group's bar.
 function visibleTrackKeys() {
+  if(mode==='mixer')return new Set(data.map(m=>trackKey(trackKind(m[0]),m[0])).filter(k=>
+    !hiddenTracks.has(k) && (!focusedTrackKey || focusedTrackKey===k ||
+      (focusedTrackKey.startsWith('group:') && trackGroupOf(k)===focusedTrackKey.slice(6)))));
   const board=$('board'),keys=new Set([...board.querySelectorAll('.row[data-track-key]')].map(row=>row.dataset.trackKey));
   for(const row of board.querySelectorAll('.row.group-message-row[data-group-keys]')) for(const key of row.dataset.groupKeys.split(' ')) keys.add(key);
   return keys;
@@ -972,6 +975,8 @@ function updatePlaybackMarkers(midpoint) {
   }
 }
 function syncPlaybackControls() {
+  globalThis.MixerRouter?.setReplay(playbackRunning);
+  globalThis.MixerController?.sync();
   if(!$('playToggle')) return;
   $('playToggle').setAttribute('aria-pressed',String(playbackRunning));
   $('playToggle').setAttribute('aria-label',playbackRunning?'Pause message playback':'Play messages from the playhead');
@@ -1916,14 +1921,27 @@ function setCuePoint() {
 const PLAYBACK_SPEEDS=['-128','-64','-32','-16','-8','-4','-2','-1','1','2','4','8','16','32','64','128','jump'];
 function playbackDirection(speed=playbackSpeed){return speed!=='jump' && Number(speed)<0?-1:1;}
 let playbackQueueDirection=1;
+const replayCycles=new WeakMap();
+// A track has a deterministic position in this cue's ordered incoming messages.
+// Live arrivals and previews never advance this counter.
+function indexReplayCycles(queue){
+  const next=new Map();
+  for(const message of queue){
+    if(isOutgoingMessage(message))continue;
+    const track=message[0],cycle=next.get(track)||0;
+    replayCycles.set(message,cycle);
+    next.set(track,cycle+1);
+  }
+  return queue;
+}
 // The queue is always in time order. Forwards it holds the messages from the cue (or from an
 // earlier playhead) onwards; backwards it holds those up to the cue (or a later playhead).
 function playbackMessagesFromCue(direction=playbackDirection(),through=cueTime) {
   const keys=visibleTrackKeys(),edge=Number.isFinite(through)?through:cueTime;
   const from=direction<0?-Infinity:Math.min(cueTime,edge),to=direction<0?Math.max(cueTime,edge):Infinity;
   playbackQueueDirection=direction;
-  return data.filter(m=>keys.has(trackKey(trackKind(m[0]),m[0])) && m[1]>=from && m[1]<=to)
-    .sort((a,b)=>a[1]-b[1] || (a[4]??0)-(b[4]??0));
+  return indexReplayCycles(data.filter(m=>keys.has(trackKey(trackKind(m[0]),m[0])) && m[1]>=from && m[1]<=to)
+    .sort((a,b)=>a[1]-b[1] || (a[4]??0)-(b[4]??0)));
 }
 // Forwards, playbackIndex is the last message reached; backwards, it is the next one to reach.
 function playbackIndexAtPlayhead(queue,direction,playhead) {
@@ -1934,21 +1952,22 @@ function playbackIndexAtPlayhead(queue,direction,playhead) {
 function syncPlaybackDirection() {
   const direction=playbackDirection();
   if(playbackQueueDirection===direction || !playbackQueue.length) {playbackQueueDirection=direction;return;}
+  globalThis.MixerRouter?.cancelReplay();
   playbackQueue=playbackMessagesFromCue(direction,playheadTime);
   playbackIndex=Number.isFinite(playheadTime)?playbackIndexAtPlayhead(playbackQueue,direction,playheadTime):direction<0?playbackQueue.length-1:-1;
 }
 function playbackEndNotice(direction=playbackDirection()) {
-  pausePlayback();$('timelineNotice').textContent=direction<0?'Playback reached the first visible message.':'Playback reached the last visible message.';$('timelineNotice').hidden=false;
+  pausePlayback(true);$('timelineNotice').textContent=direction<0?'Playback reached the first visible message.':'Playback reached the last visible message.';$('timelineNotice').hidden=false;
 }
 function playTimelineNote(message) {
-  if(!soundSettings.musicReplay || !['musical','night','lofi','pulse'].includes(soundSettings.defaultSound))return;
+  if(!soundSettings.musicReplay)return;
   const id=message[0],kind=trackKind(id);
   const stable=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id);
   if(!stable || isOutgoingMessage(message))return;
   const key=kind==='channel'?stable:kind+':'+stable;
   if(!messageSoundWanted(key,{channels:[{id,preferenceId:stable}]}))return;
   const mode=conversationRecords.get(key)?.mode || channelSoundModes[key] || (channelSoundKeys[key]?'custom':'default');
-  window.MessageMusic?.play(soundSettings,key,[message],{mode,replay:true});
+  window.MessageMusic?.play({...soundSettings,defaultSound:'musical'},key,[message],{mode,replay:true,replayCycle:replayCycles.get(message)});
 }
 function showPlaybackMessage(message) {
   if(playbackRunning)playTimelineNote(message);
@@ -1956,14 +1975,15 @@ function showPlaybackMessage(message) {
   start=message[1]-span/2;
   timeline();read([message],message);updatePlaybackMarkers();
 }
-function pausePlayback() {
+function pausePlayback(natural=false) {
+  if(!natural)globalThis.MixerRouter?.cancelReplay();
   if(playbackTimer){clearInterval(playbackTimer);playbackTimer=0;}
   playbackRunning=false;syncPlaybackControls();
 }
 function advancePlayback() {
   const next=playbackIndex+1;
   if(next>=playbackQueue.length) {
-    pausePlayback();$('timelineNotice').textContent='Playback reached the last visible message.';$('timelineNotice').hidden=false;return;
+    pausePlayback(true);$('timelineNotice').textContent='Playback reached the last visible message.';$('timelineNotice').hidden=false;return;
   }
   playbackIndex=next;showPlaybackMessage(playbackQueue[playbackIndex]);
 }
@@ -2024,6 +2044,7 @@ function togglePlayback() {
       if(playbackIndex<0) playbackIndex=playbackQueue.findIndex(m=>m[1]>=cueTime);
     }
     if(playbackIndex<0){$('timelineNotice').textContent='No messages shown from here on.';$('timelineNotice').hidden=false;return;}
+    playbackRunning=true;
     showPlaybackMessage(playbackQueue[playbackIndex]);
   } else if(direction<0) {
     if(!Number.isFinite(playheadTime) || (playbackIndex<0 && playheadTime<=playbackQueue[0][1])) {
@@ -2038,12 +2059,14 @@ function togglePlayback() {
   if(playbackSpeed!=='jump') tickTimedPlayback(playbackClockAt);
 }
 function stopPlayback() {
+  globalThis.MixerRouter?.cancelReplay();
   if(playbackTimer){clearInterval(playbackTimer);playbackTimer=0;}
   playbackRunning=false;playbackQueue=[];playbackIndex=-1;playheadTime=cueTime;selected=null;
   closeMessageZoom();$('timelineNotice').hidden=true;
   timeline();syncPlaybackControls();
 }
 function seekPlayback(direction) {
+  globalThis.MixerRouter?.cancelReplay();
   if(playbackQueue.length && playbackIndex>=0) {
     const target=playbackQueueTrackIndex(direction);
     if(target<0) return;
@@ -2662,6 +2685,7 @@ function moveCachedTimelinePan() {
 }
 // `change` is 'pan' when only the time shown has moved or been zoomed since the last redraw.
 function timeline(change) {
+  if(mode==="mixer")return;
   if(change==='pan' && moveCachedTimelinePan()) return;
   timedPlaybackLayout=null; timelinePanLayout=null;
   const board = $('board'), left = board.scrollLeft, top = board.scrollTop;
@@ -3129,18 +3153,35 @@ function moveComposerTo(host) {
 }
 // Chat and Timeline each keep whether their header is collapsed.
 const headerCollapsedIn={timeline:false,chat:false};
+const boardScroll={top:0,left:0};
 const VIEW_KEY='farscape.view.v1';
-function savedView(storage){try{return storage.getItem(VIEW_KEY)==='chat'?'chat':'timeline';}catch{return 'timeline';}}
+function savedView(storage){try{const value=storage.getItem(VIEW_KEY);return ['chat','mixer'].includes(value)?value:'timeline';}catch{return 'timeline';}}
 // A link can ask for a view (the e-ink page's Back to timeline opens /?view=timeline); otherwise the remembered one.
-function startView(search,storage){const asked=new URLSearchParams(search).get('view');return asked==='chat'||asked==='timeline'?asked:savedView(storage);}
+function startView(search,storage){const asked=new URLSearchParams(search).get('view');return asked==='chat'||asked==='timeline'||asked==='mixer'?asked:savedView(storage);}
 // keepBubble leaves the big bubble open over the other view (Ctrl+S, see switchViewKeepingBubble).
 function view(next,{keepBubble=false}={}) {
+  const leaving=mode;
   if(mode in headerCollapsedIn)headerCollapsedIn[mode]=document.body.classList.contains('header-collapsed');
   if(next!=='timeline' && !keepBubble) closeMessageZoom();
+  if(next==='mixer' && leaving==='timeline') {
+    const board=$('board');
+    if(board.clientHeight) {boardScroll.top=board.scrollTop;boardScroll.left=board.scrollLeft;}
+  }
   if(next!=='chat'){chatShown=null;chatRendered={look:'',items:[]};}
   mode = next;
   // A refresh returns to the view last used; the first visit opens on the timeline.
   try{localStorage.setItem(VIEW_KEY,mode);}catch{}
+  document.body.classList.toggle('mixer-open',mode==='mixer');
+  $('mixerView').hidden=mode!=='mixer';
+  $('mixerTab').setAttribute('aria-pressed',String(mode==='mixer'));
+  if(mode==='mixer'){
+    if(leaving!=='mixer')setHeaderCollapsed(false);
+    $('chat').hidden=$('timeline').hidden=true;
+    $('chatTab').setAttribute('aria-pressed','false');
+    $('timelineTab').setAttribute('aria-pressed','false');
+    globalThis.MixerController?.sync();
+    return;
+  }
   if(mode in headerCollapsedIn)setHeaderCollapsed(headerCollapsedIn[mode]);
   if(mode==='chat' && $('roomControls').nextElementSibling!==$('messages')) $('messages').before($('roomControls'));
   if(mode==='timeline') $('timelineComposer').prepend($('roomControls'));
@@ -3151,11 +3192,15 @@ function view(next,{keepBubble=false}={}) {
   moveComposerTo($(mode === 'chat' ? 'chatComposer' : 'timelineComposer'));
   $('timelineComposer').hidden=mode==='timeline' && !showBottomComposer;
   syncChatComposerShown();
-  if(mode === 'chat') {chat();syncChatComposerLift();} else { syncComposer(); timeline(); }
+  if(mode === 'chat') {chat();syncChatComposerLift();} else {
+    syncComposer(); timeline();
+    if(leaving==='mixer')restoreTimelineViewScroll({scrollTop:boardScroll.top,scrollLeft:boardScroll.left});
+  }
   fitDraft();
 }
 $('chatTab').onclick = () => view('chat');
 $('timelineTab').onclick = () => view('timeline');
+$('mixerTab').onclick = () => view('mixer');
 // The e-reader view is its own server-rendered page, for e-ink readers and other simple browsers. The button opens the
 // copy at /eink; /kindle stays for bookmarks made before.
 $('kindleTab').onclick = () => { location.href = '/eink'; };
@@ -3584,6 +3629,7 @@ async function refreshAtomicConversationPreferences(){
   const generation=++conversationRefreshGeneration;
   try{const entries=await channelAudioStore.getAllRecords();if(generation!==conversationRefreshGeneration)return;
     for(const [key,record] of entries)applyConversationRecord(key,record);
+    globalThis.MixerController?.sync();
     if(mode==='chat')chat();else timeline();
   }catch{}
 }
@@ -3777,15 +3823,17 @@ function processChannelNotifications(state){
   const channels=state.channelSyncReady ? state.channels.filter(ch=>ch.confirmed!==false && ch.preferenceId).map(ch=>({id:ch.preferenceId,messages:ch.messages})) : [];
   const conversations=(state.contacts||[]).filter(c=>(c.kind==='dm'||c.kind==='room') && c.preferenceId).map(c=>({id:`${c.kind}:${c.preferenceId}`,messages:c.messages}));
   const arrived=channelAudioDetector.update(`${state.preferenceSession}:${state.radioIdentity}`,[...channels,...conversations]);
+  const audioGeneration=window.MixerRouter?.generation;
   for(const key of arrived){
     if(!messageSoundWanted(key,state))continue;
     Promise.resolve().then(()=>readConversationRecord(key)).catch(()=>conversationRecords.get(key)||{
       mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!channelSoundKeys[key]),blob:null
     }).then(record=>{
+      if(audioGeneration!==window.MixerRouter?.generation || window.MixerRouter?.stopped)return;
       if(record.mode==='silent'||!messageSoundWanted(key,state))return;
       if(window.MessageMusic?.play(soundSettings,key,arrived.messages.get(key),{mode:record.mode}))return;
       const blob=record.mode==='custom'?record.blob:messageSoundFor(record.mode);
-      if(blob)return window.ChannelAudio.play(blob,window,2000,soundSettings.volume/100);
+      if(blob)return window.ChannelAudio.play(blob,window,2000,soundSettings.volume/100,key);
       throw Error('The saved sound is unavailable.');
     }).catch(()=>{});
   }
@@ -4322,7 +4370,7 @@ function setSoundSettings(change){
   try{localStorage.setItem(SOUND_SETTINGS_STORAGE,JSON.stringify(soundSettings));}catch{}
   if(window.MessageMusic){
     const music=['musical','night','lofi','pulse'].includes(soundSettings.defaultSound);
-    $('musicOptions').hidden=!music;
+    $('musicOptions').hidden=!music && !soundSettings.musicReplay;
     $('musicStop').hidden=!music && !window.MessageMusic.paused;
     $('musicReplay').checked=!!soundSettings.musicReplay;
     $('backingOption').hidden=!music || soundSettings.defaultSound==='musical';
@@ -4335,12 +4383,13 @@ function setSoundSettings(change){
         input.oninput();
       }
     }
-    $('musicHelp').textContent=soundSettings.defaultSound==='musical'
+    $('musicHelp').textContent=!music?'Replay uses track instruments. Live alerts keep their selected sound.':soundSettings.defaultSound==='musical'
       ? 'Each sender has a note. Conversations vary the tone, and direct messages play an octave higher.'
       : 'Each message plays a short note on its track. Optional backing loops until a minute after the last message. Backing previews last eight seconds.';
     window.MessageMusic.configure(soundSettings);
     window.TrackStudio?.configure(soundSettings);
-    if(!soundSettings.enabled || !soundSettings.messages || !soundSettings.volume)window.DayMixer?.stop();
+    if(!soundSettings.enabled || !soundSettings.messages || !soundSettings.volume)window.MixerRouter?.silence();
+    window.MixerController?.sync();
   }
   $('soundsEnabled').checked=soundSettings.enabled;$('messageSoundsEnabled').checked=soundSettings.messages;
   $('messageSoundsSkipMuted').checked=soundSettings.skipMuted;$('messageSoundDefault').value=soundSettings.defaultSound;
@@ -5251,7 +5300,7 @@ function snapshotTimelineView(){
     groupMessages:showCollapsedGroupMessages,focus:focusedTrackKey,span,scrollTop:boardScroll.top,scrollLeft:boardScroll.left};
 }
 // Where the tracks were last scrolled to while they showed: a hidden board (in Chat) reads as scrolled to the top.
-const boardScroll={top:0,left:0};
+
 $('board').addEventListener('scroll',()=>{const board=$('board');if(board.clientHeight>0){boardScroll.top=board.scrollTop;boardScroll.left=board.scrollLeft;}},{passive:true});
 // Back to where the view's tracks were scrolled, once they are drawn (the browser keeps it within the board).
 function restoreTimelineViewScroll(v){
@@ -5395,6 +5444,7 @@ async function refresh() {
         state = adoptMessages(await response.json(),lastState);
         next=stateSignature(state);
         globalThis.DayMixer?.checkRadio(state.radioIdentity);
+        globalThis.MixerController?.scope(state.radioIdentity);
         lastState=state; lastStateSignature=next; stateETag=response.headers?.get?.('ETag') || null;
       }
     } catch(err) { throw abort.signal.aborted ? Error('Farscape isn’t answering; trying again') : err; }
