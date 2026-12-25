@@ -19,7 +19,7 @@ window.TrackStudio=(()=>{
     }
     function hit({preview=false,replay=false,replayCycle=0,delay=0,pitch=0,duration=1}={}){
       const cps=Math.max(0.5,Number(repl.scheduler.cps)||0.5);
-      const now=ctx.currentTime+(preview ? .24 : Math.max(.005,delay));
+      const now=ctx.currentTime+(preview ? .24 : Math.max(.04,delay||.08));
       const position=preview?0:replay?Math.max(0,Math.trunc(replayCycle)||0):cycle++;
       const events=pattern.queryArc(position,position+1).filter(h=>h.hasOnset()).slice(0,32);
       playingReplay=replay;
@@ -97,13 +97,17 @@ window.TrackStudio=(()=>{
     session.frame.remove();
   }
   function stop(key){
+    window.MixerClock?.cancelKey(key);
     dispose(pending,key);
     dispose(sessions,key);
     errors.delete(key);
     refresh();
   }
   function stopAll(){
-    for(const map of [pending,sessions])for(const key of map.keys())dispose(map,key);
+    for(const map of [pending,sessions])for(const key of map.keys()){
+      window.MixerClock?.cancelKey(key);
+      dispose(map,key);
+    }
     errors.clear();
     refresh();
   }

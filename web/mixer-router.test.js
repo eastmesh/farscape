@@ -83,3 +83,15 @@ test('media element gain follows the strip and master and emergency stop release
   assert.equal(revoked,1);
   assert.ok(r.stopped);
 });
+
+test('replay forwards the cue cycle and numeric mappings without text or sender data',()=>{
+  const w=fixture(),hits=[];
+  w.TrackStudio={state:()=>'ready',trigger:(key,fields)=>{hits.push(fields);return true;}};
+  w.MixerState={mapMessage:()=>({duration:.8,pitch:3})};
+  const settings={defaultSound:'musical',volume:60};
+  const events=[[0,0,'sender','message']];
+  w.MessageMusic.play(settings,'track',events,{replay:true,replayCycle:17});
+  w.MessageMusic.play(settings,'track',events);
+  assert.deepEqual({...hits[0]},{replay:true,replayCycle:17,preview:false,delay:0,pitch:3,duration:.8});
+  assert.equal(hits[1].replay,false);
+});

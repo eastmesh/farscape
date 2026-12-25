@@ -65,11 +65,16 @@
   function silence(){
     generation++;
     replayGeneration++;
-    root.MixerClock?.cancelAll();
-    root.ChannelAudio?.stopAll(root);
-    root.MessageMusic?.stop(true);
-    root.TrackStudio?.stopAll();
-    root.DayMixer?.stop();
+    // A failed renderer must not prevent disposal of the others.
+    for(const stop of [
+      ()=>root.MixerClock?.cancelAll(),
+      ()=>root.ChannelAudio?.stopAll(),
+      ()=>root.MessageMusic?.stop(true),
+      ()=>root.TrackStudio?.stopAll(),
+      ()=>root.DayMixer?.stop()
+    ]){
+      try{stop();}catch(error){console.error('Audio cleanup',error);}
+    }
     notify();
   }
   function resetRadio(identity){
