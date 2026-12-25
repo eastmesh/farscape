@@ -2,7 +2,7 @@
 
 Use this guide with Farscape 0.13.0 or later in the main web client. Start with your volume low. If you hear an unwanted loop, open **Settings → Sounds** and clear **Play sounds**. That stops the players in this tab. Check other open tabs if you still hear music.
 
-## Mixer on the development branch
+## Mixer in v0.14.0 and later
 
 1. Open Mixer from the header and select a track or the backing loop. Enable message sounds and raise the master and strip levels. Use **Try sound** to check the selected voice.
 2. Paste trusted code. **Preview 3s** auditions a separate player. **Load code** prepares a replacement. Press the playback button inside the player to start it. Stop that player from its inspector or use **Stop audio** to silence everything.

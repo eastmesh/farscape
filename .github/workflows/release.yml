@@ -137,7 +137,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=${GITHUB_REF_NAME}
-          notes="Farscape is a web-only MeshCore companion-radio service. Installers and platform archives are included for Linux x86_64, Windows x86_64, macOS Apple Silicon, and macOS Intel. See INSTALL.md and the platform-specific INSTALL.txt files. Installed copies update themselves from Settings → Updates. The web service has no login or TLS; use on trusted networks only. Verify downloads with SHA256SUMS.txt. GPL-3.0-only; see LICENSE and THIRD-PARTY-NOTICES.txt."
+          notes="**Back up your message logs before upgrading.** On startup, Farscape permanently deletes history older than 14 days for all radios.
+
+          Farscape is a web-only MeshCore companion-radio service. Installers and platform archives are included for Linux x86_64, Windows x86_64, macOS Apple Silicon, and macOS Intel. See INSTALL.md and the platform-specific INSTALL.txt files. Installed copies update themselves from Settings → Updates. The web service has no login or TLS; use on trusted networks only. Verify downloads with SHA256SUMS.txt. GPL-3.0-only; see LICENSE and THIRD-PARTY-NOTICES.txt."
           gh release create "$tag" dist/* --title "Farscape $tag" --notes "$notes" --verify-tag --latest
       - name: Publish the latest build of main
         if: github.ref == 'refs/heads/main'
@@ -145,7 +147,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=latest-main
-          notes="The newest build of EastMesh main, replaced after every change: newer than the latest release, but less tested. Copies of Farscape with Pre-releases turned on in Settings → Updates update from here. Verify downloads with SHA256SUMS.txt."
+          notes="**Back up your message logs before upgrading.** The host permanently deletes history older than 14 days for all radios.
+
+          The newest build of EastMesh main, replaced after every change: newer than the latest release, but less tested. Copies of Farscape with Pre-releases turned on in Settings → Updates update from here. Verify downloads with SHA256SUMS.txt."
           git tag -f "$tag" "$GITHUB_SHA"
           git push -f origin "refs/tags/$tag"
           if gh release view "$tag" >/dev/null 2>&1; then

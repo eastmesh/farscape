@@ -1,13 +1,13 @@
 # Farscape Mixer implementation plan
 
-**Status** Implemented on `feature/mixer` after v0.13.0. Continue from this branch. The stages below describe the target and acceptance checks.
+**Status** Mixer first shipped in v0.14.0. Continue from main. The stages below describe the target and acceptance checks.
 
 - Stages 1–2 have a shared router, global stop, third view, strip controls, inspector and backing controls. Start at `web/mixer-controller.js`. Indicators show triggers. Peak metering and a combined output limiter remain open.
 - Stage 3 has per-radio browser drafts, named presets and explicit JSON exchange. Reload and import leave code inactive.
 - Stages 4–5 have optional trigger grids, replay cue indexing, sender pitch and duration mapping. Native loops run on their own clocks. Next, measure drift under load and test independent cancellation of overlapping live and replay tails in one Strudel frame. Review licensing before bundling Strudel offline.
 - Day Mix renders built-in instruments to WAV locally using the rolling 14-day snapshot. Its controls are independent of live playback. See `web/mixer.js` and `web/day-mix.js`. Test with `cargo build --locked` followed by `python3 tools/check_day_mix.py`. Use temporary radio data because the host permanently prunes expired records.
 
-This file is the implementation brief. The release contains per-track Strudel editors and a backing editor. It does not contain the Mixer described here.
+This file is the implementation brief. v0.13.0 contains per-track Strudel editors and a backing editor. It does not contain the Mixer described here.
 
 ## Agent handoff
 

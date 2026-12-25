@@ -1,6 +1,6 @@
 [package]
 name = "meshcore-web"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2021"
 description = "Farscape web client for MeshCore companion radios over USB serial, Bluetooth LE, or TCP"
 license = "GPL-3.0-only"
