@@ -3,7 +3,7 @@ window.MessageMusic = (() => {
   'use strict';
   const tempos = {night: 72, lofi: 86, pulse: 112};
   const scale = [60, 63, 65, 67, 70, 72, 75, 79];
-  let mix, session, timer, voices = 0, failed = false;
+  let mix, session, timer, voices = 0;
   const history = [];
   function hash(value) {
     let h = 0;
@@ -11,16 +11,16 @@ window.MessageMusic = (() => {
     return h;
   }
 
-  function score({song, note}, preset) {
+  function score({song, note}, preset, options) {
     const layer = (pattern, wave, level, attack = .02) =>
       note(pattern).sound(wave).attack(attack).release(.32).gain(level);
-    const pad = layer('<[c3,g3] [eb3,bb3] [f3,c4] [g3,d4]>', 'sine', .09, .3);
+    const pad = layer('<[c3,g3] [eb3,bb3] [f3,c4] [g3,d4]>', 'sine', .09 * (options.pad ?? 100) / 100, .3);
     const keys = layer(preset === 'pulse' ? 'c4 g4 eb4 bb4 g4 eb4 f4 g4' :
-      preset === 'lofi' ? 'eb4 ~ [g4 bb4] ~' : 'g4 ~ ~ eb4', 'triangle', .055);
-    const bass = layer('<c2 eb2 f2 g2>', 'sine', .13);
-    const beat = layer('c2 ~ c2 ~', 'sine', .13).decay(.08).sustain(0);
-    const lead = layer('~ g5 ~ [eb5 c5]', 'sine', .04);
-    return song({bpm:tempos[preset], bars:4}, {
+      preset === 'lofi' ? 'eb4 ~ [g4 bb4] ~' : 'g4 ~ ~ eb4', 'triangle', .055 * (options.keys ?? 100) / 100);
+    const bass = layer('<c2 eb2 f2 g2>', 'sine', .13 * (options.bass ?? 100) / 100);
+    const beat = layer('c2 ~ c2 ~', 'sine', .13 * (options.beat ?? 100) / 100).decay(.08).sustain(0);
+    const lead = layer('~ g5 ~ [eb5 c5]', 'sine', .04 * (options.lead ?? 100) / 100);
+    return song({bpm:options.tempo || tempos[preset], bars:4}, {
       pad, keys, 0.1:{bass}, 0.3:{beat}, 0.6:{lead}
     });
   }
@@ -50,28 +50,88 @@ window.MessageMusic = (() => {
     if (!history.length || now >= session.until) return stop();
     session.player?.setIntensity(Math.min(1, history.length / 40));
     const fade = Math.min(1, (session.until - now) / 4000);
-    session.bus.gain.setTargetAtTime(fade, mix.context.currentTime, .25);
+    session.bus.gain.setTargetAtTime(fade * (session.options.volume ?? 100) / 100, mix.context.currentTime, .25);
+  }
+
+  function bufferedPlayer(current, scoreData, onFailure) {
+    const ctx = current.bus.context;
+    const worker = new Worker('/walzer-buffer.js');
+    const sources = new Set();
+    let next = 0, intensity = 0, closed = false;
+    const request = () => {
+      if (!closed && current === session) worker.postMessage({intensity});
+    };
+    worker.onerror = onFailure;
+    worker.onmessage = ({data}) => {
+      if (closed || current !== session) return;
+      if (data.error) return onFailure(Error(data.error));
+      if (data.ready) {
+        // Six quarter-second buffers tolerate short stalls. Each completion
+        // requests one replacement, bounding the queue even in suspended tabs.
+        for (let i=0;i<6;i++) request();
+        return;
+      }
+      try {
+        const buffer = ctx.createBuffer(2,data.left.length,ctx.sampleRate);
+        buffer.copyToChannel(data.left,0);
+        buffer.copyToChannel(data.right,1);
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(current.bus);
+        sources.add(source);
+        source.onended = () => {
+          sources.delete(source);
+          source.disconnect();
+          request();
+        };
+        if (next <= ctx.currentTime) next = ctx.currentTime + .06;
+        source.start(next);
+        next += buffer.duration;
+      } catch (err) { onFailure(err); }
+    };
+    worker.postMessage({score:scoreData,rate:ctx.sampleRate});
+    return {
+      setIntensity(value) { intensity = value; },
+      dispose() {
+        closed = true;
+        worker.terminate();
+        for (const source of sources) source.stop();
+        sources.clear();
+      }
+    };
+  }
+
+  function unavailable(current,error) {
+    if (session !== current) return;
+    console.warn('Walzer unavailable',error);
+    stop();
+    document.getElementById('messageSoundStatus').textContent = 'Ambient playback unavailable. Playing musical notes only.';
   }
 
   async function start(current) {
     try {
       const api = await import('./walzer/index.js');
       if (session !== current) return;
-      const player = current.player = new api.Player({
-        context:mix.context, output:current.bus, base:'/walzer/', audio:'/walzer/audio/', intensity:0
-      });
-      await player.load(score(api, current.preset));
-      if (session !== current) return;
-      await player.play();
-      if (session === current) tick();
-    } catch (error) {
-      if (session !== current) return;
-      console.warn('Walzer unavailable', error);
-      failed = true;
-      current.player?.dispose();
-      current.player = null;
-      document.getElementById('messageSoundStatus').textContent = 'Ambient playback unavailable. Playing musical notes only.';
-    }
+      const program = score(api,current.preset,current.options);
+      if (mix.context.audioWorklet) {
+        try {
+          const player = current.player = new api.Player({
+            context:mix.context, output:current.bus, base:'/walzer/', audio:'/walzer/audio/', intensity:0
+          });
+          await player.load(program);
+          if (session !== current) return;
+          await player.play();
+          if (session === current) tick();
+          return;
+        } catch (err) {
+          if (session !== current) return;
+          current.player?.dispose();
+          console.warn('Trying buffered Walzer playback',err);
+        }
+      }
+      current.player = bufferedPlayer(current,api.compileProgram(program).score,err=>unavailable(current,err));
+      tick();
+    } catch (err) { unavailable(current,err); }
   }
 
   function play(settings, key, messages, {preview=false, replay=false, mode='default'} = {}) {
@@ -106,15 +166,16 @@ window.MessageMusic = (() => {
       osc.stop(t+1);
     }
     if (replay || preset === 'musical') return true;
-    if (!ctx.audioWorklet || failed) {
-      document.getElementById('messageSoundStatus').textContent = 'Playing notes only. Ambient music needs HTTPS or localhost and AudioWorklet support.';
+    if (!ctx.audioWorklet && !window.Worker) {
+      document.getElementById('messageSoundStatus').textContent = 'Playing notes only. This browser lacks audio workers.';
       return true;
     }
     const now = performance.now();
     if (!session) {
       const bus = ctx.createGain();
+      bus.gain.value = (settings.walzer?.volume ?? 100) / 100;
       bus.connect(mix);
-      session = {preset,bus,preview};
+      session = {preset,bus,preview,options:settings.walzer || {}};
       timer = setInterval(tick,500);
       start(session);
     }
@@ -124,5 +185,5 @@ window.MessageMusic = (() => {
     tick();
     return true;
   }
-  return {play, configure, stop};
+  return {play, configure, stop, tempo:preset=>tempos[preset]};
 })();

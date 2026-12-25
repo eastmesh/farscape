@@ -426,9 +426,15 @@ let typingSounds=sanitizeTypingSounds(null);
 try{typingSounds=sanitizeTypingSounds(JSON.parse(localStorage.getItem(TYPING_SOUNDS_STORAGE)||'null'));}catch{}
 // Settings → Sounds: one switch for every sound, and what plays when a message arrives.
 const SOUND_SETTINGS_STORAGE='farscape.sounds.v1',MESSAGE_SOUND_CHOICES=['default','ping','double','bell','musical','night','lofi','pulse'];
+const WALZER_CONTROLS=['tempo','volume','pad','keys','bass','beat','lead'];
 function sanitizeSoundSettings(value){
   const saved=value && typeof value==='object'?value:{},volume=Number(saved.volume);
-  return {enabled:saved.enabled!==false,messages:saved.messages!==false,skipMuted:saved.skipMuted!==false,
+  const walzer={};
+  for(const key of WALZER_CONTROLS){
+    const n=saved.walzer?.[key];
+    if(Number.isFinite(n))walzer[key]=key==='tempo'?Math.max(50,Math.min(160,Math.round(n))):Math.max(0,Math.min(100,Math.round(n/5)*5));
+  }
+  return {...(Object.keys(walzer).length?{walzer}:{}),enabled:saved.enabled!==false,messages:saved.messages!==false,skipMuted:saved.skipMuted!==false,
     ...(saved.musicReplay===true?{musicReplay:true}:{}),
     defaultSound:MESSAGE_SOUND_CHOICES.includes(saved.defaultSound)?saved.defaultSound:'default',
     volume:Number.isFinite(volume)?Math.min(100,Math.max(0,Math.round(volume))):100};
@@ -4224,9 +4230,17 @@ function setSoundSettings(change){
     const music=['musical','night','lofi','pulse'].includes(soundSettings.defaultSound);
     $('musicOptions').hidden=$('musicStop').hidden=!music;
     $('musicReplay').checked=!!soundSettings.musicReplay;
+    $('walzerSettings').hidden=!music || soundSettings.defaultSound==='musical';
+    if(!$('walzerSettings').hidden){
+      for(const key of WALZER_CONTROLS){
+        const input=$('walzer-'+key);
+        input.value=soundSettings.walzer?.[key] ?? (key==='tempo'?window.MessageMusic.tempo(soundSettings.defaultSound):100);
+        input.oninput();
+      }
+    }
     $('musicHelp').textContent=soundSettings.defaultSound==='musical'
       ? 'Each sender has a note. Conversations vary the tone, and direct messages play an octave higher.'
-      : 'Messages add notes and build up the backing music. It fades after a minute of quiet. Preview lasts eight seconds. On plain LAN HTTP you’ll hear notes only.';
+      : 'Messages add notes and build up the backing music. It fades after a minute of quiet. Preview lasts eight seconds. Plain HTTP uses buffered playback.';
     window.MessageMusic.configure(soundSettings);
   }
   $('soundsEnabled').checked=soundSettings.enabled;$('messageSoundsEnabled').checked=soundSettings.messages;
@@ -4234,6 +4248,18 @@ function setSoundSettings(change){
   $('messageSoundVolume').value=String(soundSettings.volume);$('messageSoundVolumeValue').textContent=`${soundSettings.volume}%`;
   // With every sound off, the rest of the page is shown but greyed out.
   for(const fieldset of document.querySelectorAll('.message-sounds,.typing-sounds'))fieldset.disabled=!soundSettings.enabled;
+}
+if(window.MessageMusic){
+  const previewMix=walzer=>{
+    setSoundSettings({walzer});
+    $('messageSoundTest').click();
+  };
+  for(const key of WALZER_CONTROLS){
+    const input=$('walzer-'+key);
+    input.oninput=()=>{$('walzer-'+key+'-value').textContent=input.value+(key==='tempo'?' BPM':'%');};
+    input.onchange=()=>previewMix({...soundSettings.walzer,[key]:Number(input.value)});
+  }
+  $('walzerReset').onclick=()=>previewMix(undefined);
 }
 setSoundSettings({});
 if(window.MessageMusic){

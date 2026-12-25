@@ -675,6 +675,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/compat.js", "text/javascript; charset=utf-8", include_bytes!("../web/compat.js")),
     ("/channel-audio.js", "text/javascript; charset=utf-8", include_bytes!("../web/channel-audio.js")),
     ("/message-music.js", "text/javascript; charset=utf-8", include_bytes!("../web/message-music.js")),
+    ("/walzer-buffer.js", "text/javascript; charset=utf-8", include_bytes!("../web/walzer-buffer.js")),
     ("/walzer/index.js", "text/javascript; charset=utf-8", include_bytes!("../web/walzer/index.js")),
     ("/walzer/tail.worker.js", "text/javascript; charset=utf-8", include_bytes!("../web/walzer/tail.worker.js")),
     ("/walzer/engine/worklet.js", "text/javascript; charset=utf-8", include_bytes!("../web/walzer/engine/worklet.js")),

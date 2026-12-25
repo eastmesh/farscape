@@ -18,12 +18,12 @@ function fixture(){
     {window,document:{getElementById:()=>status},clearInterval,setTimeout:fn=>fn()});
   return {notes,status,ctx,music:window.MessageMusic};
 }
-test('LAN HTTP plays bounded sender notes without a worklet',()=>{
+test('Browsers without either renderer play bounded sender notes',()=>{
   const {music,notes,status}=fixture(), settings={defaultSound:'night',volume:40};
   const burst=Array(12).fill([1,2,'Alex']);
   for(let i=0;i<3;i++)assert.ok(music.play(settings,'a',burst));
   assert.equal(notes.length,8);
-  assert.match(status.textContent,/HTTPS/);
+  assert.match(status.textContent,/workers/);
   notes.forEach(n=>n.onended());
   music.play(settings,'dm:a',burst.slice(0,1));
   assert.equal(notes[8].frequency.value,notes[0].frequency.value*2);
@@ -55,4 +55,34 @@ test('only fresh incoming messages reach music once, with muted and silent track
   ctx.processChannelNotifications(state);
   await new Promise(setImmediate);
   assert.deepEqual(calls,[['public',[2,4]]]);
+});
+
+test('profile imports bound mixer settings and ignore unknown properties',()=>{
+  const ctx={};
+  vm.runInNewContext(app.slice(app.indexOf('const SOUND_SETTINGS_STORAGE='),app.indexOf('let soundSettings=')),ctx);
+  const saved=ctx.sanitizeSoundSettings({walzer:{tempo:999,volume:0,pad:-5,lead:70,bass:'loud',unknown:1}});
+  assert.deepEqual({...saved.walzer},{tempo:160,volume:0,pad:0,lead:70});
+  assert.equal(ctx.sanitizeSoundSettings({}).walzer,undefined);
+});
+
+test('worker renders successive quarter-second stereo blocks using the bundled engine',async()=>{
+  const api=await import('./walzer/index.js');
+  const {score}=api.compileProgram(api.song({bars:1,bpm:86},{pad:api.note('c3').sound('sine').gain(.1)}));
+  const wasm=fs.readFileSync(__dirname+'/walzer/engine/music-engine.wasm');
+  const responses=[],self={};
+  vm.runInNewContext(fs.readFileSync(__dirname+'/walzer-buffer.js','utf8'),{
+    self,TextEncoder,postMessage:data=>responses.push(data),fetch:async()=>({ok:true,arrayBuffer:async()=>wasm})
+  });
+  await self.onmessage({data:{score,rate:44100}});
+  assert.equal(responses.shift().ready,true);
+  for(const intensity of [0,.9]){
+    await self.onmessage({data:{intensity}});
+    const {left,right,error}=responses.shift();
+    assert.equal(error,undefined);
+    for(const samples of [left,right]){
+      assert.equal(samples.length,11025);
+      assert.ok(samples.every(Number.isFinite));
+      assert.ok(samples.some(n=>Math.abs(n)>.001));
+    }
+  }
 });

@@ -11,7 +11,7 @@ const SHELL=['/','/compat.js','/color-picker.js','/channel-audio.js','/message-m
   '/assets/farscape-icon-black.png','/assets/farscape-icon-white.png','/assets/farscape-wordmark.png'];
 
 // Reader pages contain messages and depend on the query string. Only cache static files.
-const STATIC_PATHS=new Set([...SHELL,'/walzer/index.js','/walzer/tail.worker.js','/walzer/engine/worklet.js','/walzer/engine/music-engine.wasm','/fonts/Lora-Variable.ttf','/fonts/Ubuntu-Light.ttf']);
+const STATIC_PATHS=new Set([...SHELL,'/walzer-buffer.js','/walzer/index.js','/walzer/tail.worker.js','/walzer/engine/worklet.js','/walzer/engine/music-engine.wasm','/fonts/Lora-Variable.ttf','/fonts/Ubuntu-Light.ttf']);
 
 self.addEventListener('install',event=>{
   // One file failing to load leaves the rest kept.
