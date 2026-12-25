@@ -129,6 +129,11 @@ impl<P> Session<P> {
         self.queue.push_front((request, purpose));
     }
 
+    /// Drop the queued requests whose purpose is `unwanted`.
+    pub fn drop_queued(&mut self, unwanted: impl Fn(&P) -> bool) {
+        self.queue.retain(|(_, purpose)| !unwanted(purpose));
+    }
+
     /// Send a request at once, ahead of the queue, expecting no answer: for a restart or a reset.
     pub fn send_now(&mut self, request: &Request) {
         if let Some(link) = &self.link {

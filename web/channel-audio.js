@@ -1,16 +1,20 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;if(root)root.ChannelAudio=api;})(typeof window!=='undefined'?window:null,function(){
 'use strict';
 function createDetector(){
- let session,seen=new Map(),present=new Set(),gaps=new Set(),initialized=false;
- return {reset(){session=undefined;seen=new Map();present=new Set();gaps=new Set();initialized=false;},update(identity,channels){
-  if(!initialized||identity!==session){session=identity;seen=new Map();present=new Set();gaps=new Set();initialized=true;}
+ let session,seen=new Map(),newest=new Map(),present=new Set(),gaps=new Set(),initialized=false;
+ return {reset(){session=undefined;seen=new Map();newest=new Map();present=new Set();gaps=new Set();initialized=false;},update(identity,channels){
+  if(!initialized||identity!==session){session=identity;seen=new Map();newest=new Map();present=new Set();gaps=new Set();initialized=true;}
   const next=new Set(),result=[],arrivals=new Map();
   for(const c of channels){
    if(next.has(c.id))continue;next.add(c.id);
    if(!present.has(c.id)||gaps.has(c.id)){if(c.messages.length||!present.has(c.id)){seen.set(c.id,new Set(c.messages.map(m=>m[4]).filter(id=>id!=null)));if(c.messages.length)gaps.delete(c.id);}continue;}
    const ids=seen.get(c.id);if(!c.messages.length&&ids.size){gaps.add(c.id);continue;}
-   const fresh=[];for(const m of c.messages){if(m[4]!=null&&!ids.has(m[4])&&m[7]===false)fresh.push(m);if(m[4]!=null)ids.add(m[4]);}if(fresh.length){result.push(c.id);arrivals.set(c.id,fresh);}
+   // Only the newest messages are sent, so blocking a sender or removing a message brings older ones back into view.
+   // Message numbers only grow: one below the highest already seen is not an arrival.
+   const last=newest.get(c.id)??-Infinity;
+   const fresh=[];for(const m of c.messages){if(m[4]!=null&&!ids.has(m[4])&&m[7]===false&&!(m[4]<last))fresh.push(m);if(m[4]!=null)ids.add(m[4]);}if(fresh.length){result.push(c.id);arrivals.set(c.id,fresh);}
   }
+  for(const c of channels)for(const m of c.messages)if(typeof m[4]==='number'&&!(m[4]<=newest.get(c.id)))newest.set(c.id,m[4]);
   // The new incoming messages of each conversation, for notifications; not enumerable, so the result is still a plain list of ids.
   Object.defineProperty(result,'messages',{value:arrivals});
   present=next;return result;

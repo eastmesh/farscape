@@ -13,7 +13,7 @@ test('compact track width fits labels and controls without exceeding the normal 
  assert.equal(ctx.compactTrackColumnWidth([],140,140),140);
 });
 test('ruler geometry is refreshed after compact column sizing',()=>{
- const start=app.indexOf('function timeline() {'),end=app.indexOf('function schedulePlaybackRulerFrame()',start),body=app.slice(start,end);
+ const start=app.indexOf('function timeline(change) {'),end=app.indexOf('function schedulePlaybackRulerFrame()',start),body=app.slice(start,end);
  const width=body.indexOf("board.style.setProperty('--compact-track-width'");
  const ruler=body.indexOf('syncRulerTicks(ruler);');
  assert.ok(width>=0 && ruler>width,'ruler sizing must follow compact-width update');

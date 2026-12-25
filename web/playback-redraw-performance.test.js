@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
-const prefix=app.slice(app.indexOf('function timeline() {'),app.indexOf('  const followTargets=[];',app.indexOf('function timeline() {')));
+const prefix=app.slice(app.indexOf('function timeline(change) {'),app.indexOf('  const followTargets=[];',app.indexOf('function timeline(change) {')));
 function measure(liveTrack,followLive,playbackRunning=true,playbackSpeed='1') {
  let positionReads=0, scans=0;
  const clips=Array.from({length:1000},(_,i)=>({dataset:{timelineKey:String(i)},get offsetLeft(){positionReads++;return i;}}));

@@ -54,7 +54,7 @@ pub struct Snapshot<'a> {
 }
 
 /// Position in the timeline: (time, message id).
-type Cursor = (u64, u64);
+pub(crate) type Cursor = (u64, u64);
 
 #[derive(Debug, PartialEq)]
 struct Query {
@@ -218,11 +218,39 @@ ol{list-style:none;margin:0;padding:0}
 footer{margin-top:1.2em;font-size:.8em}
 ";
 
-/// The messages a page with this filter shows, oldest first.
-fn shown<'s>(snap: &'s Snapshot, track: Option<usize>) -> Vec<&'s Entry<'s>> {
-    let mut list: Vec<&Entry> = snap.entries.iter().filter(|e| track.is_none_or(|t| e.track == t)).collect();
-    list.sort_by_key(|e| (e.time, e.id));
-    list
+/// Some of a filter's messages, oldest first.
+pub(crate) struct Page<'s> {
+    pub entries: Vec<&'s Entry<'s>>,
+    /// Whether there are older messages.
+    pub earlier: bool,
+    /// The message after the last one shown; `None` on the latest page.
+    pub next: Option<&'s Entry<'s>>,
+}
+
+/// The page before a cursor, after a cursor, or of the latest messages. Only the page is put in order: sorting a long
+/// history to show a few messages took most of the time a page view did.
+pub(crate) fn pick_page<'s>(snap: &'s Snapshot, track: Option<usize>, before: Option<Cursor>, after: Option<Cursor>, size: usize) -> Page<'s> {
+    let mut list: Vec<(Cursor, &Entry)> = snap.entries.iter().filter(|e| track.is_none_or(|t| e.track == t)).map(|e| ((e.time, e.id), e)).collect();
+    let len = list.len();
+    let latest = (len.saturating_sub(size), len);
+    let (from, to) = match (before, after) {
+        (Some(c), _) => {
+            let end = list.iter().filter(|(k, _)| *k < c).count();
+            (end.saturating_sub(size), end)
+        }
+        (None, Some(c)) => {
+            let begin = list.iter().filter(|(k, _)| *k <= c).count();
+            if len - begin > size { (begin, begin + size) } else { latest }
+        }
+        _ => latest,
+    };
+    // The page and the message after it, in place; then in order.
+    if from > 0 && from < len { list.select_nth_unstable_by_key(from, |x| x.0); }
+    let tail = &mut list[from..];
+    let want = (to + 1).min(len) - from;
+    if want < tail.len() { tail.select_nth_unstable_by_key(want, |x| x.0); }
+    tail[..want].sort_unstable_by_key(|x| x.0);
+    Page { entries: tail[..to - from].iter().map(|x| x.1).collect(), earlier: from > 0, next: tail[..want].get(to - from).map(|x| x.1) }
 }
 
 fn known_track(snap: &Snapshot, track: Option<usize>) -> Option<usize> {
@@ -233,38 +261,28 @@ fn known_track(snap: &Snapshot, track: Option<usize>) -> Option<usize> {
 /// page to compare against without downloading itself again. It also changes when the radio
 /// connects or drops and when the local date turns, so the page's status line and its "Today" and
 /// "Yesterday" headings never go stale on a quiet mesh. Plain ASCII: the page holds it in a script string.
-fn stamp_of(snap: &Snapshot, list: &[&Entry], now: u64) -> String {
-    let newest = list.iter().map(|e| e.id).max().unwrap_or(0);
-    let failed = list.iter().filter(|e| e.status.is_some()).count();
+fn stamp_of(snap: &Snapshot, track: Option<usize>, now: u64) -> String {
+    let (mut count, mut newest, mut failed) = (0usize, 0, 0usize);
+    for e in snap.entries.iter().filter(|e| track.is_none_or(|t| e.track == t)) {
+        count += 1;
+        newest = newest.max(e.id);
+        failed += usize::from(e.status.is_some());
+    }
     let (y, m, d) = day_key(now);
-    format!("{}.{newest}.{failed}.{}.{y}-{m}-{d}", list.len(), snap.connection)
+    format!("{count}.{newest}.{failed}.{}.{y}-{m}-{d}", snap.connection)
 }
 
 /// The stamp of the page this query shows, at time `now` (answer to /kindle/stamp).
 pub fn stamp(snap: &Snapshot, query: &str, now: u64) -> String {
-    stamp_of(snap, &shown(snap, known_track(snap, parse_query(query).track)), now)
+    stamp_of(snap, known_track(snap, parse_query(query).track), now)
 }
 
 pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
     let q = parse_query(query);
     let track = known_track(snap, q.track);
-    let list = shown(snap, track);
     let key = |e: &Entry| (e.time, e.id);
-
-    // Pick the page: before a cursor, after a cursor, or the latest messages.
-    let (from, to) = match (q.before, q.after) {
-        (Some(c), _) => {
-            let end = list.partition_point(|e| key(e) < c);
-            (end.saturating_sub(PAGE_SIZE), end)
-        }
-        (None, Some(c)) => {
-            let begin = list.partition_point(|e| key(e) <= c);
-            if list.len() - begin > PAGE_SIZE { (begin, begin + PAGE_SIZE) } else { (list.len().saturating_sub(PAGE_SIZE), list.len()) }
-        }
-        _ => (list.len().saturating_sub(PAGE_SIZE), list.len()),
-    };
-    let page = &list[from..to];
-    let latest = to == list.len();
+    let Page { entries: page, earlier, next } = pick_page(snap, track, q.before, q.after, PAGE_SIZE);
+    let latest = next.is_none();
 
     let mut h = String::with_capacity(8192);
     h.push_str("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">");
@@ -277,7 +295,7 @@ pub fn render(snap: &Snapshot, query: &str, now: u64) -> String {
         let _ = write!(h, "<script>(function(){{var s=\"{}\";function check(){{var x;try{{x=new XMLHttpRequest();}}catch(e){{return;}}\
 x.onreadystatechange=function(){{if(x.readyState!==4)return;if(x.status===200&&x.responseText&&x.responseText!==s){{location.replace(\"{}\");return;}}setTimeout(check,{});}};\
 x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"t=\"+new Date().getTime(),true);x.send(null);}}setTimeout(check,{});}})();</script>",
-            stamp_of(snap, &list, now), raw_link(track, None, true), WATCH_SECS * 1000, WATCH_SECS * 1000);
+            stamp_of(snap, track, now), raw_link(track, None, true), WATCH_SECS * 1000, WATCH_SECS * 1000);
         let _ = write!(h, "<noscript><meta http-equiv=\"refresh\" content=\"{AUTO_REFRESH_SECS}; url={}\"></noscript>", link(track, None, true));
     }
     let _ = write!(h, "<style>{STYLE}</style></head><body>");
@@ -293,7 +311,7 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
     let pager = |h: &mut String| {
         h.push_str("<nav class=\"pager\" aria-label=\"Pages\">");
         match page.first() {
-            Some(first) if from > 0 => {
+            Some(first) if earlier => {
                 let _ = write!(h, "<a href=\"{}\">◀ Earlier</a>", link(track, Some(("before", key(first))), q.auto));
             }
             _ => h.push_str("<span aria-disabled=\"true\">◀ Earlier</span>"),
@@ -319,7 +337,7 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
         h.push_str("<p class=\"empty\">No messages yet.</p>");
     } else {
         h.push_str("<ol class=\"timeline\">");
-        let mut prev: Option<&Entry> = if to < list.len() { Some(list[to]) } else { None };
+        let mut prev: Option<&Entry> = next;
         for (i, e) in page.iter().rev().enumerate() {
             let new_day = prev.is_none_or(|p| day_key(p.time) != day_key(e.time));
             if i == 0 || new_day {
@@ -351,7 +369,8 @@ x.open(\"GET\",\"{stamp_url}\"+(\"{stamp_url}\".indexOf(\"?\")<0?\"?\":\"&\")+\"
     }
 
     // Conversation filter: channels always, others once they have messages (as on the main timeline).
-    let shown: Vec<&Track> = snap.tracks.iter().filter(|t| t.kind == Kind::Channel || snap.entries.iter().any(|e| e.track == t.id)).collect();
+    let used: std::collections::HashSet<usize> = snap.entries.iter().map(|e| e.track).collect();
+    let shown: Vec<&Track> = snap.tracks.iter().filter(|t| t.kind == Kind::Channel || used.contains(&t.id)).collect();
     if !shown.is_empty() {
         h.push_str("<section class=\"tracks\"><h2>Conversations</h2><ul>");
         let _ = write!(h, "<li><a href=\"{}\"{}>All</a></li>", link(None, None, q.auto), if track.is_none() { " aria-current=\"page\"" } else { "" });

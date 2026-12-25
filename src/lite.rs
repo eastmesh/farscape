@@ -61,10 +61,15 @@ fn messages<'s>(snap: &'s Snapshot, chat: usize) -> Vec<&'s Entry<'s>> {
 
 /// Conversations for the list: channels always, others once they have messages, newest activity first.
 fn conversations<'s>(snap: &'s Snapshot) -> Vec<(&'s Track, Option<&'s Entry<'s>>)> {
+    let mut newest: std::collections::HashMap<usize, &Entry> = std::collections::HashMap::new();
+    for e in &snap.entries {
+        let last = newest.entry(e.track).or_insert(e);
+        if (e.time, e.id) > (last.time, last.id) { *last = e; }
+    }
     let mut list: Vec<(&Track, Option<&Entry>)> = snap
         .tracks
         .iter()
-        .map(|t| (t, snap.entries.iter().filter(|e| e.track == t.id).max_by_key(|e| (e.time, e.id))))
+        .map(|t| (t, newest.get(&t.id).copied()))
         .filter(|(t, last)| t.kind == Kind::Channel || last.is_some())
         .collect();
     list.sort_by(|a, b| b.1.map(|e| (e.time, e.id)).cmp(&a.1.map(|e| (e.time, e.id))).then_with(|| a.0.name.cmp(&b.0.name)));

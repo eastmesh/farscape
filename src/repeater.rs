@@ -212,7 +212,7 @@ pub fn read_clock(text: &str) -> Option<u64> {
     let mut date = date.split('/').map(|n| n.trim().parse::<i64>().ok());
     let (day, month, year) = (date.next()??, date.next()??, date.next()??);
     let (hour, minute) = (hour.trim().parse::<i64>().ok()?, minute.trim().parse::<i64>().ok()?);
-    if !(1..=31).contains(&day) || !(1..=12).contains(&month) || !(0..24).contains(&hour) || !(0..60).contains(&minute) {
+    if !(1970..=9999).contains(&year) || !(1..=31).contains(&day) || !(1..=12).contains(&month) || !(0..24).contains(&hour) || !(0..60).contains(&minute) {
         return None;
     }
     // Days from 1970-01-01 to the date (Howard Hinnant's days_from_civil).
@@ -770,6 +770,13 @@ mod tests {
         for v in [2u16, (-22i16) as u16, 12, 340] { d.extend(v.to_le_bytes()); }
         for v in [7200u32, 3] { d.extend(v.to_le_bytes()); }
         d
+    }
+
+    #[test]
+    fn a_clock_with_an_impossible_year_is_not_read() {
+        assert_eq!(read_clock("00:01 - 1/1/1970 UTC"), Some(60));
+        assert_eq!(read_clock("14:05 - 9/12/9223372036854775807 UTC"), None);
+        assert_eq!(read_clock("14:05 - 9/12/-9223372036854775808 UTC"), None);
     }
 
     #[test]

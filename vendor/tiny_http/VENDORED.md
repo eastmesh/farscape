@@ -2,9 +2,12 @@
 
 This is tiny_http 0.12.0 from crates.io (MIT OR Apache-2.0, see the licence files), used through
 `[patch.crates-io]` in the top-level `Cargo.toml`. Its tests, benchmarks, examples and
-dev-dependencies are left out. There are two changes:
+dev-dependencies are left out. There are three changes:
 
 - `src/util/task_pool.rs`, marked "Farscape fix": connections are not left waiting (see "Why").
+- `src/connection.rs`, marked "Farscape fix": accepted connections set `TCP_NODELAY`, and in
+  `src/client.rs` a response is buffered 16 KB at a time rather than 1 KB. A response written in
+  several small pieces waited about 40 ms for the client to acknowledge the first.
 - HTTPS (the `ssl-rustls` feature) uses rustls 0.23 with the ring backend instead of rustls 0.20,
   and reads PEM files with `rustls-pki-types` instead of `rustls-pemfile`. Only
   `src/ssl/rustls.rs` and `Cargo.toml` changed: a bad certificate or key now returns an error

@@ -12,6 +12,6 @@ test('the cue and playhead lines are drawn over group bars too',()=>{
   assert.match(html,/#board\.has-playhead \.lane::after,#board\.has-playhead \.track-group-bar::after\{content:"";[^}]*left:var\(--playhead-x/);
   for(const rule of ['ember-dark"] #board.has-playhead','contrast-"] #board.has-playhead','contrast-"] #board.live-tracking','contrast-"] #board.has-cue'])
     assert.ok(html.includes(`${rule} .track-group-bar::`),rule);
-  const markers=source.slice(source.indexOf('function updatePlaybackMarkers()'),source.indexOf('function updatePlaybackMarkers()')+1200);
+  const markers=source.slice(source.indexOf('function updatePlaybackMarkers(midpoint)'),source.indexOf('function updatePlaybackMarkers(midpoint)')+1200);
   assert.match(markers,/board\.querySelectorAll\('\.lane,\.track-group-bar'\)/);
 });

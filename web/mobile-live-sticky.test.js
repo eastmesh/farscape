@@ -21,7 +21,7 @@ test('the live marker is moved into view only if obscured',()=>{
  let laneLeft=140;
  const board={clientLeft:0,clientWidth:372,scrollLeft:0,getBoundingClientRect:()=>({left:0})};
  const ruler={getBoundingClientRect:()=>({left:laneLeft,width:550}),previousElementSibling:{getBoundingClientRect:()=>({right:140})}};
- const code=app.slice(app.indexOf('function revealLiveMarker('),app.indexOf('function timeline()'));
+ const code=app.slice(app.indexOf('function revealLiveMarker('),app.indexOf('function timeline(change)'));
  const context={liveMarkerFraction:.5,board,ruler};
  runInNewContext(code+'\nrevealLiveMarker(board,ruler);',context);
  assert.equal(board.scrollLeft,159);

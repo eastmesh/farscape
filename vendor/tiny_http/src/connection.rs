@@ -26,7 +26,12 @@ impl Listener {
         match self {
             Self::Tcp(l) => l
                 .accept()
-                .map(|(conn, addr)| (Connection::from(conn), Some(addr))),
+                .map(|(conn, addr)| {
+                    // Farscape fix: without this, the end of a response waits for the client to
+                    // acknowledge its start, which clients delay by about 40 ms.
+                    let _ = conn.set_nodelay(true);
+                    (Connection::from(conn), Some(addr))
+                }),
             #[cfg(unix)]
             Self::Unix(l) => l.accept().map(|(conn, _)| (Connection::from(conn), None)),
         }

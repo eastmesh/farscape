@@ -18,6 +18,8 @@ function fixture(){
     {window,document:{getElementById:()=>status},clearInterval,setTimeout:fn=>fn()});
   return {notes,status,ctx,music:window.MessageMusic};
 }
+// Engines round 2**x differently in the last digit.
+const octaveAbove=(high,low)=>assert.ok(Math.abs(high.frequency.value/low.frequency.value-2)<1e-9);
 test('Browsers without either renderer play bounded sender notes',()=>{
   const {music,notes,status}=fixture(), settings={defaultSound:'night',volume:40};
   const burst=Array(12).fill([1,2,'Alex']);
@@ -26,7 +28,7 @@ test('Browsers without either renderer play bounded sender notes',()=>{
   assert.match(status.textContent,/workers/);
   notes.forEach(n=>n.onended());
   music.play(settings,'dm:a',burst.slice(0,1));
-  assert.equal(notes[8].frequency.value,notes[0].frequency.value*2);
+  octaveAbove(notes[8],notes[0]);
   music.stop();
 });
 test('instrument overrides work with classic defaults and preserve file, silent and bell routing',()=>{
@@ -39,7 +41,7 @@ test('instrument overrides work with classic defaults and preserve file, silent 
   }
   assert.equal(notes.length,3);
   assert.equal(notes[0].type,'triangle');
-  assert.equal(notes[2].frequency.value,notes[1].frequency.value*2);
+  octaveAbove(notes[2],notes[1]);
 });
 test('only fresh incoming messages reach music once, with muted and silent tracks excluded',async()=>{
   const calls=[],ctx={channelAudioDetector:audio.createDetector(),soundSettings:{defaultSound:'pulse'},
