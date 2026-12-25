@@ -86,7 +86,7 @@
         </div>
       </div>
     </div>
-    <div class="mx-foot"><span data-mx="notice" role="status"></span><span data-mx="stats"></span></div>`;
+    <div class="mx-foot"><span data-mx="notice" role="status"></span><span role="status" data-mx="warning" hidden></span><span data-mx="stats"></span></div>`;
     const ui=Object.fromEntries([...el.querySelectorAll('[data-mx]')].map(node=>[node.dataset.mx,node]));
     for(const button of el.querySelectorAll('button'))button.type='button';
     let state={tracks:[]},start=0,selected,scope,alive=true;
@@ -99,7 +99,10 @@
     const say=message=>{ui.notice.textContent=message;};
     const fail=err=>{ui.error.textContent=err?.message || String(err);say(ui.error.textContent);};
     function send(action,payload={}){
-      try{return Promise.resolve(controller(action,payload)).catch(fail);}
+      const requestScope=scope,requestKey=selected;
+      try{return Promise.resolve(controller(action,payload)).catch(error=>{
+        if(alive && requestScope===scope && requestKey===selected)fail(error);
+      });}
       catch(err){fail(err);}
     }
     function options(select,entries){
@@ -172,7 +175,7 @@
         const currentScope=scope;
         if(!ui.code.value && root.MixerState?.draft)Promise.resolve(root.MixerState.draft(key())).then(source=>{
           if(alive && scope===currentScope && next===selected && !drafts.has(next) && source){ui.code.value=source;inspector();}
-        }).catch(fail);
+        }).catch(error=>{if(alive && scope===currentScope && next===selected && !drafts.has(next))fail(error);});
       }
       if(edit){
         el.classList.add('mx-editing');
@@ -237,6 +240,8 @@
       ui.grid.value=state.grid||'immediate';
       for(const id of ['liveDuringReplay','replayEnabled'])ui[id].checked=!!state[id];
       options(ui.group,[['','All groups'],...[...new Set(state.tracks.map(t=>t.group).filter(Boolean))].map(g=>[g,g])]);
+      ui.warning.textContent=root.MixerState?.storageWarning?.()||'';
+      ui.warning.hidden=!ui.warning.textContent;
       ui.stats.textContent=`${state.tracks.filter(t=>t.solo).length} solo · ${state.queued||0} queued · ${state.dropped||0} dropped`;
       if(selected===undefined || (selected!=='backing'&&!target()))choose(state.tracks[0]?.key??'backing');
       else{drawBank();inspector();}
