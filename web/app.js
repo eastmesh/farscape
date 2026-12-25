@@ -211,7 +211,6 @@ function hslInk(hue,saturation=65,lightness=50) {
   const l=lightness/100,a=saturation/100*Math.min(l,1-l),component=n=>{const k=(n+hue/30)%12;return (l-a*Math.max(-1,Math.min(k-3,9-k,1)))*255};
   return readableInk(component(0),component(8),component(4));
 }
-function hueInk(hue) { return hslInk(hue); }
 // Sender bubble colours. A name's first choice comes from a well-mixed hash of it: a hue and one of a few
 // saturation and lightness tones, so names that differ by a letter (Node1, Node2) land far apart. A name seen for the
 // first time also avoids looking like the senders already shown: it takes the first of a few hashed candidates that
@@ -272,7 +271,6 @@ function senderColor(name) {
   }
   return color;
 }
-function senderHue(name) { return senderColor(name)[0]; }
 // Settings → Appearance: the colour of your own bubbles, or '' for one picked like everyone else's.
 const OWN_BUBBLE_COLOR_STORAGE='farscape.own-bubble-color.v1';
 let ownBubbleColor='';
@@ -380,8 +378,6 @@ function updateByteLimits(state){
   byteLimits={...byteLimits,...state.limits,channel};
 }
 function messageByteLimit(destination) { const kind=trackKind(destination); return kind==='room' ? byteLimits.room : kind==='channel' ? byteLimits.channel : byteLimits.dm; }
-// What is sent is the trimmed text, so that is what counts toward the limit.
-function messageBytes(destination,text) { const used=utf8Length(String(text ?? '').trim()), limit=messageByteLimit(destination); return {used,limit,left:limit-used,over:used>limit}; }
 // The packet margin: how far before the end of each part a compose box starts to warn, as a share of the part
 // (Settings → Messages, or drag the marker on the big bubble's ruler). A box is green while there is room; from the
 // margin it turns through amber to red, reaching red as the part being typed fills. Once a part is full the text
@@ -402,10 +398,6 @@ function messageLengthMeasure(destination,text){
   const used=payloads.length?utf8Length(payloads[payloads.length-1]):0;
   const margin=Math.max(1,Math.round(limit*packetMargin/100)),from=limit-margin;
   return {limit,used,from,part:Math.max(1,payloads.length),parts:count,progress:Math.min(1,Math.max(0,(used-from)/margin))};
-}
-function messageLengthState(destination,text){
-  const measure=messageLengthMeasure(destination,text);
-  return !measure?'':measure.used>=measure.from?'near':'room';
 }
 // Green at the margin, amber halfway, red at the end of the part. Plain rgb() so it needs no color-mix().
 const PACKET_COLOUR_STOPS=[[48,164,108],[245,165,36],[229,72,77]];
@@ -1564,7 +1556,9 @@ function renderChatFavourite(){
 // falls back to its time.
 function firstUnreadIndex(messages,read,keyOf,outgoing){
   if(!read||typeof read!=='object')return -1;
-  const at=typeof read.key==='string'?messages.findIndex(m=>keyOf(m)===read.key):-1;
+  // Looked for from the newest message, which it is usually at or near.
+  let at=typeof read.key==='string'?messages.length-1:-1;
+  while(at>=0&&keyOf(messages[at])!==read.key)at--;
   if(at<0&&!Number.isFinite(read.time))return -1;
   for(let i=at<0?0:at+1;i<messages.length;i++) if((at>=0||messages[i][1]>read.time)&&!outgoing(messages[i])) return i;
   return -1;
@@ -1614,9 +1608,10 @@ function restoreChatScroll(log,position,divider){
 }
 // The messages the open chat showed last time it was drawn, so ones that have just arrived can be animated in.
 let chatShownKeys=new Set();
-// What the open chat's log holds, one entry per element, so a redraw can leave it alone (and its scroll position
-// untouched) when nothing in it changed, and only add what is new when messages arrive. Rebuilding the log and
-// setting its scroll position on every poll stops a touch scroll still in motion and moves what is being read.
+// What the open chat's log holds: each element with what it was drawn from. A redraw leaves an element alone while that
+// is unchanged, so it builds only what is new, and the log's scroll position is untouched when nothing in it changed.
+// Rebuilding the log and setting its scroll position on every poll stops a touch scroll still in motion and moves what
+// is being read.
 let chatRendered={look:'',items:[]};
 function chat() {
   sidebar();
@@ -1633,51 +1628,67 @@ function chat() {
   // The divider marks where unread messages began when the chat was opened, and stays there while it is open.
   // One is added later only for messages that arrive while the reader is scrolled up.
   if(chatDividerKey===null&&!(same&&record?.scroll?.bottom)){const index=firstUnreadIndex(messages,record?.read,stableMessageKey,isOutgoingMessage);if(index>=0)chatDividerKey=stableMessageKey(messages[index]);}
-  let divider=null;
-  const items=[],sigs=[],byName=companionIdsByName();
+  const look=`${id}|${kind}|${color}|${log.childElementCount}`,old=chatRendered.items,kept=same && look===chatRendered.look;
+  const reusable=new Map(kept?old.map(entry=>[entry.sig,entry.el]):[]),entries=[],byName=companionIdsByName(),shownKeys=new Set();
+  let dividerDrawn=false;
   messages.forEach((m,index) => {
-    const outgoing = isOutgoingMessage(m);
-    const key=stableMessageKey(m);
-    if(key===chatDividerKey&&!divider){const count=unreadFrom(messages,index,isOutgoingMessage);divider=element('div',count?`${count} unread message${count===1?'':'s'}`:'Unread messages','unread-divider');divider.setAttribute('role','separator');items.push(divider);sigs.push(`divider:${key}`);}
+    const outgoing = isOutgoingMessage(m),key=stableMessageKey(m);
+    shownKeys.add(key);
+    if(key===chatDividerKey&&!dividerDrawn){
+      // The unread line keeps its place and counts the new arrivals.
+      dividerDrawn=true;
+      const count=unreadFrom(messages,index,isOutgoingMessage),text=count?`${count} unread message${count===1?'':'s'}`:'Unread messages',sig=`divider:${key}`;
+      let divider=reusable.get(sig);
+      if(!divider){divider=element('div',text,'unread-divider');divider.setAttribute('role','separator');}
+      else if(divider.textContent!==text)divider.textContent=text;
+      entries.push({sig,el:divider});
+    }
+    const colours=[];
+    if(chatBubbleColors)setSenderBubbleColor({setProperty:(name,value)=>colours.push([name,value]),removeProperty(){}},kind,m,contactPreferenceIds.get(m[0]));
+    const senderEmoji=senderTrackEmoji(kind,m,byName),favourite=isFavoriteMessage(m)?favoriteEmoji:'',time=clock(m[1]);
+    const delivery=outgoing?dmDelivery(m[5]):'',retryable=!!delivery && canRetryMessage(m);
+    const sig=JSON.stringify([key,outgoing,m[2],m[3],time,senderEmoji,favourite,delivery,retryable,colours]);
+    const shown=reusable.get(sig);
+    if(shown){shown.message=m;reusable.delete(sig);entries.push({sig,el:shown});return;}
     const item = element('article', '', outgoing ? 'outgoing' : '');
     item.dataset.key=key;item.message=m;
-    if(chatBubbleColors)setSenderBubbleColor(item.style,kind,m,contactPreferenceIds.get(m[0]));
-    const senderEmoji=senderTrackEmoji(kind,m,byName),authorLine=element('strong',senderEmoji&&String(m[2]??'').trim()?`${senderEmoji} ${m[2]}`:m[2]);if(isFavoriteMessage(m))authorLine.append(document.createTextNode(` ${favoriteEmoji}`));
+    for(const [name,value] of colours)item.style.setProperty(name,value);
+    const authorLine=element('strong',senderEmoji&&String(m[2]??'').trim()?`${senderEmoji} ${m[2]}`:m[2]);if(favourite)authorLine.append(document.createTextNode(` ${favourite}`));
     const body=element('p','');renderInviteText(body,m[3]);
-    item.append(authorLine,element('time',` · ${clock(m[1])}`),body);
-    if (outgoing) {
-      const label = dmDelivery(m[5]);
-      if (label) {
-        const note=element('small',label,'dm-delivery failed');
-        if (canRetryMessage(m)) { const retry=element('button','Retry','message-retry');retry.type='button';retry.title='Send this message again';retry.onclick=()=>retryMessage(m,retry);note.append(' ',retry); }
-        item.append(note);
-      }
+    item.append(authorLine,element('time',` · ${time}`),body);
+    if (delivery) {
+      const note=element('small',delivery,'dm-delivery failed');
+      if (retryable) { const retry=element('button','Retry','message-retry');retry.type='button';retry.title='Send this message again';retry.onclick=()=>retryMessage(item.message,retry);note.append(' ',retry); }
+      item.append(note);
     }
-    sigs.push(item.outerHTML);
     if(chatArrivalAnimation && same && !outgoing && !chatShownKeys.has(key))item.classList.add('arrived');
-    items.push(item);
+    entries.push({sig,el:item});
   });
-  const look=`${id}|${kind}|${color}|${log.childElementCount}`,old=chatRendered.items;
-  const grows=same && look===chatRendered.look && sigs.length>=old.length && old.every((sig,i)=>sig===sigs[i]);
+  chatRendered={look:`${id}|${kind}|${color}|${entries.length}`,items:entries};
+  chatShown=id;
+  chatShownKeys=shownKeys;
+  // The composer is settled first: its height decides how much of the log shows, and its changes would make the log be
+  // laid out twice.
+  syncComposer();
+  const grows=kept && entries.length>=old.length && old.every((entry,i)=>entry.el===entries[i].el);
   if(grows){
     // Same chat, nothing already shown changed: add any new messages at the end and leave the rest where it is.
     // A reader at the bottom follows them; one scrolled up stays put.
-    if(sigs.length>old.length){
+    if(entries.length>old.length){
       const atBottom=!!chatRecord(id)?.scroll?.bottom;
-      log.append(...items.slice(old.length));
+      log.append(...entries.slice(old.length).map(entry=>entry.el));
       if(atBottom)log.scrollTop=log.scrollHeight;
     }
-    // The unread line keeps its place and counts the new arrivals.
-    const shownDivider=log.querySelector('.unread-divider');
-    if(divider && shownDivider && shownDivider.textContent!==divider.textContent)shownDivider.textContent=divider.textContent;
   } else {
-    log.replaceChildren(...items);
-    restoreChatScroll(log,chatRecord(id)?.scroll,same?null:divider);
+    if(kept){
+      // Take out what is gone and put in what is new; the rest stays on the page.
+      const stay=new Set(entries.map(entry=>entry.el));
+      for(const {el} of old)if(!stay.has(el))el.remove();
+      let next=log.firstElementChild;
+      for(const {el} of entries)if(el===next)next=next.nextElementSibling;else log.insertBefore(el,next);
+    } else log.replaceChildren(...entries.map(entry=>entry.el));
+    restoreChatScroll(log,chatRecord(id)?.scroll,same?null:log.querySelector('.unread-divider'));
   }
-  chatRendered={look:`${id}|${kind}|${color}|${log.childElementCount}`,items:sigs};
-  chatShown=id;
-  chatShownKeys=new Set(messages.map(stableMessageKey));
-  syncComposer();
   saveChatScroll(id);
   markVisibleChatRead(id);
   syncChatJumpBottom();
@@ -2493,7 +2504,6 @@ function stableMessageKey(message){
 }
 function isFavoriteMessage(message){return favoriteMessages.has(stableMessageKey(message));}
 function toggleFavoriteMessage(message){const key=stableMessageKey(message);if(!key)return false;if(favoriteMessages.has(key))favoriteMessages.delete(key);else favoriteMessages.add(key);try{localStorage.setItem('farscape.favorite-messages.v1',JSON.stringify([...favoriteMessages]));}catch{}return favoriteMessages.has(key);}
-function favoriteMarker(message){return isFavoriteMessage(message)?element('span',favoriteEmoji,'favorite-message-marker'):null;}
 function selectTimelineMessage(message) {
   if(!message)return;
   activeChannel=message[0];selected=message;setCuePoint();syncComposer();
@@ -4580,17 +4590,8 @@ bubbleSwipe($('messageZoomBubble'),{
 bubbleSwipe($('messageZoomReply'),{follow:(dx,dy)=>[dx,dy],decide:gesture=>bubbleSwipeAxis(gesture)&&zoomReplying?()=>closeMessageZoomReply():null});
 $('messageZoomBubble').addEventListener('pointercancel',()=>{zoomSwipe=null;clearTimeout(zoomHoldTimer);zoomHoldTimer=0;});
 messageActionCopy.onclick=async()=>{if(!actionBubbleMessage)return;try{await copyText(actionBubbleMessage[3]);closeMessageActionsBubble();}catch{}};
-// Grow with the text instead of scrolling; only past the viewport height does a scroll bar appear.
-// The actions bubble is placed while it holds only the buttons; the reply box is wider and grows, so pull it back on screen.
-function keepActionsBubbleOnScreen(bubble){
-  const rect=bubble.getBoundingClientRect(),left=Number.parseFloat(bubble.style.left)||0,top=Number.parseFloat(bubble.style.top)||0;
-  // clientWidth ignores the overflow an off-screen bubble itself adds to the page.
-  const width=Math.min(window.innerWidth,document.documentElement.clientWidth||window.innerWidth),height=window.innerHeight;
-  const over=(start,end,size)=>{const back=Math.min(0,size-8-end);return back+Math.max(0,8-(start+back));};
-  const dx=over(rect.left,rect.right,width),dy=over(rect.top,rect.bottom,height);
-  if(dx)bubble.style.left=`${left+dx}px`;if(dy)bubble.style.top=`${top+dy}px`;
-}
 function markTimelineComposerLength(){const box=$('timelineComposeBubble');markMessageLength(box,Number(box.dataset.destination),$('timelineComposeInput').value);}
+// Grow with the text instead of scrolling; only past the viewport height does a scroll bar appear.
 function resizeMessageBubble(input){
   input.style.height='auto';
   const borders=input.offsetHeight-input.clientHeight,limit=Math.max(32,(window.innerHeight||0)-16-packetDotsSpace(input.parentElement)),height=input.scrollHeight+borders;

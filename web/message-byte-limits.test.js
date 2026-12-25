@@ -6,7 +6,9 @@ const js=fs.readFileSync(__dirname+'/app.js','utf8'),html=fs.readFileSync(__dirn
 function limits(contacts={}) {
   const code=js.slice(js.indexOf('let byteLimits ='),js.indexOf('const appearanceThemes='));
   const gaps=[];const ctx={TextEncoder,gaps,setTimeout:(fn,ms)=>{gaps.push(ms);fn();},trackKind:id=>contacts[id]||'channel'};vm.createContext(ctx);
-  vm.runInContext(code+';this.set=v=>byteLimits=v;this.messageBytes=messageBytes;this.messageByteLimit=messageByteLimit;this.split=splitMessage;this.sendParts=sendMessageParts;this.messageLengthState=messageLengthState;',ctx);
+  vm.runInContext(code+';this.set=v=>byteLimits=v;this.messageByteLimit=messageByteLimit;this.split=splitMessage;this.sendParts=sendMessageParts;',ctx);
+  // Whether a box with this text is still green ('room') or has reached the margin ('near'); '' with no limit known.
+  ctx.messageLengthState=(destination,text)=>{const m=ctx.messageLengthMeasure(destination,text);return !m?'':m.used>=m.from?'near':'room';};
   return ctx;
 }
 const bytes=t=>new TextEncoder().encode(t).length;
@@ -14,15 +16,12 @@ test('each destination kind gets its firmware limit',()=>{
   const ctx=limits({5:'dm',6:'room'});ctx.set({dm:160,room:151,channel:149});
   assert.equal(ctx.messageByteLimit(0),149);assert.equal(ctx.messageByteLimit(5),160);assert.equal(ctx.messageByteLimit(6),151);
 });
-test('limits count UTF-8 bytes of the trimmed text that is actually sent',()=>{
-  const ctx=limits({5:'dm'});ctx.set({dm:160,room:151,channel:149});
-  assert.deepEqual({...ctx.messageBytes(5,'  '+'a'.repeat(160)+'\n')},{used:160,limit:160,left:0,over:false});
-  assert.equal(ctx.messageBytes(5,'🚲'.repeat(40)).used,160,'emoji are four bytes each');
-});
 test('a message that fits is sent as it is, trimmed',()=>{
   const ctx=limits();
   assert.deepEqual([...ctx.split('  hello mesh \n',160)],['hello mesh']);
   assert.deepEqual([...ctx.split('a'.repeat(160),160)],['a'.repeat(160)]);
+  assert.deepEqual([...ctx.split('🚲'.repeat(40),160)],['🚲'.repeat(40)],'emoji are four bytes each');
+  assert.ok(ctx.split('🚲'.repeat(41),160).length>1);
   assert.deepEqual([...ctx.split('   ',160)],[]);
 });
 test('a long message is split between words, every part within the limit',()=>{

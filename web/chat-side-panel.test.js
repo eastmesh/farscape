@@ -99,7 +99,7 @@ test('groups show in the panel with their colour, falling back to their first ch
 test('chat can take the timeline colours, following the vivid option', () => {
   assert.match(html, /<input id="chatBubbleColors" type="checkbox"> Use timeline bubble colours in Chat<\/label>/);
   assert.match(html, /<input id="chatTrackBackground" type="checkbox"> Colour the chat background with the track colour<\/label>/);
-  assert.match(app, /if\(chatBubbleColors\)setSenderBubbleColor\(item\.style,kind,m,contactPreferenceIds\.get\(m\[0\]\)\);/);
+  assert.match(app, /if\(chatBubbleColors\)setSenderBubbleColor\(\{.*\},kind,m,contactPreferenceIds\.get\(m\[0\]\)\);/);
   assert.match(app, /log\.dataset\.kind=kind;log\.style\.setProperty\('--track',color\);log\.style\.setProperty\('--track-ink',trackInk\(color\)\);/);
   // As on the timeline: a tint of the track colour normally, the full colour with vivid timelines (not in High Contrast).
   assert.match(html, /html\[data-chat-track-background="on"\]\[data-theme\] #messages\{background-color:color-mix\(in srgb,var\(--track\) 8%,var\(--theme-lane\)\)\}/);
@@ -116,7 +116,7 @@ test('chat is a fixed-width column beside the panel, the pair centred in the win
 
 test('messages arriving in the open chat are animated in, unless switched off', () => {
   assert.match(app, /if\(chatArrivalAnimation && same && !outgoing && !chatShownKeys\.has\(key\)\)item\.classList\.add\('arrived'\);/, 'only new incoming messages in the chat already open');
-  assert.match(app, /chatShownKeys=new Set\(messages\.map\(stableMessageKey\)\);/);
+  assert.match(app, /chatShownKeys=shownKeys;/);
   assert.match(html, /#messages article\.arrived\{animation:chat-arrive /);
   assert.match(html, /@media\(prefers-reduced-motion:reduce\)\{#messages article\.arrived\{animation:none\}/);
 });

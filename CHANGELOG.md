@@ -12,6 +12,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 - Farscape is much faster. Connecting to a radio with many channels, contacts and waiting messages can take a fraction of a second rather than many seconds over a quick link. Pages open sooner because scripts and messages are sent compressed, and an open page now downloads only the conversations that changed.
 - The timeline zooms and pans more smoothly with many busy tracks: only the tracks on screen are drawn, and the rest are drawn as you scroll to them.
 - Kindle, e-ink and lite pages open faster with a long message history.
+- Chat redraws only the messages that changed. In a long conversation, each new message used to redraw all of them.
 - Fixed: zooming the timeline while following new messages made the bubbles drift behind the time grid. They now move with it.
 - Fixed: a delivery confirmation that arrives late now marks the message as delivered and stops it being sent again.
 - Fixed: blocking or unblocking someone, or removing a message, could sound an alert for older messages that came back into view.

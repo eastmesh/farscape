@@ -28,6 +28,6 @@ test('a failed retry says why and can be tried again',async()=>{
 });
 test('Retry appears in the message actions bubble and beside Failed in chat',()=>{
   assert.match(html,/<button id="messageActionRetry" type="button" aria-label="Retry sending" title="Retry sending">/);
-  assert.match(js,/if \(canRetryMessage\(m\)\) \{ const retry=element\('button','Retry','message-retry'\)/);
+  assert.match(js,/retryable=!!delivery && canRetryMessage\(m\);[\s\S]*if \(retryable\) \{ const retry=element\('button','Retry','message-retry'\)/);
   assert.match(js,/messageActionRetry\.onclick=\(\)=>\{const message=actionBubbleMessage;closeMessageActionsBubble\(\);if\(message\)retryMessage\(message\);\};/);
 });
