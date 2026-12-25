@@ -101,6 +101,14 @@ Use **Settings → Sounds → Strudel backing loop** for continuous playback. Fo
 - This uses the official [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) runtime (AGPL-3.0-or-later) from jsDelivr in an isolated frame. Internet access is required. The optional sample maps come from GitHub. Use only trusted code, which can make network requests. The player receives code, volume and triggers without chat content or radio identifiers.
 - The shared target is Strudel's JavaScript pattern language. Browser permissions, sample availability and worklet support can vary. Site-only visual widgets, external MIDI, arbitrary network hosts and editor extensions are outside this integration. Existing bundled Walzer presets still work offline.
 
+### Day Mix
+
+Open **Day Mix** beside the timeline speed control or in **Settings → Sounds**. Pick a local calendar day and a duration of 1, 2, 4 or 8 minutes. The default fits the first and last eligible messages into four minutes. **Midnight to midnight** preserves the quiet time at either end. The oldest day in the rolling window and today can be partial.
+
+Adjust Level, Mute and Solo to balance the export. Click **Render WAV** and then Play or **Download WAV**. Nothing plays automatically. The controls affect only this snapshot. Reopen Day Mix to refresh the selection. **Stop mix**, editing the mix and closing the dialog discard the current render.
+
+Day Mix follows timeline timestamps and skips outgoing, blocked, muted, hidden and silent conversations. It uses built-in voices and sender pitches, substituting these for custom recordings and Strudel code. Eight notes can overlap. The result reports any skipped events. The local 22,050 Hz mono WAV contains audio only. A four-minute download is about 10.6 MB.
+
 ## Notifications
 
 Settings → Messages → **Notifications** shows a browser notification when a message arrives while Farscape is open, even in a background tab: for **Direct messages and mentions** (messages containing `@[your name]`) or for **All new messages**. There is one notification per conversation, replaced as more arrive, and clicking it opens the message. Muted chats never notify. **Only while I'm using another window or tab** (on by default) keeps them quiet while you are looking at Farscape, and **Show the message text** can be turned off so only the sender's name appears. The browser asks for permission the first time you turn them on.

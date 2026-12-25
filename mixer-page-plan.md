@@ -1,6 +1,8 @@
 # Farscape Mixer implementation plan
 
-**Status** Proposed work after v0.13.0. This file is the implementation brief. The release contains per-track Strudel editors and a backing editor. It does not contain the Mixer described here.
+**Status** In progress after v0.13.0. The first slice implements the Day Mix dialog, offline WAV renderer and per-export controls. The rolling 14-day feed now includes every retained message, so Day Mix reads the browser snapshot instead of calling a separate history endpoint. See web/mixer.js, web/day-mix.js and tools/check_day_mix.py. The next work is stage 1 for live audio, then the persistent third view in stage 2. The export controls currently leave live audio unchanged.
+
+This file is the implementation brief. The release contains per-track Strudel editors and a backing editor. It does not contain the Mixer described here.
 
 ## Agent handoff
 
@@ -122,7 +124,7 @@ Start this as a self-contained part of the Mixer alongside stages 1–2. The fir
 
 **User flow** Open Mixer → Day Mix. Choose a local date and output length (one, two, four or eight minutes, default four). Choose active span to trim leading and trailing silence, or midnight to midnight for a whole day. Review included tracks, mute individual parts and set their levels. Render, inspect counts and duration, listen, seek, stop and download a WAV. No autoplay. Editing the source invalidates the old mix. Stop and close cancel outstanding requests and rendering, release audio and revoke object URLs.
 
-1. Read retained history beyond the 250-message state window. Convert local midnights independently for daylight saving. Request a bounded interval, exclude blocked and outgoing records, filter by visible track set and mute settings. Use the timeline timestamp and receive-time fallback. Return only numeric track IDs, timestamps and pitch indices. Never transmit message bodies or author strings to the renderer. Explain history retention and report empty or oversized selections without a partial export.
+1. Read the retained snapshot including records beyond the former 250-message limit. Convert local midnights independently for daylight saving. Filter to the selected interval, exclude blocked and outgoing records, filter by visible track set and mute settings. Use the timeline timestamp and receive-time fallback. Pass only numeric times, pitches, levels and built-in voice choices to the worker. Never transmit message bodies or author strings to the renderer. Explain history retention and report empty or oversized selections without a partial export.
 2. Sort eligible events by source time with deterministic ties. Preserve relative gaps and simultaneous arrivals, mapping the source span into the target duration minus a short release tail. Clamp single-event spans. Bound voice density for busy intervals and report how many notes were combined or dropped. Do not accelerate existing recorded sound or change the pitch with the time scale.
 3. Render offline in a cancellable worker using the bundled track timbres and sender pitch mapping, fixed attack/release and peak protection. Document sample rate, file size and unsupported sources. Never evaluate saved Strudel programs during an export. Reuse the same WAV bytes for preview and download. No message metadata, uploads or radio writes.
 4. In later stages expose a time-density plot, skip-silence and quantisation options, a playback cursor linked to the original local time and opt-in offline renderers for explicitly reviewed programs. Keep calendar mapping available. Gate each renderer on deterministic output, hard cancellation, limits and sample licensing.

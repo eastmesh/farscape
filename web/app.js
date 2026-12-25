@@ -4340,6 +4340,7 @@ function setSoundSettings(change){
       : 'Each message plays a short note on its track. Optional backing loops until a minute after the last message. Backing previews last eight seconds.';
     window.MessageMusic.configure(soundSettings);
     window.TrackStudio?.configure(soundSettings);
+    if(!soundSettings.enabled || !soundSettings.messages || !soundSettings.volume)window.DayMixer?.stop();
   }
   $('soundsEnabled').checked=soundSettings.enabled;$('messageSoundsEnabled').checked=soundSettings.messages;
   $('messageSoundsSkipMuted').checked=soundSettings.skipMuted;$('messageSoundDefault').value=soundSettings.defaultSound;
@@ -4364,7 +4365,7 @@ if(window.MessageMusic){
   $('musicStop').onclick=()=>{
     const music=window.MessageMusic;
     music.setPaused(!music.paused);
-    if(music.paused)window.TrackStudio?.stopAll();
+    if(music.paused){window.TrackStudio?.stopAll();window.DayMixer?.stop();}
     $('musicStop').textContent=music.paused?'Resume music':'Stop music';
     $('musicStop').hidden=!music.paused && $('musicOptions').hidden;
     $('messageSoundStatus').textContent=music.paused?'Automatic music paused in this tab until you resume or reload.':'';
@@ -5393,6 +5394,7 @@ async function refresh() {
         if (!response.ok) throw Error('Farscape isn’t answering');
         state = adoptMessages(await response.json(),lastState);
         next=stateSignature(state);
+        globalThis.DayMixer?.checkRadio(state.radioIdentity);
         lastState=state; lastStateSignature=next; stateETag=response.headers?.get?.('ETag') || null;
       }
     } catch(err) { throw abort.signal.aborted ? Error('Farscape isn’t answering; trying again') : err; }

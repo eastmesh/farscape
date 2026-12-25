@@ -11,6 +11,12 @@ window.MessageMusic = (() => {
     return h;
   }
 
+  function tone(key,sender,mode){
+    const voice=['pluck','flute','glass'].includes(mode)?mode:['flute','pluck','glass'][hash(key)%3];
+    const midi=scale[hash(sender||key)%scale.length]+(voice==='glass'?12:0)+(key.startsWith('dm:')?12:0);
+    return {voice,midi};
+  }
+
   function score({song, note}, preset, options) {
     const layer = (pattern, wave, level, attack = .02) =>
       note(pattern).sound(wave).attack(attack).release(.32).gain(level);
@@ -164,9 +170,8 @@ window.MessageMusic = (() => {
     for (const message of messages) {
       if (voices >= 8) break;
       const osc = ctx.createOscillator(), env = ctx.createGain(), t = ctx.currentTime;
-      const voice = instrument ? mode : ['flute','pluck','glass'][hash(key) % 3];
+      const {voice,midi}=tone(key,message[2],mode);
       osc.type = voice === 'pluck' ? 'triangle' : 'sine';
-      const midi = scale[hash(message[2] || key) % scale.length] + (voice === 'glass' ? 12 : 0) + (key.startsWith('dm:') ? 12 : 0);
       osc.frequency.value = 440 * 2 ** ((midi - 69) / 12);
       env.gain.setValueAtTime(0,t);
       env.gain.linearRampToValueAtTime(.09,t+(voice === 'flute' ? .07 : .012));
@@ -197,5 +202,5 @@ window.MessageMusic = (() => {
     tick();
     return true;
   }
-  return {play, configure, stop, setPaused, get paused(){return paused;}, tempo:preset=>tempos[preset]};
+  return {tone, play, configure, stop, setPaused, get paused(){return paused;}, tempo:preset=>tempos[preset]};
 })();
