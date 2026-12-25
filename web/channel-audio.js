@@ -47,7 +47,7 @@ async function play(blob,env=globalThis,timeoutMs=2000,volume=1){
  await playElement(blob,env,timeoutMs,volume);
 }
 const MAX_FILE_BYTES=1024*1024,MAX_TOTAL_BYTES=10*MAX_FILE_BYTES;
-const BUILT_IN_SOUNDS=['default','ping','double','bell'],SOUND_MODES=[...BUILT_IN_SOUNDS,'custom','silent'];
+const BUILT_IN_SOUNDS=['default','ping','double','bell'],SOUND_MODES=[...BUILT_IN_SOUNDS,'pluck','flute','glass','custom','silent'];
 function soundMode(mode,hasFile){return SOUND_MODES.includes(mode)?mode:(hasFile?'custom':'default');}
 // Each built-in sound is a list of notes: [start s, length s, Hz, peak, decay per s (0 = flat with short fades)].
 const SOUND_NOTES={
@@ -137,5 +137,5 @@ function playTyping(kind,volume=.5,env=globalThis){
  const out=context.createGain();out.gain.value=Math.min(1,volume);out.connect(context.destination);
  make(context,out,context.currentTime+.01);return true;
 }
-return {createDetector,play,unlock,playTyping,TYPING_SOUNDS:Object.keys(TYPING_SOUNDS),validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
+return {getAudioContext,createDetector,play,unlock,playTyping,TYPING_SOUNDS:Object.keys(TYPING_SOUNDS),validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
 });

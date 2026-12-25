@@ -6,7 +6,7 @@ const source=fs.readFileSync('web/app.js','utf8'),html=fs.readFileSync('web/inde
 const fn=name=>source.match(new RegExp(`function ${name}\\([^]*?\\n\\}`))[0];
 function harness(speed,{cue=100,playhead=cue,data}={}){
  const notices=[];
- const ctx={Math,Number,Infinity,playbackSpeed:speed,cueTime:cue,playheadTime:playhead,playbackQueue:[],playbackIndex:-1,playbackRunning:true,start:0,span:60,selected:null,
+ const ctx={soundSettings:{musicReplay:false},Math,Number,Infinity,playbackSpeed:speed,cueTime:cue,playheadTime:playhead,playbackQueue:[],playbackIndex:-1,playbackRunning:true,start:0,span:60,selected:null,
   data:data||[[1,40],[1,80],[1,100],[1,120],[1,160]],visibleTrackKeys:()=>({has:()=>true}),trackKey:()=>'k',trackKind:()=>'channel',
   timeline(){},read(){},updatePlaybackMarkers(){},moveTimedPlaybackTimeline:()=>true,pausePlayback(){ctx.playbackRunning=false},
   $:()=>({hidden:true,set textContent(t){notices.push(t)}})};

@@ -425,10 +425,11 @@ function sanitizeTypingSounds(value){
 let typingSounds=sanitizeTypingSounds(null);
 try{typingSounds=sanitizeTypingSounds(JSON.parse(localStorage.getItem(TYPING_SOUNDS_STORAGE)||'null'));}catch{}
 // Settings → Sounds: one switch for every sound, and what plays when a message arrives.
-const SOUND_SETTINGS_STORAGE='farscape.sounds.v1',MESSAGE_SOUND_CHOICES=['default','ping','double','bell'];
+const SOUND_SETTINGS_STORAGE='farscape.sounds.v1',MESSAGE_SOUND_CHOICES=['default','ping','double','bell','musical','night','lofi','pulse'];
 function sanitizeSoundSettings(value){
   const saved=value && typeof value==='object'?value:{},volume=Number(saved.volume);
   return {enabled:saved.enabled!==false,messages:saved.messages!==false,skipMuted:saved.skipMuted!==false,
+    ...(saved.musicReplay===true?{musicReplay:true}:{}),
     defaultSound:MESSAGE_SOUND_CHOICES.includes(saved.defaultSound)?saved.defaultSound:'default',
     volume:Number.isFinite(volume)?Math.min(100,Math.max(0,Math.round(volume))):100};
 }
@@ -1917,7 +1918,18 @@ function syncPlaybackDirection() {
 function playbackEndNotice(direction=playbackDirection()) {
   pausePlayback();$('timelineNotice').textContent=direction<0?'Playback reached the first visible message.':'Playback reached the last visible message.';$('timelineNotice').hidden=false;
 }
+function playTimelineNote(message) {
+  if(!soundSettings.musicReplay || !['musical','night','lofi','pulse'].includes(soundSettings.defaultSound))return;
+  const id=message[0],kind=trackKind(id);
+  const stable=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id);
+  if(!stable || isOutgoingMessage(message))return;
+  const key=kind==='channel'?stable:kind+':'+stable;
+  if(!messageSoundWanted(key,{channels:[{id,preferenceId:stable}]}))return;
+  const mode=conversationRecords.get(key)?.mode || channelSoundModes[key] || (channelSoundKeys[key]?'custom':'default');
+  window.MessageMusic?.play(soundSettings,key,[message],{mode,replay:true});
+}
 function showPlaybackMessage(message) {
+  if(playbackRunning)playTimelineNote(message);
   playheadTime=message[1];selected=message;
   start=message[1]-span/2;
   timeline();read([message],message);updatePlaybackMarkers();
@@ -1954,7 +1966,7 @@ function tickTimedPlayback(now=performance.now()) {
   if(ended) playheadTime=last[1];
   start=playheadTime-span/2;
   if(latestMessage || !moveTimedPlaybackTimeline()) timeline();
-  if(latestMessage){selected=latestMessage;read([latestMessage],latestMessage);}
+  if(latestMessage){playTimelineNote(latestMessage);selected=latestMessage;read([latestMessage],latestMessage);}
   updatePlaybackMarkers();
   if(ended) playbackEndNotice(reverse?-1:1);
 }
@@ -3623,6 +3635,10 @@ $('channelSettingsTest').onclick=async()=>{
     const selected=$('channelSettingsAudio').files[0],mode=$('channelSettingsSoundMode').value;
     if(selected)window.ChannelAudio.validateSound(target.key,selected);
     if(mode==='silent')throw Error('This channel is set to silent.');
+    if(window.MessageMusic?.play(soundSettings,target.key,[[0,0,'Mesh']],{mode,preview:true})){
+      $('channelSettingsStatus').textContent='Sound playback started.';
+      return;
+    }
     const sound=(window.ChannelAudio.builtInSound(mode)?messageSoundFor(mode):null)||(selected||(!channelSoundRemovePending && target.record?.blob));
     if(!sound)throw Error('Choose a sound file first.');
     if(channelSettingsTarget!==target)return;
@@ -3667,7 +3683,8 @@ function processChannelNotifications(state){
     Promise.resolve().then(()=>readConversationRecord(key)).catch(()=>conversationRecords.get(key)||{
       mode:window.ChannelAudio.soundMode(channelSoundModes[key],!!channelSoundKeys[key]),blob:null
     }).then(record=>{
-      if(record.mode==='silent')return;
+      if(record.mode==='silent'||!messageSoundWanted(key,state))return;
+      if(window.MessageMusic?.play(soundSettings,key,arrived.messages.get(key),{mode:record.mode}))return;
       const blob=record.mode==='custom'?record.blob:messageSoundFor(record.mode);
       if(blob)return window.ChannelAudio.play(blob,window,2000,soundSettings.volume/100);
       throw Error('The saved sound is unavailable.');
@@ -4203,6 +4220,15 @@ $('typingSoundVolume').oninput=()=>setTypingSounds({volume:$('typingSoundVolume'
 function setSoundSettings(change){
   soundSettings=sanitizeSoundSettings({...soundSettings,...change});
   try{localStorage.setItem(SOUND_SETTINGS_STORAGE,JSON.stringify(soundSettings));}catch{}
+  if(window.MessageMusic){
+    const music=['musical','night','lofi','pulse'].includes(soundSettings.defaultSound);
+    $('musicOptions').hidden=$('musicStop').hidden=!music;
+    $('musicReplay').checked=!!soundSettings.musicReplay;
+    $('musicHelp').textContent=soundSettings.defaultSound==='musical'
+      ? 'Each sender has a note. Conversations vary the tone, and direct messages play an octave higher.'
+      : 'Messages add notes and build up the backing music. It fades after a minute of quiet. Preview lasts eight seconds. On plain LAN HTTP you’ll hear notes only.';
+    window.MessageMusic.configure(soundSettings);
+  }
   $('soundsEnabled').checked=soundSettings.enabled;$('messageSoundsEnabled').checked=soundSettings.messages;
   $('messageSoundsSkipMuted').checked=soundSettings.skipMuted;$('messageSoundDefault').value=soundSettings.defaultSound;
   $('messageSoundVolume').value=String(soundSettings.volume);$('messageSoundVolumeValue').textContent=`${soundSettings.volume}%`;
@@ -4210,6 +4236,10 @@ function setSoundSettings(change){
   for(const fieldset of document.querySelectorAll('.message-sounds,.typing-sounds'))fieldset.disabled=!soundSettings.enabled;
 }
 setSoundSettings({});
+if(window.MessageMusic){
+  $('musicStop').onclick=()=>window.MessageMusic.stop();
+  $('musicReplay').onchange=()=>setSoundSettings({musicReplay:$('musicReplay').checked});
+}
 $('soundsEnabled').onchange=()=>setSoundSettings({enabled:$('soundsEnabled').checked});
 $('messageSoundsEnabled').onchange=()=>setSoundSettings({messages:$('messageSoundsEnabled').checked});
 $('messageSoundsSkipMuted').onchange=()=>setSoundSettings({skipMuted:$('messageSoundsSkipMuted').checked});
@@ -4218,6 +4248,13 @@ $('messageSoundVolume').oninput=()=>setSoundSettings({volume:$('messageSoundVolu
 $('messageSoundTest').onclick=()=>{
   if(!(soundSettings.volume>0)){$('messageSoundStatus').textContent='The volume is at 0%.';return;}
   $('messageSoundStatus').textContent='';
+  if(window.MessageMusic && ['musical','night','lofi','pulse'].includes(soundSettings.defaultSound)){
+    window.ChannelAudio.unlock().then(ready=>{
+      if(!ready || !window.MessageMusic.play(soundSettings,'preview',[[0,0,'Mesh']],{preview:true}))
+        $('messageSoundStatus').textContent='Unable to start audio. Try again.';
+    }).catch(()=>{$('messageSoundStatus').textContent='Unable to start audio.';});
+    return;
+  }
   window.ChannelAudio.play(messageSoundFor('default'),window,2000,soundSettings.volume/100)
     .catch(error=>{$('messageSoundStatus').textContent=`Unable to play the sound: ${error.message||error}`;});
 };
@@ -6437,7 +6474,7 @@ function sanitizeTrackLayoutEmojis(value){
 }
 // A conversation's emoji and sound: {emoji, mode, sound:{type,data}} with the custom sound file in base64. Only
 // conversations that differ from the default are kept; a custom sound without its file falls back to the default.
-const PROFILE_SOUND_MODES=['default','ping','double','bell','custom','silent'];
+const PROFILE_SOUND_MODES=['default','ping','double','bell','pluck','flute','glass','custom','silent'];
 function sanitizeProfileConversations(value){
   const conversations={};
   if(!value || typeof value!=='object' || Array.isArray(value))return conversations;

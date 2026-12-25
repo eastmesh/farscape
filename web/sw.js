@@ -6,12 +6,12 @@
 'use strict';
 const CACHE='farscape-shell-v2';
 // The page and what it loads, kept at install so the app opens even if it has only been opened once.
-const SHELL=['/','/compat.js','/color-picker.js','/channel-audio.js','/notifications.js','/app.js','/repeater-admin.js','/button-shortcuts.js',
+const SHELL=['/','/compat.js','/color-picker.js','/channel-audio.js','/message-music.js','/notifications.js','/app.js','/repeater-admin.js','/button-shortcuts.js',
   '/global-search.js','/address-book.js','/custom-themes.css','/manifest.webmanifest','/assets/farscape-app-192.png','/assets/farscape-app-512.png',
   '/assets/farscape-icon-black.png','/assets/farscape-icon-white.png','/assets/farscape-wordmark.png'];
 
 // Reader pages contain messages and depend on the query string. Only cache static files.
-const STATIC_PATHS=new Set([...SHELL,'/fonts/Lora-Variable.ttf','/fonts/Ubuntu-Light.ttf']);
+const STATIC_PATHS=new Set([...SHELL,'/walzer/index.js','/walzer/tail.worker.js','/walzer/engine/worklet.js','/walzer/engine/music-engine.wasm','/fonts/Lora-Variable.ttf','/fonts/Ubuntu-Light.ttf']);
 
 self.addEventListener('install',event=>{
   // One file failing to load leaves the rest kept.
