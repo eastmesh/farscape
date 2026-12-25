@@ -1,0 +1,90 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {IDBFactory}=require('fake-indexeddb');
+const {webcrypto}=require('node:crypto');
+const {createState,exportPreset,importPreset}=require('./mixer-state');
+const {createClock,normalizeGrid}=require('./mixer-clock');
+
+function fixture(){
+  const data=new Map(),tracks=new Map();
+  const env={crypto:webcrypto,indexedDB:new IDBFactory(),
+    MixerClock:{...createClock(),normalizeGrid},
+    localStorage:{getItem:key=>data.get(key),setItem:(k,v)=>data.set(k,v)},
+    MixerRouter:{setBacking:v=>env.backing=v,setTrack:(key,patch)=>tracks.set(key,patch),
+      setLiveDuringReplay:v=>env.allowLive=v}};
+  return {env,data,tracks,state:createState(env)};
+}
+test('scope persists per-radio values but never solo, executable text or armed state',()=>{
+  const {state,env,data,tracks}=fixture();
+  state.scope('A');
+  state.setTrack('__proto__',{level:28,solo:true,mute:true,source:'secret',armed:true});
+  state.configure({grid:'1/8',bpm:120,allowLive:false,backingLevel:30});
+  assert.equal(tracks.get('__proto__').solo,true);
+  assert.equal(env.MixerClock.status().grid,'1/8');
+  assert.equal(env.allowLive,false);
+  assert.equal(env.backing,30);
+  assert.doesNotMatch([...data.values()].join(''),/secret|armed/);
+  state.scope('B');
+  assert.equal(state.track('__proto__').level,100);
+  state.scope('A');
+  assert.equal(state.track('__proto__').level,28);
+  assert.equal(state.track('__proto__').solo,false);
+  assert.equal(state.track('__proto__').mute,true);
+  state.scope(null);
+  assert.equal(state.settings().grid,'immediate');
+});
+test('blocked preference storage keeps controls operational and warns',()=>{
+  const {state,env}=fixture();
+  env.localStorage.setItem=()=>{throw Error('quota');};
+  state.configure({backingLevel:10});
+  assert.equal(state.settings().backingLevel,10);
+  assert.match(state.storageWarning(),/temporary/);
+});
+test('metadata effects are opt in, stable, finite and bounded; no text escapes',()=>{
+  const {state}=fixture();
+  const message=[1,2,'Alex','test'.repeat(100)];
+  assert.deepEqual(state.mapMessage('a',message),{pitch:0,duration:1});
+  state.setTrack('a',{pitchBySender:true,durationByLength:true});
+  const mapped=state.mapMessage('a',message);
+  assert.deepEqual(mapped,state.mapMessage('a',message));
+  assert.equal(mapped.duration,1.8);
+  assert.ok(mapped.pitch>=-5 && mapped.pitch<=6);
+  assert.deepEqual(state.mapMessage('a',null),{pitch:0,duration:1});
+});
+const sample={kind:'track',name:'Test',source:'/* preserve whitespace */\n  throw new Error("Never evaluate me")\n'};
+test('presets round-trip inert source and reject bad sizes, schemas and unsafe fields',()=>{
+  assert.equal(importPreset(exportPreset(sample)).source,sample.source);
+  assert.equal(importPreset(sample.source,'backing','js').source,sample.source);
+  const imported=importPreset(JSON.stringify({...sample,schemaVersion:1,armed:true,id:'bad',url:'x'}));
+  assert.deepEqual(Object.keys(imported),['name','kind','source','runtime']);
+  assert.throws(()=>importPreset('malformed'),/Invalid/);
+  assert.throws(()=>importPreset('{}'),/Unsupported/);
+  assert.throws(()=>importPreset('x'.repeat(262145)),/256/);
+  assert.throws(()=>importPreset('🍏'.repeat(16385),'track','js'),/64/);
+});
+test('preset operations are atomic across revisions, import collisions and radio switches',async()=>{
+  const {state,env}=fixture();
+  state.scope('A');
+  const first=await state.save(sample);
+  const copy=await state.duplicate(first.id,'Second');
+  assert.notEqual(copy.id,first.id);
+  const renamed=await state.rename(first.id,'Renamed');
+  assert.equal(renamed.revision,2);
+  await assert.rejects(state.save({...first,source:'stale'}),/changed/);
+  await assert.rejects(state.save({...renamed,source:''}),/Enter/);
+  await state.remove(copy.id);
+  assert.deepEqual(await state.list(),[renamed]);
+  await state.saveDraft('abc',sample.source);
+  await state.saveDraft(null,'backing');
+  const old=state.draft('abc');
+  state.scope('B');
+  await assert.rejects(old,/radio changed/);
+  assert.equal(await state.draft('abc'),'');
+  assert.deepEqual(await state.list(),[]);
+  const next=createState(env);
+  next.scope('A');
+  assert.equal(await next.draft(null),'backing');
+  assert.equal(await next.draft('abc'),sample.source);
+  await next.saveDraft('abc','');
+  assert.equal(await next.draft('abc'),'');
+});
