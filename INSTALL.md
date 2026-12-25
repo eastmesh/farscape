@@ -83,6 +83,12 @@ In the browser, open **Settings → Connection** and choose USB serial, Bluetoot
 
 The web UI has **no login**, even over HTTPS. Any device that can reach it can read conversations, send through the companion, and alter radio configuration. Use a trusted network only; do not port-forward or expose it to the public internet.
 
+## Optional Strudel audio
+
+The main web client loads [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) from https://cdn.jsdelivr.net when you load a program. The browser checks the script's integrity. Optional sample maps use https://raw.githubusercontent.com. These services see the browser's network requests. Radio operation, built-in notes and bundled presets work without them. No Node.js installation or radio configuration is needed.
+
+If a reverse proxy applies a security policy, check whether it blocks the sandboxed frame, script or audio worklets. Keep the radio service private. Use a current browser and only run trusted JavaScript. See the [Strudel guide](docs/strudel.md).
+
 ## Run from source
 
 For development, install Rust and the OS dependencies, then use `cargo run --locked`. The source installer `scripts/install.sh` is for development/source installations and builds locally; end users should use the release installer above.

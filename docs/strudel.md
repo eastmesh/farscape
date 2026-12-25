@@ -1,0 +1,52 @@
+# Play Strudel patterns in Farscape
+
+Use this guide with Farscape 0.13.0 or later in the main web client. Start with your volume low. If you hear an unwanted loop, open **Settings → Sounds** and clear **Play sounds**. That stops the players in this tab. Check other open tabs if you still hear music.
+
+## Choose what starts the sound
+
+| What you want | Where to go | What ends it |
+| --- | --- | --- |
+| One built-in note per arrival | Settings → Sounds → Musical notes | Each note ends on its own |
+| A programmable instrument for one conversation | Track palette → Strudel track instrument | Each trigger schedules one cycle, then waits |
+| A continuous pattern you start yourself | Settings → Sounds → Strudel backing loop | Stop in that editor |
+| A preset that builds with traffic | Choose an ambient preset and enable Loop ambient backing after messages | A minute of quiet, or Stop music |
+
+Strudel and the bundled Walzer accompaniment can play together. Leave the ambient option off while trying Strudel so you can hear one part at a time.
+
+## Try a track first
+
+1. In **Settings → Sounds**, enable **Play sounds** and **Play a sound when a message arrives**. Set Volume above zero. Choose **Musical notes** as the default if you want to use timeline replay.
+2. On the timeline, open the palette for one conversation. Set **Sound mode** to **Default**, Pluck, Flute or Glass. If you changed the mode, save it and reopen the palette. Silent, custom files and classic sound overrides take precedence over Strudel.
+3. Expand **Strudel track instrument**. Paste the following single-note test. It uses a synthesizer, so leave the sample maps unchecked.
+
+```js
+note("60").s("sine").gain(0.1).release(0.05)
+```
+
+4. Click **Load code**. When the runtime is ready, click **Enable track and preview** inside the player. Expect one short sound and an **Enabled** status. Close the palette.
+5. Wait for a new incoming message on that track. The first arrival plays the same cycle as the preview. Each later arrival advances one cycle. A pattern that repeats every cycle will sound identical each time. Use a multi-cycle pattern for variation.
+
+For historical messages, enable **Play musical notes during timeline playback** in Sounds and play across an incoming message. Replay advances the same instrument. Muted or hidden tracks normally stay quiet. A message sent by you does not trigger a note.
+
+## Try a backing loop
+
+Open **Settings → Sounds → Strudel backing loop**. Paste trusted code and click **Load code**, then **Play loop**. The same test above now repeats even without traffic. Click **Stop** after a few seconds. The timeline transport controls recorded messages and does not stop this loop.
+
+Each editor has its own player. They do not share a beat clock. To change a running program, edit the text and load it again. Loading replaces the current player. Use **Stop all Strudel** in Sounds to remove all Strudel players in this tab. **Stop music** also pauses automatic musical alerts. **Resume music** allows alerts again, but you must load the Strudel programs again.
+
+## Move code between Farscape and strudel.cc
+
+Copy plain JavaScript between the editor and [strudel.cc](https://strudel.cc/). Save a copy in a text file before reloading. Editing a draft does not change playback until you load it. Drafts and active players are local to this tab and excluded from profiles and layout sync.
+
+The player uses [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0). A backing loop uses the Strudel scheduler. A track queries up to 32 event starts from one cycle per trigger, with at most eight triggers per delivery batch. Cycles slower than two seconds are compressed. Releases and effects can last longer, and separate arrivals can overlap. A trigger carries no sender, message text or radio identifier.
+
+The website may offer newer functions, visual tools, MIDI devices and sample libraries unavailable here. For common drum and piano sounds, check **Load common Strudel sample maps from GitHub** before loading the code. Remote sample hosts outside the player's allowed origins may be blocked.
+
+## If you hear nothing
+
+- **No playback button** — Check internet access to jsDelivr. Retry without sample maps. See the [network requirements](../INSTALL.md#optional-strudel-audio).
+- **Preview works but arrivals are silent** — Check the saved sound mode, the track's mute and visibility, and whether music is paused. Test with a new incoming message.
+- **A pattern works online but fails here** — Try the single-note test, then add your functions and samples one at a time. Check the error beside the editor.
+- **No internet** — Use Musical notes or a bundled ambient preset. The radio does not require the Strudel service.
+
+Only run code you trust. The browser isolates the player from Farscape's page, but a program can use processor time, produce loud sounds and make network requests. Review code before running it.
