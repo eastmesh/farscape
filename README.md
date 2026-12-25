@@ -33,6 +33,12 @@ Theme style and colour scheme are chosen separately. This is **Capsule** with **
   <img src="docs/screenshots/kindle.png" alt="The black-and-white e-reader timeline at /eink" width="380">
 </p>
 
+## Message retention
+
+**Upgrading to the 14-day history build permanently removes older messages.** Back up the host data directory before starting that build if you need an archive. The host uses local receipt or send time, independent of a sender’s clock. Every conversation can contain more than 250 messages. Search and the timeline cover the same rolling 14 days.
+
+Farscape checks memory every minute and removes expired records from all local radio history logs at startup and hourly. Offline hosts catch up on restart. Favourites do not exempt a message. This cleanup does not erase backups, exported files or messages on another device.
+
 ## Features
 
 - **Timeline** opens by default and shows a track for each conversation with messages. Search tracks by name, drag to pan, reorder tracks, choose track colours, and hide tracks or temporarily show hidden ones. Channel messages are coloured by sender name.

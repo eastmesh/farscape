@@ -3654,7 +3654,7 @@ function finishRemoval(ok){
 $('removeConfirmGo').onclick=()=>finishRemoval(true);
 $('removeConfirmCancel').onclick=()=>finishRemoval(false);
 $('removeConfirmDialog').addEventListener('close',()=>finishRemoval(false));
-// How many of a conversation's messages the page holds (the newest 250 at most), to say what deleting removes.
+// How many of a conversation's messages the page holds (the last 14 days), to say what deleting removes.
 function conversationMessageCount(kind,id){
   const list=kind==='channel'?(lastState?.channels||[]).find(c=>c.id===id)?.messages:contacts.get(id)?.messages;
   return list?.length||0;

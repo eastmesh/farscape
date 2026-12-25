@@ -188,10 +188,34 @@ pub struct Store {
 
 pub type History = HashMap<ChatKey, Vec<Message>>;
 
+/// Age is measured from the host's receive/send time, never the remote radio clock.
+pub const HISTORY_SECONDS: u64 = 14 * 24 * 60 * 60;
+
+pub fn expire_logs(dir: &Path, mut active: Option<&mut Store>, cutoff: u64) -> std::io::Result<()> {
+    let mut error = None;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else { continue };
+        let Some(id) = name.strip_prefix("history-").and_then(|s| s.strip_suffix(".log")) else { continue };
+        if id.len() != 16 || !id.bytes().all(|b| b.is_ascii_hexdigit()) || !entry.file_type()?.is_file() { continue; }
+        let result = if let Some(store) = active.as_deref_mut().filter(|s| s.path == path) {
+            store.expire(cutoff)
+        } else {
+            Store { path, file: None, names: HashMap::new() }.expire(cutoff)
+        };
+        if let Err(e) = result { error = Some(e); }
+    }
+    error.map_or(Ok(()), Err)
+}
+
 impl Store {
     /// Open (creating if needed) the history for the radio with the given public key.
     pub fn open(pubkey: &[u8; 32]) -> (Store, History, u64) {
-        Self::open_path(crate::util::data_dir().join(format!("history-{}.log", hex(&pubkey[..8]))))
+        let (store, mut history, next) = Self::open_path(crate::util::data_dir().join(format!("history-{}.log", hex(&pubkey[..8]))));
+        let cutoff = crate::util::now().saturating_sub(HISTORY_SECONDS);
+        for messages in history.values_mut() { messages.retain(|m| m.recv >= cutoff); }
+        (store, history, next)
     }
 
     fn open_path(path: PathBuf) -> (Store, History, u64) {
@@ -206,6 +230,7 @@ impl Store {
                 let line = String::from_utf8_lossy(&line);
                 let p: Vec<&str> = line.split('\t').collect();
                 match p.first().copied() {
+                    Some("H") if p.len() == 2 => max_id = max_id.max(p[1].parse::<u64>().unwrap_or(0)),
                     Some("M") if p.len() >= 10 => {
                         let (Some(key), Ok(id)) = (parse_key(p[2]), p[1].parse::<u64>()) else { continue };
                         let m = Message {
@@ -333,6 +358,37 @@ impl Store {
         }
     }
 
+    fn expire(&mut self, cutoff: u64) -> std::io::Result<()> {
+        let data = std::fs::read(&self.path)?;
+        let mut expired = std::collections::HashSet::new();
+        let mut highest = 0u64;
+        for line in data.split(|&b| b == b'\n') {
+            let mut fields = line.split(|&b| b == b'\t');
+            if fields.next() != Some(&b"M"[..]) { continue; }
+            let Some(id) = fields.next().and_then(|s| std::str::from_utf8(s).ok()?.parse::<u64>().ok()) else { continue };
+            highest = highest.max(id);
+            let recv = fields.nth(3).and_then(|s| std::str::from_utf8(s).ok()?.parse::<u64>().ok());
+            if recv.is_some_and(|t| t < cutoff) { expired.insert(id); }
+        }
+        if expired.is_empty() { return Ok(()); }
+        let mut kept = Vec::new();
+        for line in data.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+            let mut fields = line.split(|&b| b == b'\t');
+            let tag = fields.next();
+            let id = fields.next().and_then(|s| std::str::from_utf8(s).ok()?.parse::<u64>().ok());
+            if tag == Some(&b"H"[..]) {
+                highest = highest.max(id.unwrap_or(0));
+                continue;
+            }
+            if matches!(tag, Some(b"M" | b"S" | b"R" | b"D")) && id.is_some_and(|n| expired.contains(&n)) { continue; }
+            kept.extend_from_slice(line);
+            kept.push(b'\n');
+        }
+        // Preserve the ID sequence even if the last message expired.
+        writeln!(kept, "H\t{highest}")?;
+        self.replace_log(&kept)
+    }
+
     fn rewrite_without(&mut self, gone: &str) -> std::io::Result<()> {
         let data = std::fs::read(&self.path)?;
         let mut ids = std::collections::HashSet::new();
@@ -348,6 +404,10 @@ impl Store {
             };
             if !drop { kept.extend_from_slice(line); kept.push(b'\n'); }
         }
+        self.replace_log(&kept)
+    }
+
+    fn replace_log(&mut self, kept: &[u8]) -> std::io::Result<()> {
         let temp = self.path.with_extension("tmp");
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(true);
@@ -407,6 +467,33 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retention_cleans_all_radio_logs_and_keeps_boundary_and_next_id() {
+        let dir = std::env::temp_dir().join(format!("farscape-retention-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = ChatKey::Channel([7; 16]);
+        let a = dir.join("history-aaaaaaaaaaaaaaaa.log");
+        let b = dir.join("history-bbbbbbbbbbbbbbbb.log");
+        let row = |id, recv, text: &str| format!("M\t{id}\t{}\t0\t1\t{recv}\ts\t0\tA\t{text}\n", key_str(&key));
+        let raw = format!("{}{}S\t2\tf\nR\t2\t00\t1\nD\t2\n", row(1, 100, "boundary"), row(2, 99, "expired"));
+        for path in [&a, &b] { std::fs::write(path, &raw).unwrap(); }
+        let (mut st, _, _) = Store::open_path(a.clone());
+        expire_logs(&dir, Some(&mut st), 100).unwrap();
+        st.write(row(3, 101, "after"));
+        drop(st);
+        for path in [&a, &b] {
+            let kept = std::fs::read_to_string(path).unwrap();
+            assert!(kept.contains("boundary"));
+            assert!(!kept.contains("expired"));
+            for tag in ["S", "R", "D"] { assert!(!kept.contains(&format!("{tag}\t2"))); }
+        }
+        assert_eq!(Store::open_path(a.clone()).1[&key].len(), 2);
+        expire_logs(&dir, None, 102).unwrap();
+        assert_eq!(Store::open_path(b.clone()).2, 3);
+        assert_eq!(Store::open_path(a).2, 4);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn history_records_survive_reload() {
         let path = std::env::temp_dir().join(format!("mc-store-test-{}.log", std::process::id()));

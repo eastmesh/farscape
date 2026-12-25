@@ -279,9 +279,6 @@ fn login_slot(app: &App, pk: &[u8; 32]) -> Option<String> {
     app.me.as_ref().map(|me| format!("{}:{}", crate::util::hex(&me.pubkey), crate::util::hex(pk)))
 }
 
-/// How many of a conversation's newest messages the page is sent.
-const STATE_MESSAGES: usize = 250;
-
 /// What /api/state keeps between polls. Every open page asks every 1.5 s, and nearly all of the answer is message
 /// history that has not changed, so each conversation's messages are kept as JSON text and made again only when they
 /// change.
@@ -344,7 +341,7 @@ impl StateCache {
     /// Returns a hash of the text, which is kept in `messages`.
     fn messages(&mut self, app: &App, key: ChatKey, id: usize) -> u64 {
         let chat = app.chats.get(&key);
-        let newest = || chat.into_iter().flat_map(|c| c.msgs.iter().rev().filter(|m| !app.is_blocked(&key, m)).take(STATE_MESSAGES));
+        let newest = || chat.into_iter().flat_map(|c| c.msgs.iter().rev().filter(|m| !app.is_blocked(&key, m)));
         let entry = self.messages.entry(key).or_default();
         let current = entry.id == id && !entry.json.is_empty() && entry.shown.len() == newest().count()
             && newest().zip(&entry.shown).all(|(m, &(i, s))| m.id == i && m.status == s);
@@ -848,7 +845,16 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
     let mut watches_saved=std::time::Instant::now();
     let mut asset_tags = HashMap::<usize, String>::new();
     let mut state_cache = StateCache::default();
+    let mut next_cleanup = std::time::Instant::now();
+    let mut next_disk = next_cleanup;
     loop {
+        let now = std::time::Instant::now();
+        if now >= next_cleanup {
+            let disk = now >= next_disk;
+            app.expire_history(crate::util::now().saturating_sub(crate::store::HISTORY_SECONDS), disk);
+            next_cleanup = now + Duration::from_secs(60);
+            if disk { next_disk = now + Duration::from_secs(3600); }
+        }
         app.tick();
         if ids.len() != saved_ids {
             match crate::store::save_conversation_ids(&ids) { Ok(()) => saved_ids = ids.len(), Err(e) => { app.note(format!("Could not save conversation numbers: {e}")); saved_ids = ids.len(); } }
@@ -1567,7 +1573,7 @@ mod tests {
             let k = ChatKey::Channel(ch.secret);
             let next = ids.len(); let id = *ids.entry(k).or_insert(next);
             let chat = app.chats.get(&k);
-            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id, m)).collect();
+            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev()).map(|m| web_message(id, m)).collect();
             json!({"id":id,"slot":ch.idx,"preferenceId":seed.map(|seed|channel_preference_id(seed,&ch.secret)),"name":app.chat_title(&k),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"region":app.channel_region(&ch.secret),"messages":messages})
         }).collect();
         let mut contacts: Vec<_> = app.contacts.iter().filter_map(|c| {
@@ -1575,7 +1581,7 @@ mod tests {
             let key = ChatKey::Contact(c.pubkey);
             let next = ids.len(); let id = *ids.entry(key).or_insert(next);
             let chat = app.chats.get(&key);
-            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id,m)).collect();
+            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev()).map(|m| web_message(id,m)).collect();
             let remote = app.remotes.get(&c.pubkey);
             Some(json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&c.pubkey)),"kind":kind,"name":app.chat_title(&key),"favourite":c.is_favourite(),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())}))
         }).collect();
@@ -1583,7 +1589,7 @@ mod tests {
             let key = ChatKey::Contact(pk);
             let next = ids.len(); let id = *ids.entry(key).or_insert(next);
             let chat = app.chats.get(&key);
-            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev().take(250)).map(|m| web_message(id,m)).collect();
+            let messages: Vec<_> = chat.into_iter().flat_map(|c| c.msgs.iter().rev()).map(|m| web_message(id,m)).collect();
             json!({"id":id,"preferenceId":seed.map(|seed|contact_preference_id(seed,&pk)),"kind":history_kind(app, &pk),"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"messages":messages,"joined":false,"busy":null,"login_error":null,"onRadio":false})
         }));
         let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
@@ -1608,12 +1614,17 @@ mod tests {
             assert_eq!(body, reference_state(app, &mut fresh_ids, Some(&seed), Some("session"), None, false), "{what}");
             cache.messages.get(&ChatKey::Contact(ann)).map(|m| m.json.as_ptr())
         };
+        let full: Value = serde_json::from_str(&state_body(&app, &mut HashMap::new(), &mut StateCache::default(), None, None, None, false)).unwrap();
+        assert_eq!(full["channels"][0]["messages"].as_array().unwrap().len(), 300);
         let kept = check(&app, "first poll");
         assert_eq!(check(&app, "unchanged"), kept, "an unchanged conversation reuses its JSON");
         app.chats.get_mut(&ChatKey::Channel(public)).unwrap().msgs[290].status = Status::Delivered(1200);
         check(&app, "a status change among the newest messages");
         app.chats.get_mut(&ChatKey::Channel(public)).unwrap().msgs[3].status = Status::Failed;
-        check(&app, "a status change in a message too old to be sent");
+        check(&app, "a status change beyond the former 250-message limit");
+        app.expire_history(1004, false);
+        assert_eq!(app.chats[&ChatKey::Channel(public)].msgs.len(), 297);
+        check(&app, "expiry without a new arrival");
         app.chats.get_mut(&ChatKey::Contact(ann)).unwrap().msgs.push(message(311, true));
         assert_ne!(check(&app, "a new message"), kept);
         app.chats.get_mut(&ChatKey::Contact(ann)).unwrap().msgs.retain(|m| m.id != 305);

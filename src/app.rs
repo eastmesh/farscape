@@ -523,6 +523,22 @@ impl App {
     }
 
     /// Called regularly: handle what the radio sent, timers and retries, and send the next request.
+    pub fn expire_history(&mut self, cutoff: u64, disk: bool) {
+        for chat in self.chats.values_mut() {
+            let mut unread = chat.unread;
+            for message in chat.msgs.iter().rev().filter(|m| !m.out).take(chat.unread as usize) {
+                if message.recv < cutoff { unread -= 1; }
+            }
+            chat.unread = unread;
+            chat.msgs.retain(|m| m.recv >= cutoff);
+        }
+        if disk {
+            if let Err(e) = crate::store::expire_logs(&crate::util::data_dir(), self.store.as_mut(), cutoff) {
+                self.note(format!("History cleanup failed, will retry: {e}"));
+            }
+        }
+    }
+
     pub fn tick(&mut self) {
         self.save_contact_cache();
         for event in self.session.poll() {
