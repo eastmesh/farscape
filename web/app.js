@@ -427,6 +427,7 @@ function sanitizeSoundSettings(value){
     if(Number.isFinite(n))walzer[key]=key==='tempo'?Math.max(50,Math.min(160,Math.round(n))):Math.max(0,Math.min(100,Math.round(n/5)*5));
   }
   return {...(Object.keys(walzer).length?{walzer}:{}),enabled:saved.enabled!==false,messages:saved.messages!==false,skipMuted:saved.skipMuted!==false,
+    ...(saved.musicBacking===true?{musicBacking:true}:{}),
     ...(saved.musicReplay===true?{musicReplay:true}:{}),
     defaultSound:MESSAGE_SOUND_CHOICES.includes(saved.defaultSound)?saved.defaultSound:'default',
     volume:Number.isFinite(volume)?Math.min(100,Math.max(0,Math.round(volume))):100};
@@ -1981,13 +1982,14 @@ function tickTimedPlayback(now=performance.now()) {
   playheadTime=playbackClockTime+(now-playbackClockAt)/1000*Number(playbackSpeed);
   const reverse=playbackDirection()<0;
   let latestMessage=null;
-  if(reverse) while(playbackIndex>=0 && playbackQueue[playbackIndex][1]>=playheadTime) latestMessage=playbackQueue[playbackIndex--];
-  else while(playbackIndex+1<playbackQueue.length && playbackQueue[playbackIndex+1][1]<=playheadTime) latestMessage=playbackQueue[++playbackIndex];
+  const crossed=message=>{latestMessage=message;playTimelineNote(message);};
+  if(reverse) while(playbackIndex>=0 && playbackQueue[playbackIndex][1]>=playheadTime) crossed(playbackQueue[playbackIndex--]);
+  else while(playbackIndex+1<playbackQueue.length && playbackQueue[playbackIndex+1][1]<=playheadTime) crossed(playbackQueue[++playbackIndex]);
   const last=reverse?playbackQueue[0]:playbackQueue.at(-1),ended=last && (reverse?playheadTime<=last[1]:playheadTime>=last[1]);
   if(ended) playheadTime=last[1];
   start=playheadTime-span/2;
   if(latestMessage || !moveTimedPlaybackTimeline()) timeline();
-  if(latestMessage){playTimelineNote(latestMessage);selected=latestMessage;read([latestMessage],latestMessage);}
+  if(latestMessage){selected=latestMessage;read([latestMessage],latestMessage);}
   updatePlaybackMarkers();
   if(ended) playbackEndNotice(reverse?-1:1);
 }
@@ -4319,9 +4321,12 @@ function setSoundSettings(change){
   try{localStorage.setItem(SOUND_SETTINGS_STORAGE,JSON.stringify(soundSettings));}catch{}
   if(window.MessageMusic){
     const music=['musical','night','lofi','pulse'].includes(soundSettings.defaultSound);
-    $('musicOptions').hidden=$('musicStop').hidden=!music;
+    $('musicOptions').hidden=!music;
+    $('musicStop').hidden=!music && !window.MessageMusic.paused;
     $('musicReplay').checked=!!soundSettings.musicReplay;
-    $('walzerSettings').hidden=!music || soundSettings.defaultSound==='musical';
+    $('backingOption').hidden=!music || soundSettings.defaultSound==='musical';
+    $('musicBacking').checked=!!soundSettings.musicBacking;
+    $('walzerSettings').hidden=$('backingOption').hidden || !soundSettings.musicBacking;
     if(!$('walzerSettings').hidden){
       for(const key of WALZER_CONTROLS){
         const input=$('walzer-'+key);
@@ -4331,7 +4336,7 @@ function setSoundSettings(change){
     }
     $('musicHelp').textContent=soundSettings.defaultSound==='musical'
       ? 'Each sender has a note. Conversations vary the tone, and direct messages play an octave higher.'
-      : 'Messages add notes and build up the backing music. It fades after a minute of quiet. Preview lasts eight seconds. Plain HTTP uses buffered playback.';
+      : 'Each message plays a short note on its track. Optional backing loops until a minute after the last message. Backing previews last eight seconds.';
     window.MessageMusic.configure(soundSettings);
   }
   $('soundsEnabled').checked=soundSettings.enabled;$('messageSoundsEnabled').checked=soundSettings.messages;
@@ -4354,7 +4359,14 @@ if(window.MessageMusic){
 }
 setSoundSettings({});
 if(window.MessageMusic){
-  $('musicStop').onclick=()=>window.MessageMusic.stop();
+  $('musicStop').onclick=()=>{
+    const music=window.MessageMusic;
+    music.setPaused(!music.paused);
+    $('musicStop').textContent=music.paused?'Resume music':'Stop music';
+    $('musicStop').hidden=!music.paused && $('musicOptions').hidden;
+    $('messageSoundStatus').textContent=music.paused?'Automatic music paused in this tab until you resume or reload.':'';
+  };
+  $('musicBacking').onchange=()=>setSoundSettings({musicBacking:$('musicBacking').checked});
   $('musicReplay').onchange=()=>setSoundSettings({musicReplay:$('musicReplay').checked});
 }
 $('soundsEnabled').onchange=()=>setSoundSettings({enabled:$('soundsEnabled').checked});

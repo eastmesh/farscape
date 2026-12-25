@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-25
 
+- Musical message alerts now play short track notes. To hear looping accompaniment, enable “Loop ambient backing after messages” in Settings → Sounds. Stop music pauses automatic music until you resume or reload. Timed replay now includes simultaneous messages.
 - Farscape is much faster. Connecting to a radio with many channels, contacts and waiting messages can take a fraction of a second rather than many seconds over a quick link. Pages open sooner because scripts and messages are sent compressed, and an open page now downloads only the conversations that changed.
 - The timeline zooms and pans more smoothly with many busy tracks: only the tracks on screen are drawn, and the rest are drawn as you scroll to them.
 - Kindle, e-ink and lite pages open faster with a long message history.

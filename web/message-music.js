@@ -25,6 +25,12 @@ window.MessageMusic = (() => {
     });
   }
 
+  let paused = false;
+  function setPaused(value) {
+    paused = value;
+    if (paused) stop();
+  }
+
   function stop() {
     clearInterval(timer);
     history.length = 0;
@@ -40,7 +46,7 @@ window.MessageMusic = (() => {
 
   function configure(settings) {
     if (!settings.enabled || !settings.messages || !settings.volume ||
-        (session && session.preset !== settings.defaultSound)) stop();
+        (session && (!settings.musicBacking || session.preset !== settings.defaultSound))) stop();
     else if (mix) mix.gain.setTargetAtTime(settings.volume / 100, mix.context.currentTime, .03);
   }
 
@@ -137,9 +143,11 @@ window.MessageMusic = (() => {
   function play(settings, key, messages, {preview=false, replay=false, mode='default'} = {}) {
     const instrument = ['pluck','flute','glass'].includes(mode);
     if (mode !== 'default' && !instrument) return false;
-    const ambient = Object.prototype.hasOwnProperty.call(tempos,settings.defaultSound);
-    if (!ambient && !instrument && settings.defaultSound !== 'musical') return false;
-    const preset = ambient ? settings.defaultSound : 'musical';
+    const ambientPreset = Object.prototype.hasOwnProperty.call(tempos,settings.defaultSound);
+    if (!ambientPreset && !instrument && settings.defaultSound !== 'musical') return false;
+    // Consume silent events so the caller does not fall back to a chime.
+    if (paused && !preview) return true;
+    const preset = ambientPreset && settings.musicBacking === true ? settings.defaultSound : 'musical';
     const ctx = window.ChannelAudio.getAudioContext(window);
     if (ctx?.state !== 'running') return false;
     if (preview || (session && (session.preview || session.preset !== preset))) stop();
@@ -149,7 +157,7 @@ window.MessageMusic = (() => {
       mix.connect(ctx.destination);
     }
     // Limit bursts, including when a poll delivers several conversations together.
-    for (const message of messages.slice(-4)) {
+    for (const message of messages) {
       if (voices >= 8) break;
       const osc = ctx.createOscillator(), env = ctx.createGain(), t = ctx.currentTime;
       const voice = instrument ? mode : ['flute','pluck','glass'][hash(key) % 3];
@@ -185,5 +193,5 @@ window.MessageMusic = (() => {
     tick();
     return true;
   }
-  return {play, configure, stop, tempo:preset=>tempos[preset]};
+  return {play, configure, stop, setPaused, get paused(){return paused;}, tempo:preset=>tempos[preset]};
 })();

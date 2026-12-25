@@ -11,7 +11,7 @@ function fixture(){
     createGain:()=>({context:ctx,connect(){},disconnect(){},gain:{
       setTargetAtTime(){},setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}
     }}),
-    createOscillator:()=>({frequency:{},connect:n=>n,start(){notes.push(this);},stop(){}})
+    createOscillator:()=>({frequency:{},connect:n=>n,start(){notes.push(this);},stop(t){this.end=t;}})
   };
   const window={ChannelAudio:{getAudioContext:()=>ctx}};
   vm.runInNewContext(fs.readFileSync(__dirname+'/message-music.js','utf8'),
@@ -21,7 +21,7 @@ function fixture(){
 // Engines round 2**x differently in the last digit.
 const octaveAbove=(high,low)=>assert.ok(Math.abs(high.frequency.value/low.frequency.value-2)<1e-9);
 test('Browsers without either renderer play bounded sender notes',()=>{
-  const {music,notes,status}=fixture(), settings={defaultSound:'night',volume:40};
+  const {music,notes,status}=fixture(), settings={defaultSound:'night',musicBacking:true,volume:40};
   const burst=Array(12).fill([1,2,'Alex']);
   for(let i=0;i<3;i++)assert.ok(music.play(settings,'a',burst));
   assert.equal(notes.length,8);
@@ -86,5 +86,47 @@ test('worker renders successive quarter-second stereo blocks using the bundled e
       assert.ok(samples.every(Number.isFinite));
       assert.ok(samples.some(n=>Math.abs(n)>.001));
     }
+  }
+});
+test('Stop music consumes arrivals and replay until resumed, allowing explicit previews',()=>{
+  const {music,notes}=fixture(), settings={defaultSound:'night',volume:40,enabled:true,messages:true};
+  const play=options=>music.play(settings,'a',[[1,2,'Alex']],options);
+  play();
+  music.setPaused(true);
+  music.configure(settings);
+  assert.ok(play());
+  assert.ok(play({replay:true}));
+  assert.ok(play({mode:'glass'}));
+  assert.equal(play({mode:'custom'}),false);
+  assert.equal(notes.length,1);
+  play({preview:true});
+  play();
+  assert.equal(notes.length,2);
+  music.setPaused(false);
+  play();
+  assert.equal(notes.length,3);
+});
+test('saved ambient presets play only finite track notes until backing is enabled',()=>{
+  const {music,notes,ctx,status}=fixture();
+  ctx.audioWorklet={}; // A backing session would try to start a timer.
+  for(const defaultSound of ['night','pulse','lofi']){
+    const settings={defaultSound,volume:60};
+    const rows=[[1,2,'Alex']];
+    music.play(settings,'a',rows,{mode:'pluck'});
+    music.play(settings,'b',rows,{mode:'flute',replay:true});
+  }
+  assert.deepEqual(notes.map(n=>n.type),Array(3).fill(['triangle','sine']).flat());
+  assert.ok(notes.every(n=>n.end===1));
+  assert.equal(status.textContent,undefined);
+});
+test('timed replay sounds all tracks crossed together in either direction',()=>{
+  for(const direction of [1,-1]){
+    const played=[],rows=[[1,5],[2,5]];
+    const ctx={playbackRunning:true,playbackSpeed:String(direction),playbackClockTime:5,playbackClockAt:0,
+      playbackDirection:()=>direction,playbackQueue:rows,playbackIndex:direction===1?-1:1,span:10,
+      playTimelineNote:m=>played.push(m[0]),timeline(){},read(){},updatePlaybackMarkers(){},playbackEndNotice(){}};
+    vm.runInNewContext(app.slice(app.indexOf('function tickTimedPlayback('),app.indexOf('function adjustPlaybackSpeed(')),ctx);
+    ctx.tickTimedPlayback(0);
+    assert.deepEqual(played,direction===1?[1,2]:[2,1]);
   }
 });
