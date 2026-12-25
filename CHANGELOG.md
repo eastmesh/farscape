@@ -7,7 +7,7 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
-## 2026-12-25 · 0.11.0
+## 2026-12-25 · 0.11.1
 
 - **Message music** in Settings → Sounds adds sender notes, three ambient Walzer presets and optional notes during timeline playback. Choose instruments per conversation, customise tempo and mix, and save them in your profile. Music works offline and over plain LAN HTTP. The default chime is unchanged.
 - **Catch up** lets you review missed activity. Radio diagnostics are also available.

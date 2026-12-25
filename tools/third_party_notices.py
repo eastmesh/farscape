@@ -143,6 +143,10 @@ def generate():
         out += ["", "-" * 78, title, "-" * 78, "", body]
     if apache:
         out += ["", "-" * 78, "Apache-2.0", "-" * 78, "", apache]
+    walzer = os.path.join(ROOT, "web", "walzer")
+    out += ["", "Walzer (walzerjs 0.2.0) — https://github.com/DominikScholz/walzer",
+            "Browser runtime, worklet and WASM from npm. No sample packs are included.",
+            read(os.path.join(walzer, "LICENSE")), read(os.path.join(walzer, "THIRD_PARTY_NOTICES.txt"))]
     return "\n".join(out) + "\n"
 
 
