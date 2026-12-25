@@ -1,6 +1,4 @@
-"""Optional online browser smoke test. Requires Playwright and Chromium."""
-import base64
-import os
+"""Offline browser smoke test. Requires Playwright and Chromium."""
 import shutil
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -9,13 +7,16 @@ script = Path(__file__).resolve().parents[1] / 'web' / 'strudel.js'
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=shutil.which('chromium'))
     page = browser.new_page()
-    # CI can supply the matching npm dist/index.js. Chromium still verifies its integrity.
-    bundle = os.environ.get('STRUDEL_WEB_BUNDLE')
     source = script.read_text()
-    if bundle:
-        payload = base64.b64encode(Path(bundle).read_bytes()).decode()
-        source = source.replace('https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js',
-                                'data:text/javascript;base64,' + payload)
+    external, loads = [], []
+    def serve(route):
+        if route.request.url == 'http://localhost/vendor/strudel/web-1.4.0.js':
+            loads.append(route.request.url)
+            route.fulfill(path=script.parent / 'vendor/strudel/web-1.4.0.js', content_type='text/javascript')
+        else:
+            external.append(route.request.url[:150])
+            route.abort()
+    page.route('**/*', serve)
     page.on('console', lambda msg: print(msg.text[:160]))
     page.on('requestfailed', lambda request: print(request.url, request.failure))
     page.set_default_timeout(35000)
@@ -25,10 +26,17 @@ with sync_playwright() as playwright:
     page.goto('http://localhost/studio')
     page.add_script_tag(content=source)
     page.evaluate('TrackStudio.configure({volume:50,enabled:true,messages:true});TrackStudio.select("a")')
-    for index in [0, 1]:
+    for preset in page.evaluate('TrackStudio.presets'):
+        print(preset['name'], flush=True)
+        index = int(preset['kind'] == 'backing')
         panel = page.locator('details').nth(index)
-        panel.locator('summary').click()
-        panel.locator('textarea').fill('note("60").s("sine").gain(0.01).release(.05)')
+        if not panel.evaluate('p=>p.open'):
+            panel.locator('summary').click()
+        panel.locator('input').check()
+        panel.locator('select').select_option(preset['id'])
+        assert not panel.locator('input').is_checked()
+        assert panel.locator('textarea').input_value() == preset['source']
+        assert not page.locator('iframe').count()
         panel.locator('button').first.click()
         frame = page.frames[-1]
         frame.locator('button:enabled').wait_for()
@@ -45,7 +53,7 @@ with sync_playwright() as playwright:
         }""")
         frame.locator('button').click()
         frame.wait_for_function('window.peak > 0', polling=40)
-        if index == 0:
+        if preset['id'] == 'builtin:0':
             page.wait_for_timeout(2600)
             frame.evaluate('window.peak=0')
             page.wait_for_timeout(300)
@@ -65,4 +73,5 @@ with sync_playwright() as playwright:
             frame.wait_for_function('window.peak > 0', polling=40)
         panel.locator('button').last.click()
         assert frame.is_detached()
+    assert len(loads) == 1 and not external, (loads, external)
     browser.close()

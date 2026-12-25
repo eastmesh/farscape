@@ -80,7 +80,7 @@
           <div data-mx="frames"></div>
           <p data-mx="error" role="alert"></p>
           <label><input data-mx="samples" type="checkbox"> Load sample maps from GitHub</label>
-          <p>Run only trusted code. The player loads from jsDelivr. Click inside it to start. Editing a draft leaves the current sound unchanged.</p>
+          <p>Run only trusted code. Built-in presets run offline. Click inside it to start. Editing a draft leaves the current sound unchanged.</p>
           <div class="mx-line"><button data-mx="save">Save as…</button><button data-mx="copy">Copy</button><button data-mx="import">Import</button><button data-mx="export">Export</button></div>
           <input hidden type="file" accept=".json,.js,.txt" data-mx="file">
           <div class="mx-line" data-mx="presetTools"><button data-mx="rename">Rename</button><button data-mx="duplicate">Duplicate</button><button data-mx="delete">Delete</button></div>
@@ -216,8 +216,8 @@
         lastGood.set(selected,candidate.get(selected));candidate.delete(selected);
       }
       ui.revert.hidden=!lastGood.has(selected) || lastGood.get(selected)===ui.code.value;
-      options(ui.preset,[['','Open preset…'],...(state.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,p.name])]);
-      ui.presetTools.hidden=!ui.preset.value;
+      options(ui.preset,[['','Open preset…'],...(studio?.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,'Built-in · '+p.name]),...(state.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,p.name])]);
+      ui.presetTools.hidden=!ui.preset.value || ui.preset.value.startsWith('builtin:');
     }
     function update(next){
       if(!alive)return;
@@ -278,7 +278,15 @@
     ui.revert.onclick=()=>{setDraft(lastGood.get(selected));inspector();};
     ui.stopProgram.onclick=()=>studio.stop(key());
     const preset=()=>state.presets?.find(p=>p.id===ui.preset.value);
-    ui.preset.onchange=()=>{if(preset())setDraft(preset().source);inspector();};
+    ui.preset.onchange=()=>{
+      const local=studio?.presets?.find(p=>p.id===ui.preset.value);
+      if(local){
+        sampleFlags.delete(selected);
+        ui.samples.checked=false;
+        setDraft(local.source);
+      }else if(preset())setDraft(preset().source);
+      inspector();
+    };
     ui.save.onclick=()=>{
       const name=root.prompt('Save preset as',ui.name.textContent);
       if(name?.trim())send('savePreset',{name:name.trim(),kind:target()?'track':'backing',source:ui.code.value});

@@ -89,9 +89,9 @@ The web UI has **no login**, even over HTTPS. Any device that can reach it can r
 
 ## Optional Strudel audio
 
-The main web client loads [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) from https://cdn.jsdelivr.net when you load a program. The browser checks the script's integrity. Optional sample maps use https://raw.githubusercontent.com. These services see the browser's network requests. Radio operation, built-in notes and bundled presets work without them. No Node.js installation or radio configuration is needed.
+The main web client loads [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) from the Farscape executable. The player and eight synthesizer presets work on a LAN without internet access. The browser checks the script's integrity. Optional sample maps use https://raw.githubusercontent.com. Remote hosts see requests for online samples. Radio operation, built-in notes and bundled presets work without them. No Node.js installation or radio configuration is needed.
 
-If a reverse proxy applies a security policy, check whether it blocks the sandboxed frame, script or audio worklets. Keep the radio service private. Use a current browser and only run trusted JavaScript. See the [Strudel guide](docs/strudel.md).
+If a reverse proxy applies a security policy, check whether it blocks the sandboxed frame, data URL scripts or audio worklets. Keep the radio service private. Use a current browser and only run trusted JavaScript. See the [Strudel guide](docs/strudel.md).
 
 ## Run from source
 

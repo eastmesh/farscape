@@ -7,6 +7,10 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-25
+
+- Strudel runs locally with four track instruments and four backing loops. Built-in presets work without internet access. Online sample maps remain optional.
+
 ## 2026-12-25 · 0.14.0
 
 - Mixer joins Chat and Timeline with per-track levels, mute and solo, Strudel previews, local presets, optional rhythmic triggers and a global Stop audio button.

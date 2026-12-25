@@ -143,6 +143,10 @@ def generate():
         out += ["", "-" * 78, title, "-" * 78, "", body]
     if apache:
         out += ["", "-" * 78, "Apache-2.0", "-" * 78, "", apache]
+    out += ["", "@strudel/web 1.4.0 — Felix Roos, Alex McLean and contributors (AGPL-3.0-or-later)",
+            "Unmodified npm dist/index.js. Corresponding source and build scripts are available at",
+            "https://codeberg.org/uzu/strudel/src/commit/ef38980b1219891f536a756d5a16a15596c106e8",
+            read(os.path.join(ROOT, "web", "vendor", "strudel", "LICENSE"))]
     walzer = os.path.join(ROOT, "web", "walzer")
     out += ["", "Walzer (walzerjs 0.2.0) — https://github.com/DominikScholz/walzer",
             "Browser runtime, worklet and WASM from npm. No sample packs are included.",

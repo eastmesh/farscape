@@ -98,13 +98,15 @@ The [Mixer and Strudel guide](docs/strudel.md) covers per-radio drafts, presets,
 
 ### Strudel code
 
+In Mixer, choose a track or backing loop, then **Open preset…**. Select a built-in sound, press **Load code** and click the player button. The four instruments advance with incoming messages and the four backing patterns loop continuously. Edit the draft and save a named copy to keep your changes.
+
 [Follow the Strudel guide](docs/strudel.md) to play your first note, try a loop, stop playback and troubleshoot sample loading. Strudel code is excluded from profiles.
 
 Use **Settings → Sounds → Strudel backing loop** for continuous playback. For a track, open its palette and expand **Strudel track instrument**. Paste trusted Strudel JavaScript, choose **Load code**, then press the playback button. Edit and reload to replace a program. Copy the text back into [strudel.cc](https://strudel.cc/) unchanged. The palette and Settings editors keep text in this tab. Use Mixer to save drafts across reloads. Nothing runs on page load.
 
 - The backing loop runs independently of traffic. **Stop all Strudel** removes every player. Turning off message sounds also stops them.
 - For a track, the preview plays cycle zero. Each incoming message advances one cycle, with up to 32 onsets and a two-second maximum cycle interval. Long releases and effects can extend beyond the cycle. Use a default or musical instrument sound mode. Silent, file and classic overrides keep their existing behaviour. For replay, enable timeline notes.
-- This uses the official [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) runtime (AGPL-3.0-or-later) from jsDelivr in an isolated frame. Internet access is required. The optional sample maps come from GitHub. Use only trusted code, which can make network requests. The player receives code, volume and triggers without chat content or radio identifiers.
+- This uses the official [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) runtime (AGPL-3.0-or-later) from the local Farscape host in an isolated frame. All eight built-in Strudel presets work offline. The optional sample maps come from GitHub. Use only trusted code, which can make network requests. The player receives code, volume and triggers without chat content or radio identifiers.
 - The shared target is Strudel's JavaScript pattern language. Browser permissions, sample availability and worklet support can vary. Site-only visual widgets, external MIDI, arbitrary network hosts and editor extensions are outside this integration. Existing bundled Walzer presets still work offline.
 
 ### Day Mix

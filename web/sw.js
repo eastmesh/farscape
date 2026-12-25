@@ -6,7 +6,7 @@
 'use strict';
 const CACHE='farscape-shell-v2';
 // The page and what it loads, kept at install so the app opens even if it has only been opened once.
-const SHELL=['/','/compat.js','/color-picker.js','/channel-audio.js','/mixer-router.js','/mixer-clock.js','/mixer-state.js','/mixer-view.js','/mixer-controller.js','/mixer-view.css','/day-mix.js','/mixer.js','/strudel.js','/message-music.js','/notifications.js','/app.js','/repeater-admin.js','/button-shortcuts.js',
+const SHELL=['/','/compat.js','/color-picker.js','/channel-audio.js','/mixer-router.js','/mixer-clock.js','/mixer-state.js','/mixer-view.js','/mixer-controller.js','/mixer-view.css','/day-mix.js','/mixer.js','/strudel.js','/vendor/strudel/web-1.4.0.js','/message-music.js','/notifications.js','/app.js','/repeater-admin.js','/button-shortcuts.js',
   '/global-search.js','/address-book.js','/custom-themes.css','/manifest.webmanifest','/assets/farscape-app-192.png','/assets/farscape-app-512.png',
   '/assets/farscape-icon-black.png','/assets/farscape-icon-white.png','/assets/farscape-wordmark.png'];
 

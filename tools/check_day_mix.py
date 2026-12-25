@@ -62,11 +62,14 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
         page.locator('[data-control=edit]').first.click()
         editor = page.locator('#mxSource')
         program = 'note("60").gain(0.01)'
+        page.select_option('[data-mx=preset]', value='builtin:0')
+        assert editor.input_value() == page.evaluate('TrackStudio.presets[0].source')
+        assert page.locator('[data-mx=presetTools]').is_hidden()
+        assert not page.locator('#mixerView iframe').count()
         editor.fill(program)
         page.once('dialog', lambda dialog: dialog.accept('Test instrument'))
         page.click('[data-mx=save]')
-        page.wait_for_function("document.querySelector('[data-mx=preset]').options.length>1")
-        page.select_option('[data-mx=preset]', index=1)
+        page.select_option('[data-mx=preset]', label='Test instrument')
         with page.expect_download() as preset:
             page.click('[data-mx=export]')
         saved = json.loads(preset.value.path().read_text())
@@ -100,6 +103,24 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
         assert not page.locator('[data-mx=error]').inner_text()
         page.set_viewport_size({'width': 320, 'height': 700})
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        # Exercise the embedded runtime from the actual host, with external traffic blocked.
+        remote = []
+        def local_only(route):
+            if route.request.url.startswith(url + '/'):
+                route.continue_()
+            else:
+                remote.append(route.request.url[:150])
+                route.abort()
+        page.route('**/*', local_only)
+        page.evaluate('TrackStudio.configure({volume:25,enabled:true,messages:true})')
+        page.select_option('[data-mx=preset]', value='builtin:0')
+        page.click('[data-mx=load]')
+        player = page.frame_locator('#mixerView iframe')
+        player.locator('button:enabled').click(timeout=12000)
+        page.wait_for_selector('#mixerView iframe[hidden]', state='attached', timeout=12000)
+        page.click('[data-mx=stopAll]')
+        assert not page.locator('#mixerView iframe').count()
+        assert not remote, remote
         assert not errors, errors
         browser.close()
     finally:

@@ -3,6 +3,33 @@ window.TrackStudio=(()=>{
   'use strict';
   const sessions=new Map(), drafts=new Map();
   let settings={}, trackKey;
+  // Portable synth-only examples. No radio data, samples or initialization code.
+  const presets=[
+    ['track','Dewdrop','note("<76 83 79 74>").s("sine").attack(.004).decay(.14).sustain(0).release(.1).gain(.34)'],
+    ['track','Copper wire','note("<50 57 55 62>").s("triangle").lpf(850).decay(.22).sustain(0).gain(.24)'],
+    ['track','Twin sparks','note("<[72 79] [74 81] [69 76]> ~ ~ ~").s("sine").decay(.08).sustain(0).gain(.27)'],
+    ['track','Soft beacon','note("<[60,67] [62,69] [55,64]> ~ ~ ~").s("triangle").attack(.05).release(.3).gain(.13)'],
+    ['backing','Night ferry','note("<[48,55,64] [45,52,60] [41,48,57] [43,50,62]>").s("sine").attack(.35).release(.65).gain(.09)'],
+    ['backing','Relay lights','note("<60 57 62 55> ~ 67 [~ 71] ~ 64 ~ 69").s("triangle").decay(.13).sustain(0).gain(.14)'],
+    ['backing','Low tide','note("<36 41 38 43> ~ [~ 43] ~").s("triangle").lpf(330).attack(.02).release(.25).gain(.23)'],
+    ['backing','Switchyard','stack(\n  note("36 ~ 36 [~ 43]").s("sine").decay(.16).sustain(0).gain(.24),\n  note("~ 78 ~ [81 74]").s("triangle").decay(.04).sustain(0).gain(.08)\n)']
+  ].map(([kind,name,source],i)=>({id:'builtin:'+i,kind,name,source}));
+  // Fetch in the parent so opaque frames need no CORS access to the radio host.
+  // Only the sandbox evaluates the runtime. Share one verified download per tab.
+  let runtime;
+  function localPlayer(){
+    if(!runtime)runtime=fetch('/vendor/strudel/web-1.4.0.js',{integrity}).then(async response=>{
+      if(!response.ok)throw Error('Missing runtime');
+      const blob=await response.blob();
+      return new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onerror=()=>reject(reader.error);
+        reader.onload=()=>resolve(page.replace('LOCAL_RUNTIME',()=>reader.result));
+        reader.readAsDataURL(blob);
+      });
+    }).catch(error=>{runtime=null;throw error;});
+    return runtime;
+  }
   function runner(){
     const button=document.querySelector('button');
     const report=(kind,text)=>parent.postMessage({kind,text},'*');
@@ -55,7 +82,7 @@ window.TrackStudio=(()=>{
       if(data.kind!=='setup')return;
       program=data.program;
       loop=data.loop;
-      if(!window.initStrudel)return fail('Could not load Strudel. Check your connection.');
+      if(!window.initStrudel)return fail('Could not start the local Strudel runtime.');
       ctx=new AudioContext();
       repl=await initStrudel({audioContext:ctx,onSchedule:output});
       if(data.samples){
@@ -80,11 +107,12 @@ window.TrackStudio=(()=>{
     };
     report('loaded','');
   }
+  const integrity='sha384-r7G7LY2jBxNYD8w66e+mddohGtN2TUPDfHE6YyuuEjQuf6tXzQ1W2h+RNRJBobFr';
   const page=`<!doctype html><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob: https://cdn.jsdelivr.net; connect-src https://raw.githubusercontent.com https://cdn.jsdelivr.net; worker-src data: blob:; style-src 'unsafe-inline'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src https://raw.githubusercontent.com https://cdn.jsdelivr.net; worker-src data: blob:; style-src 'unsafe-inline'">
     <style>body{margin:0}button{padding:6px 12px}</style>
     <button disabled>Loading Strudel…</button>
-    <script src="https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js" crossorigin="anonymous" integrity="sha384-r7G7LY2jBxNYD8w66e+mddohGtN2TUPDfHE6YyuuEjQuf6tXzQ1W2h+RNRJBobFr"></script>
+    <script src="LOCAL_RUNTIME" integrity="${integrity}"></script>
     <script>(${runner.toString()})()</script>`;
   const pending=new Map(),previews=new Map(),errors=new Map();
   const router=()=>window.MixerRouter;
@@ -143,7 +171,11 @@ window.TrackStudio=(()=>{
     frame.allow='autoplay';
     frame.title='Strudel playback';
     frame.style.cssText='width:100%;height:40px;border:0';
-    frame.srcdoc=page;
+    localPlayer().then(html=>{
+      if(pending.get(key)===session)frame.srcdoc=html;
+    }).catch(()=>{
+      if(pending.get(key)===session)fail(session,'Cannot load the local Strudel runtime. Refresh Farscape and try again.');
+    });
     const session={key,frame,program,samples,preview,loop:key===null};
     pending.set(key,session);
     session.timeout=setTimeout(()=>fail(session,'Strudel timed out. Check your connection and reload the pattern.'),60000);
@@ -180,7 +212,8 @@ window.TrackStudio=(()=>{
   function editor(anchor,loop){
     const panel=document.createElement('details');
     panel.innerHTML='<summary>Strudel '+(loop?'backing loop':'track instrument')+'</summary>'+
-      '<p>Run only code you trust. Loads Strudel from jsDelivr. Code stays in this tab. '+(loop?'Loops until stopped.':'Each message advances one cycle, up to two seconds.')+'</p>'+
+      '<p>Run only code you trust. Strudel runs locally. Code stays in this tab. '+(loop?'Loops until stopped.':'Each message advances one cycle, up to two seconds.')+'</p>'+
+      '<select aria-label="Built-in Strudel presets"><option value="">Try a local preset…</option></select>'+
       '<textarea rows="5" style="width:100%;box-sizing:border-box;font-family:monospace" spellcheck="false" aria-label="Strudel code"></textarea>'+
       '<label><input type="checkbox"> Load common Strudel sample maps from GitHub</label><br>'+
       '<button type="button">Load code</button> <button type="button">Stop</button> <output role="status"></output>';
@@ -189,6 +222,16 @@ window.TrackStudio=(()=>{
     const [loadButton,end]=panel.querySelectorAll('button');
     const key=()=>loop?null:trackKey;
     const ui={panel,input,status,key,end};
+    const picker=panel.querySelector('select');
+    for(const p of presets)if(p.kind===(loop?'backing':'track'))picker.add(new Option(p.name,p.id));
+    picker.onchange=()=>{
+      const p=presets.find(item=>item.id===picker.value);
+      picker.value='';
+      if(!p)return;
+      input.value=p.source;
+      panel.querySelector('input').checked=false;
+      input.oninput();
+    };
     input.oninput=()=>drafts.set(key(),input.value);
     loadButton.onclick=()=>load(key(),input.value,panel,{samples:panel.querySelector('input').checked});
     end.onclick=()=>stop(key());
@@ -221,7 +264,7 @@ window.TrackStudio=(()=>{
   function updateLevels(){
     for(const map of [sessions,pending,previews])for(const session of map.values())if(session.sent)post(session,'volume');
   }
-  return {select,stopAll,stop,load,state,updateLevels,
+  return {presets,select,stopAll,stop,load,state,updateLevels,
     get hasBacking(){return sessions.has(null);},
     cancelPending(key){if(pending.has(key)){dispose(pending,key);refresh();}},
     cancelReplay(){for(const session of sessions.values())if(!session.loop)post(session,'cancelReplay');},

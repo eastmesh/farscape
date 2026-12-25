@@ -767,6 +767,7 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/mixer-view.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-view.js")),
     ("/mixer-controller.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-controller.js")),
     ("/mixer-view.css", "text/css; charset=utf-8", include_bytes!("../web/mixer-view.css")),
+    ("/vendor/strudel/web-1.4.0.js", "text/javascript; charset=utf-8", include_bytes!("../web/vendor/strudel/web-1.4.0.js")),
     ("/strudel.js", "text/javascript; charset=utf-8", include_bytes!("../web/strudel.js")),
     ("/message-music.js", "text/javascript; charset=utf-8", include_bytes!("../web/message-music.js")),
     ("/walzer-buffer.js", "text/javascript; charset=utf-8", include_bytes!("../web/walzer-buffer.js")),
