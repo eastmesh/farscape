@@ -65,6 +65,58 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
         page.click('#renderMix')
         page.wait_for_function("document.querySelector('#mixPlayer').duration===45")
         page.click('#stopMix')
+        # Every control survives a change of day, closing the dialog and a reload.
+        page.evaluate('''() => {
+          const day=document.querySelector('#mixDate').value,[from]=DayMix.dayBounds(day);
+          data.push(...data.filter(m=>m[1]>=from && !isOutgoingMessage(m)).map(m=>[m[0],from-3600,...m.slice(2)]));
+        }''')
+        row = '#mixTracks fieldset >> nth=0'
+        name = page.locator(row).locator('legend').inner_text().split(' · ')[0]
+        def controls():
+            # Tracks follow the day's messages, so find this one by name.
+            return page.evaluate('''name => {
+              const row=[...document.querySelectorAll('#mixTracks fieldset')].find(r=>r.firstChild.textContent.startsWith(name+' · '));
+              const [level,mute,solo]=row.querySelectorAll('input'),[voice,octave]=row.querySelectorAll('select');
+              return [level.value,mute.checked,solo.checked,voice.value,octave.value,row.querySelector('textarea')?.value];
+            }''', name)
+        code = 'note("<60 67>").s("triangle").decay(.2).sustain(0)'
+        page.locator(row).locator('select').first.select_option('strudel')
+        page.wait_for_function("document.querySelector('#mixTracks textarea').value.length>0")
+        page.locator(row).locator('textarea').fill(code)
+        page.locator(row).locator('select').nth(1).select_option('-1')
+        page.locator(row).locator('input[type=range]').fill('35')
+        page.locator(row).locator('input[type=checkbox]').nth(0).check()
+        page.locator(row).locator('input[type=checkbox]').nth(1).check()
+        page.select_option('#mixTiming', 'full')
+        kept = ['35', True, True, 'strudel', '-1', code]
+        assert controls() == kept, controls()
+        today = page.input_value('#mixDate')
+        earlier = page.evaluate("day=>new Date((DayMix.dayBounds(day)[0]-3600)*1000).toLocaleDateString('sv-SE')", today)
+        page.fill('#mixDate', earlier)
+        page.wait_for_function("document.querySelector('#mixTracks textarea')?.value.length>0")
+        assert controls() == kept, controls()
+        # Render straight after changing day, while the code may still be loading.
+        page.locator('#mixTracks fieldset').first.locator('input[type=checkbox]').nth(0).uncheck()
+        page.fill('#mixDate', today)
+        page.click('#renderMix')
+        page.wait_for_function("document.querySelector('#mixPlayer').duration>0")
+        page.fill('#mixDate', earlier)
+        page.click('#closeMix')
+        page.get_by_role('button', name='Day Mix', exact=True).first.click()
+        assert page.input_value('#mixDate') == earlier
+        page.click('#closeMix')
+        page.reload()
+        page.wait_for_function('channelPreferenceIds.size>0 && data.length>2')
+        page.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
+        page.get_by_role('button', name='Day Mix', exact=True).first.click()
+        page.fill('#mixDate', today)
+        page.wait_for_function("document.querySelector('#mixTracks textarea')?.value.length>0")
+        # Solo is dropped on reload, as in Mixer.
+        assert controls() == ['35', False, False, 'strudel', '-1', code], controls()
+        assert [page.input_value('#mixMood'), page.input_value('#mixTiming'), page.input_value('#mixSeconds')] == ['', 'full', '45']
+        page.click('#mixReset')
+        assert controls()[:5] == ['80', False, False, '', '0'], controls()
+        assert page.input_value('#mixTiming') == 'trim' and page.input_value('#mixMood') == 'field'
         page.set_viewport_size({'width': 375, 'height': 750})
         assert page.locator('#dayMixer').evaluate('d=>d.scrollWidth<=d.clientWidth')
         page.click('#closeMix')

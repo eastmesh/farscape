@@ -9,6 +9,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-25
 
+- Day Mix keeps your settings when you change the day, close it or reload: each conversation's level, mute, instrument, octave and Strudel code, plus the timing and mood. Reset returns them all to the defaults, except your Strudel code.
 - Fixed crackling audio: backing tracks no longer click when they dip under messages, notes fade instead of being cut off, a limiter stops stacked sounds from distorting, and playback uses a larger buffer. The Lo-Fi mood no longer adds vinyl crackle.
 - Day Mix can use Strudel code for any conversation's instrument and for the backing track. Try each sound before rendering. No player button is needed.
 - Tracks respond to messages in more detail. In Mixer, set how long short and long messages play, and choose the note each sender plays. Day Mix follows these and has its own Message length control.

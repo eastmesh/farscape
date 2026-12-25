@@ -66,7 +66,56 @@
   const player=field('mixPlayer'),render=field('renderMix');
   const controls=[...dialog.querySelectorAll('[data-set]')];
   let worker,url,parts=[],scope,mix,settings,frame=0,custom=false,typing=false;
-  try{settings=E.mixSettings(JSON.parse(localStorage.getItem(STORE)||'null'));}catch{settings=E.mixSettings();}
+  try{
+    const saved=JSON.parse(localStorage.getItem(STORE)||'null');
+    settings=E.mixSettings(saved);
+    if(saved?.timing==='full')timing.value='full';
+    if(saved && Object.hasOwn(E.MOODS,saved.mood))mood.value=saved.mood;
+    else if(saved)mood.value='';
+  }catch{settings=E.mixSettings();}
+  function remember(){
+    try{localStorage.setItem(STORE,JSON.stringify({...settings,timing:timing.value,mood:mood.value}));}catch{}
+  }
+  // Each conversation's controls, kept per radio so another day, or the next visit, starts as it was left.
+  // The empty key holds the backing editor's. Solo lasts until the page reloads, as in Mixer.
+  let kept=null;
+  const codes=new Map(),PLAIN={level:80,mute:false,solo:false,voice:'',octave:0,samples:false};
+  const tracksKey=()=>'farscape.daymix.tracks.v1.'+(scope?'radio:'+scope:'disconnected');
+  const controlsOf=key=>({...PLAIN,...kept.get(key)});
+  function loadTracks(){
+    const radio=lastState?.radioIdentity||null;
+    if(kept && scope===radio)return;
+    scope=radio;
+    kept=new Map();
+    codes.clear();
+    try{
+      const saved=JSON.parse(localStorage.getItem(tracksKey())||'[]');
+      if(Array.isArray(saved))for(const entry of saved){
+        if(!Array.isArray(entry)||typeof entry[0]!=='string'||!entry[1])continue;
+        const {level,mute,voice,octave,samples}=entry[1];
+        kept.set(entry[0],{level:Number.isFinite(level)?Math.max(0,Math.min(100,level)):PLAIN.level,mute:mute===true,solo:false,
+          voice:voice==='strudel'||(typeof voice==='string'&&Object.hasOwn(E.VOICES,voice))?voice:'',
+          octave:[-1,0,1].includes(octave)?octave:0,samples:samples===true});
+      }
+    }catch{}
+    loopCode.reset();
+    loopCode.samples.checked=controlsOf('').samples;
+  }
+  function keep(key,controls){
+    const plain=Object.keys(PLAIN).every(name=>controls[name]===PLAIN[name]);
+    if(plain)kept.delete(key);else kept.set(key,controls);
+  }
+  function keepTracks(){
+    if(!kept)return;
+    const before=JSON.stringify([...kept]);
+    for(const part of parts)keep(part.key,{level:Number(part.level.value),mute:part.mute.checked,solo:part.solo.checked,
+      voice:part.voice.value,octave:Number(part.octave.value),samples:part.code?part.code.samples.checked:controlsOf(part.key).samples});
+    keep('',{...PLAIN,samples:loopCode.samples.checked});
+    if(JSON.stringify([...kept])!==before)saveTracks();
+  }
+  function saveTracks(){
+    try{localStorage.setItem(tracksKey(),JSON.stringify([...kept].map(([key,value])=>[key,{...value,solo:false}])));}catch{}
+  }
   // Strudel sounds are rendered to samples first, then mixed by the worker. Finished ones are kept for the next render.
   let jobs=new Set(),turn=0,trial;
   const rendered=new Map();
@@ -102,7 +151,7 @@
       if(!group){group=document.createElement('optgroup');group.label=preset.group;picker.append(group);}
       group.append(new Option(preset.name,preset.id));
     }
-    const store=()=>{window.MixerState.saveDraft(draftKey,input.value).catch(()=>{});};
+    const store=()=>{codes.set(draftKey,input.value);window.MixerState.saveDraft(draftKey,input.value).catch(()=>{});};
     const put=source=>{input.value=source;say.textContent='';store();setLevels();};
     picker.onchange=event=>{
       event.stopPropagation();
@@ -114,10 +163,15 @@
     const live=async()=>window.TrackStudio.draft(liveKey)||await window.MixerState.draft(liveKey).catch(()=>'');
     copy.textContent=kind==='backing'?'Copy from live loop':'Copy from live track';
     copy.onclick=async()=>{const source=await live();if(source)put(source);else say.textContent='There is no live code to copy.';};
-    editor.prepare=async()=>{
-      if(input.value)return;
-      const saved=await window.MixerState.draft(draftKey).catch(()=>'')||await live();
-      if(!input.value){input.value=saved||window.TrackStudio.presets.find(p=>p.kind===kind).source;setLevels();}
+    let ready;
+    editor.prepare=()=>ready||(ready=fill());
+    editor.reset=()=>{ready=null;input.value='';say.textContent='';};
+    const fill=async()=>{
+      const radio=scope;
+      // Let the rest of the day's rows be built first.
+      await null;
+      const saved=codes.get(draftKey)||await window.MixerState.draft(draftKey).catch(()=>'')||await live();
+      if(!input.value && radio===scope){input.value=saved||window.TrackStudio.presets.find(p=>p.kind===kind).source;setLevels();}
     };
     tryIt.onclick=async()=>{
       cancel();
@@ -192,6 +246,7 @@
   }
   function setLevels(){
     cancel();
+    keepTracks();
     const solo=parts.some(p=>p.solo.checked);
     let count=0;
     for(const part of parts){
@@ -265,7 +320,7 @@
   function change(patch,keepMood=false){
     settings=E.mixSettings({...settings,...patch});
     if(!keepMood)mood.value='';
-    try{localStorage.setItem(STORE,JSON.stringify(settings));}catch{}
+    remember();
     show();setLevels();
   }
   // A mood sets everything except the run length, which stays as chosen.
@@ -283,13 +338,18 @@
     };
   }
   mood.onchange=()=>{if(E.MOODS[mood.value])setMood(mood.value);else show();};
-  field('mixReset').onclick=()=>{settings=E.mixSettings();custom=false;setMood('field');};
+  field('mixReset').title='Return the song and every conversation to the defaults. Strudel code is kept.';
+  field('mixReset').onclick=()=>{
+    settings=E.mixSettings();custom=false;timing.value='trim';
+    parts=[];kept.clear();loopCode.samples.checked=false;saveTracks();
+    setMood('field');build();
+  };
   field('mixSurprise').onclick=()=>{
     const any=list=>list[Math.floor(Math.random()*list.length)],id=any(Object.keys(E.MOODS).filter(k=>k!=='field'));
     const base=E.MOODS[id].set;
     setMood(id,{bpm:base.bpm+any([-8,-4,0,4,8]),key:any([0,2,3,5,7,9,10]),scale:any(Object.keys(E.SCALES)),
       swing:any([0,15,35,60]),echo:any([0,20,40,65]),space:any([10,30,55]),reverse:Math.random()<.2,backing:Math.random()<.6?base.backing:any(Object.keys(E.STYLES))});
-    mood.value='';
+    mood.value='';remember();
     field('mixAbout').textContent='Started from '+E.MOODS[id].label+'.';
   };
   let taps=[];
@@ -320,7 +380,7 @@
     list.replaceChildren();
     const [from,to]=window.DayMix.dayBounds(date.value);
     const tracks=new Map();
-    scope=lastState?.radioIdentity;
+    loadTracks();
     for(const message of data){
       const [id,time,sender]=message;
       if(!(time>=from && time<to) || isOutgoingMessage(message))continue;
@@ -346,15 +406,21 @@
       [part.voice,part.octave]=row.querySelectorAll('select');
       part.voice.options[0].textContent='Track’s own ('+E.VOICES[part.events[0].voice].label+')';
       part.readout=row.querySelector('output');
-      const host=row.querySelector('.mixCode');
-      part.voice.onchange=()=>{
+      const host=row.querySelector('.mixCode'),was=controlsOf(part.key);
+      part.level.value=was.level;part.mute.checked=was.mute;part.solo.checked=was.solo;
+      part.voice.value=was.voice;part.octave.value=String(was.octave);
+      const showCode=part.voice.onchange=()=>{
         const on=part.voice.value==='strudel';
         host.hidden=!on;
         if(on){
-          if(!part.code)part.code=codeEditor(host,'track','daymix:'+part.key,part.key,instrumentOptions);
+          if(!part.code){
+            part.code=codeEditor(host,'track','daymix:'+part.key,part.key,instrumentOptions);
+            part.code.samples.checked=was.samples;
+          }
           part.code.prepare();
         }
       };
+      showCode();
       row.oninput=setLevels;
       list.append(row);
     }
@@ -362,20 +428,27 @@
   }
   function open(){
     const now=new Date(), local=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+    // Come back to an earlier day that was chosen. Otherwise start with today.
+    const chosen=date.value!==date.max&&date.value;
     date.max=local(now);
     date.min=local(new Date(+now-14*86400000));
-    date.value=date.max;
+    date.value=chosen&&chosen>=date.min&&chosen<date.max?chosen:date.max;
+    loadTracks();
     dialog.showModal();
     show();
     build();
   }
   date.onchange=build;
-  timing.onchange=setLevels;
+  timing.onchange=()=>{remember();setLevels();};
   window.addEventListener('resize',()=>{if(dialog.open)draw();});
   field('stopMix').onclick=()=>{cancel();draw();status.textContent='Stopped.';};
   field('closeMix').onclick=()=>dialog.close();
   dialog.onclose=()=>{cancel();parts=[];mix=null;list.replaceChildren();};
   render.onclick=async()=>{
+    // Code for a day just opened may still be loading.
+    await Promise.all(parts.filter(part=>part.voice.value==='strudel').map(part=>part.code.prepare()));
+    if(settings.backing==='strudel')await loopCode.prepare();
+    if(!dialog.open)return;
     cancel();
     const job=plan();
     if(!job.events.length)return setLevels();
@@ -445,5 +518,5 @@
     backing.title=(on?'Stop':'Play')+' the backing track. Shape it in Mixer. '+window.BackingTrack.status;
   };
   window.BackingTrack.subscribe(sync);sync();
-  window.DayMixer={open,stop:cancel,checkRadio:identity=>{if(dialog.open && scope!==identity)dialog.close();}};
+  window.DayMixer={open,stop:cancel,checkRadio:identity=>{if(dialog.open && scope!==(identity||null))dialog.close();}};
 })();

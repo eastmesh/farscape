@@ -111,7 +111,7 @@ Use **Settings → Sounds → Strudel backing loop** for continuous playback. Fo
 
 ### Day Mix
 
-Open **Day Mix** beside the timeline speed control, in Mixer or in **Settings → Sounds**, and pick a local calendar day. Choose a **Mood** for a finished-sounding song in one step, press **Surprise me**, or set everything yourself. **Field recording** is the plain mix with nothing added. Your settings are remembered in this browser.
+Open **Day Mix** beside the timeline speed control, in Mixer or in **Settings → Sounds**, and pick a local calendar day. Choose a **Mood** for a finished-sounding song in one step, press **Surprise me**, or set everything yourself. **Field recording** is the plain mix with nothing added. Your settings, including each conversation's, are remembered in this browser and apply to every day you open. Solo lasts until you reload the page. **Reset** returns everything except Strudel code to the defaults.
 
 - **Time:** a run length from 10 seconds to 10 minutes, or **Auto** for one beat per message. **Compress dead air** removes a share of every silence beyond the length you choose, so conversations keep their rhythm while the hours between them shrink. **Midnight to midnight** keeps the quiet at either end, and the day can play backwards.
 - **Rhythm:** BPM from 40 to 200 (or **Tap tempo**), snapping to a grid, swing, note length and how many notes may sound at once. **End on a whole bar** adjusts the length slightly to fit.
