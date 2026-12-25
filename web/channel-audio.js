@@ -24,31 +24,81 @@ let sharedAudioContext,sharedAudioContextCtor;
 function getAudioContext(env){const Ctor=env.AudioContext||env.webkitAudioContext;if(!Ctor)return null;if(!sharedAudioContext||sharedAudioContextCtor!==Ctor){sharedAudioContext=new Ctor();sharedAudioContextCtor=Ctor;}return sharedAudioContext;}
 async function unlock(env=globalThis){const context=getAudioContext(env);if(!context)return false;if(context.state!=='running')await context.resume();return context.state==='running';}
 function withTimeout(promise,timeoutMs){let timer;return Promise.race([Promise.resolve(promise),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Audio playback timed out')),timeoutMs);})]).finally(()=>clearTimeout(timer));}
-async function playElement(blob,env,timeoutMs,volume=1){
- const url=env.URL.createObjectURL(blob);let player;
+const active=new Set(), gains=new Set();
+function setVolume(value){
+ if(!Number.isFinite(value))return;
+ for(const change of gains)change(Math.min(1,Math.max(0,value)));
+}
+function bindGain(router,key,volume,apply){
+ let gain=1;
+ const change=value=>{volume=value;apply(volume*gain);};
+ const release=router.bind(key,n=>{gain=n;change(volume);});
+ gains.add(change);
+ return ()=>{release();gains.delete(change);};
+}
+let epoch=0;
+function stopAll(){
+ epoch++;
+ for(const finish of [...active])finish();
+}
+async function playElement(blob,env,timeoutMs,volume,key){
+ const url=env.URL.createObjectURL(blob);let player,unbind;
+ function finish(){
+  if(!active.delete(finish))return;
+  unbind?.();
+  player?.pause?.();
+  env.URL.revokeObjectURL(url);
+ }
+ active.add(finish);
  try{
   player=new env.Audio(url);player.volume=volume;
+  if(env.MixerRouter)unbind=bindGain(env.MixerRouter,key,volume,gain=>{player.volume=gain;player.muted=!gain;});
+  player.addEventListener?.('ended',finish,{once:true});
+  player.addEventListener?.('error',finish,{once:true});
   await withTimeout(player.play(),timeoutMs);
-  player.addEventListener('ended',()=>env.URL.revokeObjectURL(url),{once:true});player.addEventListener('error',()=>env.URL.revokeObjectURL(url),{once:true});
- }catch(e){player?.pause?.();env.URL.revokeObjectURL(url);throw e;}
+ }catch(e){finish();throw e;}
 }
-// Web Audio is preferred because an unlocked context can play later notifications
-// without a gesture. Some Linux audio stacks leave resume() pending or reject the
-// file's codec in decodeAudioData, so fall back to an <audio> element when they do.
-// `volume` is 0 to 1 (Settings → Sounds); iOS plays <audio> elements at full volume whatever it is set to.
-async function play(blob,env=globalThis,timeoutMs=2000,volume=1){
+// A stop during codec detection must invalidate both the buffer and its fallback.
+async function play(blob,env=globalThis,timeoutMs=2000,volume=1,key){
+ const router=env.MixerRouter,source=key===undefined?'preview':'live';
+ const current=epoch;
+ const valid=()=>current===epoch && (!router || router.allowed(key,source));
+ if(!valid())return;
  volume=Math.min(1,Math.max(0,Number.isFinite(volume)?volume:1));
  const context=getAudioContext(env);
+ let buffer;
  if(context){
   try{
    if(context.state!=='running')await withTimeout(context.resume(),timeoutMs);
-   const buffer=await withTimeout(context.decodeAudioData(await blob.arrayBuffer()),timeoutMs);
-   const source=context.createBufferSource();source.buffer=buffer;
-   if(volume<1){const level=context.createGain();level.gain.value=volume;source.connect(level);level.connect(context.destination);}else source.connect(context.destination);
-   source.start();return;
-  }catch(error){if(!env.Audio||!env.URL)throw error;}
+   if(!valid())return;
+   buffer=await withTimeout(context.decodeAudioData(await blob.arrayBuffer()),timeoutMs);
+  }catch(error){if(!valid())return;if(!env.Audio||!env.URL)throw error;}
  }
- await playElement(blob,env,timeoutMs,volume);
+ if(!valid())return;
+ const run=()=>{
+  if(!valid())return;
+  if(!buffer)return playElement(blob,env,timeoutMs,volume,key);
+  const node=context.createBufferSource();node.buffer=buffer;
+  let level,unbind;
+  const finish=()=>{
+   if(!active.delete(finish))return;
+   node.onended=null;
+   unbind?.();level?.disconnect?.();node.disconnect?.();node.stop?.();
+  };
+  if(volume<1||router){
+   level=context.createGain();level.gain.value=volume;
+   if(router){
+     level.gain.value=volume*router.gain(key);
+     unbind=bindGain(router,key,volume,gain=>level.gain.setTargetAtTime(gain,context.currentTime,.005));
+   }
+   node.connect(level);level.connect(context.destination);
+  }else node.connect(context.destination);
+  active.add(finish);node.onended=finish;
+  try{node.start();}catch(error){finish();throw error;}
+ };
+ if(router && source==='live'){
+  router.schedule(key,source,()=>{Promise.resolve().then(run).catch(()=>{});});
+ }else await run();
 }
 const MAX_FILE_BYTES=1024*1024,MAX_TOTAL_BYTES=10*MAX_FILE_BYTES;
 const BUILT_IN_SOUNDS=['default','ping','double','bell'],SOUND_MODES=[...BUILT_IN_SOUNDS,'pluck','flute','glass','custom','silent'];
@@ -136,10 +186,14 @@ const TYPING_SOUNDS={
 };
 function playTyping(kind,volume=.5,env=globalThis){
  const make=TYPING_SOUNDS[kind],context=getAudioContext(env);
- if(!make||!context||!(volume>0))return false;
+ if(env.MixerRouter?.stopped||!make||!context||!(volume>0))return false;
  if(context.state!=='running')context.resume?.().catch?.(()=>{});
  const out=context.createGain();out.gain.value=Math.min(1,volume);out.connect(context.destination);
- make(context,out,context.currentTime+.01);return true;
+ const finish=()=>{if(active.delete(finish))out.disconnect?.();};
+ active.add(finish);
+ make(context,out,context.currentTime+.01);
+ setTimeout(finish,2000).unref?.();
+ return true;
 }
-return {getAudioContext,createDetector,play,unlock,playTyping,TYPING_SOUNDS:Object.keys(TYPING_SOUNDS),validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
+return {stopAll,setVolume,getAudioContext,createDetector,play,unlock,playTyping,TYPING_SOUNDS:Object.keys(TYPING_SOUNDS),validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
 });

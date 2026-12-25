@@ -6,15 +6,34 @@ window.TrackStudio=(()=>{
   function runner(){
     const button=document.querySelector('button');
     const report=(kind,text)=>parent.postMessage({kind,text},'*');
-    let program,loop,level,repl,pattern,cycle=0;
-    const output=(hap,time,cps)=>strudel.webaudioOutput(
-      hap.withValue(value=>({...value,gain:(value.gain??1)*level})),time,cps);
-    function hit(preview=false){
+    let program,loop,level,repl,pattern,cycle=0,ctx,playingReplay=false;
+    // Each opaque player owns its graph. The pinned runtime exposes its final gain,
+    // allowing faders and mute to affect long releases without altering pattern code.
+    function updateLevel(initial=false){
+      const gain=strudel.getSuperdoughAudioController().output.destinationGain.gain;
+      if(initial)gain.value=level;
+      else gain.setTargetAtTime(level,ctx.currentTime,.005);
+    }
+    function output(hap,time,cps){
+      return strudel.webaudioOutput(hap,time,cps);
+    }
+    function hit({preview=false,replay=false,replayCycle=0,delay=0,pitch=0,duration=1}={}){
       const cps=Math.max(0.5,Number(repl.scheduler.cps)||0.5);
-      const now=strudel.getAudioContext().currentTime+(preview ? .24 : .08);
-      const events=pattern.queryArc(cycle,cycle+1).filter(h=>h.hasOnset()).slice(0,32);
-      for(const hap of events)output(hap,now+(Number(hap.whole.begin)-cycle)/cps,cps);
-      if(!preview)cycle++;
+      const now=ctx.currentTime+(preview ? .24 : Math.max(.005,delay));
+      const position=preview?0:replay?Math.max(0,Math.trunc(replayCycle)||0):cycle++;
+      const events=pattern.queryArc(position,position+1).filter(h=>h.hasOnset()).slice(0,32);
+      playingReplay=replay;
+      for(const hap of events){
+        const start=now+(Number(hap.whole.begin)-position)/cps;
+        if(!pitch && duration===1)output(hap,start,cps);
+        else {
+          hap.ensureObjectValue();
+          const value={...hap.value};
+          if(pitch && typeof value.note==='number')value.note+=pitch;
+          else if(pitch && typeof value.freq==='number')value.freq*=2**(pitch/12);
+          strudel.superdough(value,start,hap.duration*duration/cps,cps,Number(hap.whole.begin));
+        }
+      }
     }
     function fail(error){
       report('error',String(error?.message||error).slice(0,300));
@@ -25,12 +44,20 @@ window.TrackStudio=(()=>{
       if(event.source!==parent)return;
       const data=event.data;
       level=data.level;
-      if(data.kind==='hit' && pattern && !loop)return hit();
+      if(data.kind==='hit' && pattern && !loop)return hit(data);
+      if(data.kind==='volume' && pattern)return updateLevel();
+      if(data.kind==='cancelReplay' && playingReplay){
+        playingReplay=false;
+        strudel.getSuperdoughAudioController().reset();
+        updateLevel(true);
+        return;
+      }
       if(data.kind!=='setup')return;
       program=data.program;
       loop=data.loop;
       if(!window.initStrudel)return fail('Could not load Strudel. Check your connection.');
-      repl=await initStrudel({audioContext:new AudioContext(),onSchedule:output});
+      ctx=new AudioContext();
+      repl=await initStrudel({audioContext:ctx,onSchedule:output});
       if(data.samples){
         const maps=['tidal-drum-machines','piano','Dirt-Samples','vcsl','mridangam'];
         await Promise.all(maps.map(name=>strudel.samples(
@@ -44,9 +71,10 @@ window.TrackStudio=(()=>{
         button.disabled=true;
         await strudel.initAudioOnFirstClick();
         await strudel.getAudioContext().resume();
+        updateLevel(true);
         pattern=await repl.evaluate(program,loop);
         if(!pattern)throw repl.state.evalError||Error('No pattern returned.');
-        if(!loop)hit(true);
+        if(!loop)hit({preview:true});
         report('ready',loop?'Playing':'Enabled');
       }catch(err){fail(err);}
     };
@@ -58,32 +86,89 @@ window.TrackStudio=(()=>{
     <button disabled>Loading Strudel…</button>
     <script src="https://cdn.jsdelivr.net/npm/@strudel/web@1.4.0/dist/index.js" crossorigin="anonymous" integrity="sha384-r7G7LY2jBxNYD8w66e+mddohGtN2TUPDfHE6YyuuEjQuf6tXzQ1W2h+RNRJBobFr"></script>
     <script>(${runner.toString()})()</script>`;
+  const pending=new Map(),errors=new Map();
+  const router=()=>window.MixerRouter;
+  function dispose(map,key){
+    const session=map.get(key);
+    if(!session)return;
+    map.delete(key);
+    clearTimeout(session.timeout);
+    clearTimeout(session.previewTimeout);
+    session.frame.remove();
+  }
   function stop(key){
-    sessions.get(key)?.frame.remove();
-    sessions.delete(key);
+    dispose(pending,key);
+    dispose(sessions,key);
+    errors.delete(key);
     refresh();
   }
   function stopAll(){
-    for(const key of sessions.keys())stop(key);
+    for(const map of [pending,sessions])for(const key of map.keys())dispose(map,key);
+    errors.clear();
+    refresh();
   }
-  function post(session,kind){
-    session.frame.contentWindow.postMessage({kind,level:settings.volume/100,
+  function post(session,kind,fields={}){
+    const level=settings.volume/100*(router()?.gain(session.key)??1);
+    session.frame.contentWindow?.postMessage({kind,level,...fields,
       ...(kind==='setup'?{samples:session.samples,program:session.program,loop:session.loop}:{})},'*');
   }
+  function fail(session,message){
+    errors.set(session.key,String(message).slice(0,300));
+    dispose(session.ready?sessions:pending,session.key);
+    refresh();
+  }
+  function state(key){
+    if(pending.has(key))return 'loading';
+    const active=sessions.get(key);
+    if(active)return active.preview?'preview':active.loop?'playing':'ready';
+    return errors.has(key)?'failed':'stopped';
+  }
+  function load(key,program,container,{samples=false,preview=false}={}){
+    const reject=message=>{errors.set(key,message);refresh();return false;};
+    if(router()?.stopped||!settings.enabled||!settings.messages||!settings.volume||window.MessageMusic?.paused)
+      return reject('Enable message audio and resume music first.');
+    if(!program.trim()||program.length>65536)return reject('Enter a pattern of at most 65,536 characters.');
+    if(key===undefined||key==='')return reject('Select a track first.');
+    dispose(pending,key);
+    if(sessions.size+pending.size>=9)return reject('Stop a player before loading another.');
+    errors.delete(key);
+    drafts.set(key,program);
+    const frame=document.createElement('iframe');
+    frame.setAttribute('sandbox','allow-scripts');
+    frame.allow='autoplay';
+    frame.title='Strudel playback';
+    frame.style.cssText='width:100%;height:40px;border:0';
+    frame.srcdoc=page;
+    const session={key,frame,program,samples,preview,loop:key===null};
+    pending.set(key,session);
+    session.timeout=setTimeout(()=>fail(session,'Strudel timed out. Check your connection and reload the pattern.'),60000);
+    container.append(frame);
+    refresh();
+    return true;
+  }
   window.addEventListener('message',event=>{
-    for(const [key,session] of sessions){
-      if(event.source!==session.frame.contentWindow)continue;
+    for(const map of [pending,sessions])for(const [key,session] of map){
+      if(!event.source || event.source!==session.frame.contentWindow)continue;
       const {kind,text}=event.data||{};
-      if(kind==='loaded')post(session,'setup');
-      if(kind==='ready'){
+      if(kind==='loaded'&&!session.sent){
+        session.sent=true;
+        post(session,'setup');
+      }
+      if(kind==='ready' && map===pending && session.sent){
+        clearTimeout(session.timeout);
+        pending.delete(key);
+        dispose(sessions,key);
+        if(session.loop)window.MessageMusic?.stopBacking();
         session.ready=true;
         session.frame.hidden=true;
+        sessions.set(key,session);
+        if(session.preview)session.previewTimeout=setTimeout(()=>{
+          if(sessions.get(key)===session){dispose(sessions,key);refresh();}
+        },3000);
         refresh();
       }
-      if(kind==='error'){
-        stop(key);
-        session.editor.status.textContent=String(text);
-      }
+      if(kind==='error' && typeof text==='string')fail(session,text);
+      return;
     }
   });
   function editor(anchor,loop){
@@ -95,27 +180,11 @@ window.TrackStudio=(()=>{
       '<button type="button">Load code</button> <button type="button">Stop</button> <output role="status"></output>';
     anchor.after(panel);
     const input=panel.querySelector('textarea'),status=panel.querySelector('output');
-    const [load,end]=panel.querySelectorAll('button');
+    const [loadButton,end]=panel.querySelectorAll('button');
     const key=()=>loop?null:trackKey;
     const ui={panel,input,status,key,end};
     input.oninput=()=>drafts.set(key(),input.value);
-    load.onclick=()=>{
-      if(!settings.enabled||!settings.messages||!settings.volume||window.MessageMusic?.paused){
-        status.textContent='Enable message sounds, raise volume and resume music first.';
-        return;
-      }
-      if(!input.value.trim()){status.textContent='Enter a pattern first.';return;}
-      stop(key());
-      const frame=document.createElement('iframe');
-      frame.setAttribute('sandbox','allow-scripts');
-      frame.allow='autoplay';
-      frame.title='Strudel playback';
-      frame.style.cssText='width:100%;height:40px;border:0';
-      frame.srcdoc=page;
-      sessions.set(key(),{frame,samples:panel.querySelector('input').checked,program:input.value,loop,editor:ui});
-      panel.append(frame);
-      refresh();
-    };
+    loadButton.onclick=()=>load(key(),input.value,panel,{samples:panel.querySelector('input').checked});
     end.onclick=()=>stop(key());
     return ui;
   }
@@ -128,29 +197,47 @@ window.TrackStudio=(()=>{
   function refresh(){
     for(const ui of [backing,track]){
       const session=sessions.get(ui.key());
-      ui.end.disabled=!session;
-      ui.status.textContent=session?.ready?(session.loop?'Playing':'Enabled'):session?'Loading…':'';
+      ui.end.disabled=!session && !pending.has(ui.key());
+      ui.status.textContent=errors.get(ui.key())||(pending.has(ui.key())?'Load the program using the button below.':session?(session.loop?'Playing':'Enabled'):'');
     }
-    kill.hidden=!sessions.size;
-    kill.textContent='Stop all Strudel ('+sessions.size+')';
+    kill.hidden=!sessions.size&&!pending.size;
+    kill.textContent='Stop all Strudel ('+(sessions.size+pending.size)+')';
+    router()?.notify();
   }
   function select(key){
-    if(trackKey!==key && sessions.has(trackKey) && !sessions.get(trackKey).ready)stop(trackKey);
+    if(trackKey!==key)dispose(pending,trackKey);
     trackKey=key;
     track.panel.hidden=!key;
     track.panel.open=false;
     track.input.value=drafts.get(key)||'';
     refresh();
   }
-  return {select,stopAll,configure(next){
-    settings=next;
-    if(!next.enabled||!next.messages||!next.volume)stopAll();
-    else for(const session of sessions.values())post(session,'volume');
-    refresh();
-  },trigger(key){
-    const session=sessions.get(key);
-    if(!session?.ready)return false;
-    post(session,'hit');
-    return true;
-  }};
+  function updateLevels(){
+    for(const map of [sessions,pending])for(const session of map.values())if(session.sent)post(session,'volume');
+  }
+  return {select,stopAll,stop,load,state,updateLevels,
+    get hasBacking(){return sessions.has(null);},
+    cancelPending(key){if(pending.has(key)){dispose(pending,key);refresh();}},
+    cancelReplay(){for(const session of sessions.values())if(!session.loop)post(session,'cancelReplay');},
+    error:key=>errors.get(key)||'',
+    draft:key=>drafts.get(key)||'',
+    saveDraft(key,text){
+      drafts.set(key,text);
+      if(key===null)backing.input.value=text;
+      else if(key===trackKey)track.input.value=text;
+    },
+    clearDrafts(){drafts.clear();backing.input.value=track.input.value='';},
+    configure(next){
+      settings=next;
+      if(!next.enabled||!next.messages||!next.volume)stopAll();
+      else updateLevels();
+      refresh();
+    },
+    trigger(key,{preview=false,replay=false,replayCycle=0,pitch=0,duration=1,delay=0}={}){
+      const session=sessions.get(key);
+      if(!session || session.preview)return pending.has(key)||errors.has(key);
+      if(!router()?.stopped)post(session,'hit',{preview,replay,replayCycle,pitch,duration,delay});
+      return true;
+    }
+  };
 })();

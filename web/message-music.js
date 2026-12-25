@@ -31,13 +31,19 @@ window.MessageMusic = (() => {
     });
   }
 
-  let paused = false;
+  let paused = false, musicEpoch = 0;
+  const active=new Set();
+  function cancelReplay(){
+    for(const note of active)if(note.replay)note.finish();
+  }
   function setPaused(value) {
     paused = value;
     if (paused) stop();
   }
 
-  function stop() {
+  function stop(immediate=false) {
+    musicEpoch++;
+    for(const note of active)note.finish();
     clearInterval(timer);
     history.length = 0;
     const old = session;
@@ -46,11 +52,13 @@ window.MessageMusic = (() => {
       const output = mix;
       mix = null;
       output.gain.setTargetAtTime(0, output.context.currentTime, .015);
-      setTimeout(() => { output.disconnect(); old?.player?.dispose(); }, 100);
+      const close=()=>{output.disconnect();old?.unbind?.();old?.player?.dispose();};
+      if(immediate)close();else setTimeout(close,100);
     }
   }
 
   function configure(settings) {
+    window.ChannelAudio?.setVolume?.(settings.volume/100);
     if (!settings.enabled || !settings.messages || !settings.volume ||
         (session && (!settings.musicBacking || session.preset !== settings.defaultSound))) stop();
     else if (mix) mix.gain.setTargetAtTime(settings.volume / 100, mix.context.currentTime, .03);
@@ -146,18 +154,36 @@ window.MessageMusic = (() => {
     } catch (err) { unavailable(current,err); }
   }
 
-  function play(settings, key, messages, {preview=false, replay=false, mode='default'} = {}) {
+  function play(settings,key,messages,options={}){
+    const {preview=false,replay=false,mode='default'}=options;
+    const router=window.MixerRouter;
+    const source=preview?'preview':replay?'replay':'live';
+    if(router && !router.allowed(key,source))return true;
+    if(mode!=='default' && !['pluck','flute','glass'].includes(mode))return false;
+    if(!router)return render(settings,key,messages,options,0);
+    const programState=window.TrackStudio?.state(key);
+    if(mode==='default' && !['musical','night','lofi','pulse'].includes(settings.defaultSound) &&
+       (!programState || programState==='stopped'))return false;
+    const stamp=musicEpoch;
+    router.schedule(key,source,delay=>{
+      if(musicEpoch===stamp && (!paused||preview))render(settings,key,messages,options,delay);
+    },60);
+    return true;
+  }
+
+  function render(settings, key, messages, {preview=false, replay=false, replayCycle=0, mode='default'}, delay) {
     const instrument = ['pluck','flute','glass'].includes(mode);
-    if (mode !== 'default' && !instrument) return false;
-    if (!paused && window.TrackStudio?.trigger(key)) {
-      for (let i=1;i<Math.min(messages.length,8);i++) window.TrackStudio.trigger(key);
+    const mapping=message=>window.MixerState?.mapMessage(key,message)||{pitch:0,duration:1};
+    const hit=message=>window.TrackStudio?.trigger(key,{replay,replayCycle,preview,delay,...mapping(message)});
+    if (!paused && messages.length && hit(messages[0])) {
+      for (let i=1;i<Math.min(messages.length,8);i++) hit(messages[i]);
       return true;
     }
     const ambientPreset = Object.prototype.hasOwnProperty.call(tempos,settings.defaultSound);
     if (!ambientPreset && !instrument && settings.defaultSound !== 'musical') return false;
     // Consume silent events so the caller does not fall back to a chime.
     if (paused && !preview) return true;
-    const preset = ambientPreset && settings.musicBacking === true ? settings.defaultSound : 'musical';
+    const preset = ambientPreset && !window.TrackStudio?.hasBacking && settings.musicBacking === true ? settings.defaultSound : 'musical';
     const ctx = window.ChannelAudio.getAudioContext(window);
     if (ctx?.state !== 'running') return false;
     if (preview || (session && (session.preview || session.preset !== preset))) stop();
@@ -169,18 +195,29 @@ window.MessageMusic = (() => {
     // Limit bursts, including when a poll delivers several conversations together.
     for (const message of messages) {
       if (voices >= 8) break;
-      const osc = ctx.createOscillator(), env = ctx.createGain(), t = ctx.currentTime;
+      const osc = ctx.createOscillator(), env = ctx.createGain(), t = ctx.currentTime+delay;
       const {voice,midi}=tone(key,message[2],mode);
+      const {pitch,duration}=mapping(message);
       osc.type = voice === 'pluck' ? 'triangle' : 'sine';
-      osc.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+      osc.frequency.value = 440 * 2 ** ((midi + pitch - 69) / 12);
       env.gain.setValueAtTime(0,t);
       env.gain.linearRampToValueAtTime(.09,t+(voice === 'flute' ? .07 : .012));
-      env.gain.exponentialRampToValueAtTime(.0001,t+(voice === 'pluck' ? .42 : .95));
-      osc.connect(env).connect(mix);
+      env.gain.exponentialRampToValueAtTime(.0001,t+duration*(voice === 'pluck' ? .42 : .95));
+      const strip=ctx.createGain();
+      strip.gain.value=window.MixerRouter?.gain(key)??1;
+      const unbind=window.MixerRouter?.bind(key,level=>strip.gain.setTargetAtTime(level,ctx.currentTime,.005));
+      osc.connect(env).connect(strip);
+      strip.connect(mix);
       voices++;
-      osc.onended = () => { voices--; env.disconnect(); };
+      const note={replay,finish(){
+        if(!active.delete(note))return;
+        voices--;
+        unbind?.();osc.onended=null;env.disconnect();strip.disconnect();osc.stop();
+      }};
+      active.add(note);
+      osc.onended=note.finish;
       osc.start(t);
-      osc.stop(t+1);
+      osc.stop(t+duration);
     }
     if (replay || preset === 'musical') return true;
     if (!ctx.audioWorklet && !window.Worker) {
@@ -191,8 +228,12 @@ window.MessageMusic = (() => {
     if (!session) {
       const bus = ctx.createGain();
       bus.gain.value = (settings.walzer?.volume ?? 100) / 100;
-      bus.connect(mix);
-      session = {preset,bus,preview,options:settings.walzer || {}};
+      const volume=ctx.createGain();
+      volume.gain.value=window.MixerRouter?.gain(null)??1;
+      const unbind=window.MixerRouter?.bind(null,level=>volume.gain.setTargetAtTime(level,ctx.currentTime,.005));
+      bus.connect(volume);
+      volume.connect(mix);
+      session = {preset,bus,preview,unbind,options:settings.walzer || {}};
       timer = setInterval(tick,500);
       start(session);
     }
@@ -202,5 +243,5 @@ window.MessageMusic = (() => {
     tick();
     return true;
   }
-  return {tone, play, configure, stop, setPaused, get paused(){return paused;}, tempo:preset=>tempos[preset]};
+  return {tone, cancelReplay, stopBacking(){if(session)stop(true);}, play, configure, stop, setPaused, get paused(){return paused;}, tempo:preset=>tempos[preset]};
 })();
