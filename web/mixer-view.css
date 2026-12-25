@@ -100,3 +100,10 @@
   #mixerView .mx-head .mx-master,#mixerView [data-mx=connection],#mixerView .mx-foot [data-mx=stats]{display:none}
   #mixerView .mx-foot{padding-block:2px}
 }
+@media(max-width:640px){
+  #mixerView .mx-bus{display:grid;grid-template-columns:auto 1fr auto;gap:6px;padding:8px}
+  #mixerView .mx-bus label{grid-column:1/3;grid-row:2;max-width:none}
+  #mixerView [data-mx=backingValue]{grid-column:3;grid-row:2}
+  #mixerView [data-mx=loopState]{margin:auto;font-size:.72rem;letter-spacing:0}
+  #mixerView .mx-bus button{padding:6px}
+}
