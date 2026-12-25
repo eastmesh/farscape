@@ -16,7 +16,7 @@ function fixture(){
   const window={ChannelAudio:{getAudioContext:()=>ctx}};
   vm.runInNewContext(fs.readFileSync(__dirname+'/message-music.js','utf8'),
     {window,document:{getElementById:()=>status},clearInterval,setTimeout:fn=>fn()});
-  return {notes,status,ctx,music:window.MessageMusic};
+  return {notes,status,ctx,window,music:window.MessageMusic};
 }
 // Engines round 2**x differently in the last digit.
 const octaveAbove=(high,low)=>assert.ok(Math.abs(high.frequency.value/low.frequency.value-2)<1e-9);
@@ -129,4 +129,17 @@ test('timed replay sounds all tracks crossed together in either direction',()=>{
     ctx.tickTimedPlayback(0);
     assert.deepEqual(played,direction===1?[1,2]:[2,1]);
   }
+});
+test('armed Strudel instruments handle arrivals and replay while preserving other routes',()=>{
+  const {music,notes,window}=fixture(),settings={defaultSound:'musical',volume:40};
+  const hits=[];
+  window.TrackStudio={trigger:key=>{hits.push(key);return true;}};
+  const rows=[[1,2,'Alex'],[1,3,'Sam']];
+  music.play(settings,'a',rows);
+  music.play(settings,'b',rows.slice(0,1),{replay:true,mode:'glass'});
+  for(const mode of ['silent','custom','bell'])assert.equal(music.play(settings,'c',rows,{mode}),false);
+  music.setPaused(true);
+  music.play(settings,'a',rows);
+  assert.deepEqual(hits,['a','a','b']);
+  assert.equal(notes.length,0);
 });

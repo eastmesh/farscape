@@ -3610,6 +3610,7 @@ async function openChannelSettings(id,name,kind='channel'){
   const identity=(kind==='channel'?channelPreferenceIds:contactPreferenceIds).get(id)||null;
   const key=identity?(kind==='channel'?identity:`${kind}:${identity}`):null;
   const target=channelSettingsTarget={id,key,kind,identity,name,record:null};
+  window.TrackStudio?.select(key);
   $('channelSettingsDelete').hidden=!(radioReady && (kind==='channel'?channelSlots.has(id):contacts.get(id)?.kind===kind));$('channelSettingsDelete').disabled=false;
   $('channelSettingsDelete').textContent=`Remove ${kind==='channel'?'channel':kind==='room'?'room':'contact'} from radio`;
   $('channelSettingsClearHistory').hidden=!conversationMessageCount(kind,id);
@@ -4338,6 +4339,7 @@ function setSoundSettings(change){
       ? 'Each sender has a note. Conversations vary the tone, and direct messages play an octave higher.'
       : 'Each message plays a short note on its track. Optional backing loops until a minute after the last message. Backing previews last eight seconds.';
     window.MessageMusic.configure(soundSettings);
+    window.TrackStudio?.configure(soundSettings);
   }
   $('soundsEnabled').checked=soundSettings.enabled;$('messageSoundsEnabled').checked=soundSettings.messages;
   $('messageSoundsSkipMuted').checked=soundSettings.skipMuted;$('messageSoundDefault').value=soundSettings.defaultSound;
@@ -4362,6 +4364,7 @@ if(window.MessageMusic){
   $('musicStop').onclick=()=>{
     const music=window.MessageMusic;
     music.setPaused(!music.paused);
+    if(music.paused)window.TrackStudio?.stopAll();
     $('musicStop').textContent=music.paused?'Resume music':'Stop music';
     $('musicStop').hidden=!music.paused && $('musicOptions').hidden;
     $('messageSoundStatus').textContent=music.paused?'Automatic music paused in this tab until you resume or reload.':'';

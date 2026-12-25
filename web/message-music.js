@@ -143,6 +143,10 @@ window.MessageMusic = (() => {
   function play(settings, key, messages, {preview=false, replay=false, mode='default'} = {}) {
     const instrument = ['pluck','flute','glass'].includes(mode);
     if (mode !== 'default' && !instrument) return false;
+    if (!paused && window.TrackStudio?.trigger(key)) {
+      for (let i=1;i<Math.min(messages.length,8);i++) window.TrackStudio.trigger(key);
+      return true;
+    }
     const ambientPreset = Object.prototype.hasOwnProperty.call(tempos,settings.defaultSound);
     if (!ambientPreset && !instrument && settings.defaultSound !== 'musical') return false;
     // Consume silent events so the caller does not fall back to a chime.
