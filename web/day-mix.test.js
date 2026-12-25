@@ -2,7 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {dayBounds,render}=require('./day-mix');
 const event=time=>({time,level:1,midi:60,voice:'pluck'});
-const plan={seconds:60,from:100,to:200,trim:true};
+const plan={settings:{length:'60'},from:100,to:200,trim:true};
 test('local dates cover daylight saving and midnight boundaries',()=>{
   process.env.TZ='America/New_York';
   for(const [date,hours] of [['2026-03-08',23],['2026-11-01',25]]){
@@ -14,7 +14,7 @@ test('local dates cover daylight saving and midnight boundaries',()=>{
 });
 test('four-minute mix is deterministic, bounded and playable as 16-bit mono PCM',()=>{
   const events=[...Array(12).fill(event(110)),event(180)];
-  const result=render({...plan,events,seconds:240});
+  const result=render({...plan,events,settings:{length:'240'}});
   assert.equal(result.skipped,4);
   assert.equal(result.played,9);
   const b=Buffer.from(result.buffer);
@@ -24,5 +24,5 @@ test('four-minute mix is deterministic, bounded and playable as 16-bit mono PCM'
   assert.ok(b.subarray(44,2000).some(Boolean));
   assert.ok(b.subarray(-44100).some(Boolean));
   assert.ok(!b.subarray(44144,-44100).some(Boolean));
-  assert.ok(b.equals(Buffer.from(render({...plan,events,seconds:240}).buffer)));
+  assert.ok(b.equals(Buffer.from(render({...plan,events,settings:{length:'240'}}).buffer)));
 });

@@ -13,7 +13,7 @@ function fixture(){
     }}),
     createOscillator:()=>({frequency:{},connect:n=>n,start(){notes.push(this);},stop(t){this.end=t;}})
   };
-  const window={ChannelAudio:{getAudioContext:()=>ctx}};
+  const window={ChannelAudio:{getAudioContext:()=>ctx},MixEngine:require('./mix-engine')};
   vm.runInNewContext(fs.readFileSync(__dirname+'/message-music.js','utf8'),
     {window,document:{getElementById:()=>status},clearInterval,setTimeout:fn=>fn()});
   return {notes,status,ctx,window,music:window.MessageMusic};

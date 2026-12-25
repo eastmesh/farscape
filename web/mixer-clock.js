@@ -7,7 +7,7 @@
       grid:divisions.has(grid)?grid:'immediate'};
   }
   function createClock({now=()=>performance.now(),later=setTimeout,clear=clearTimeout}={}){
-    let settings=normalizeGrid(),epoch=now(),dropped=0;
+    let settings=normalizeGrid(),epoch=now(),dropped=0,aligned=false;
     const pending=new Set();
     const beat=()=>60000/settings.bpm;
     function nextBoundary(time){
@@ -71,12 +71,14 @@
         arm(job,time);
       }
     }
+    // Put a bar line at this moment, so grid triggers follow a backing track that is already playing.
+    function align(time){if(Number.isFinite(time)){epoch=time;aligned=true;}}
     function cancelAll(){
       cancelWhere(()=>true);
-      epoch=now();
+      if(!aligned)epoch=now();
       dropped=0;
     }
-    return {schedule,configure,nextBoundary,cancelAll,
+    return {schedule,configure,align,nextBoundary,cancelAll,
       cancelKey:key=>cancelWhere(job=>job.key===key),
       cancelReplay:()=>cancelWhere(job=>job.replay),
       status:()=>({...settings,epoch,queued:pending.size,dropped})};

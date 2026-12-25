@@ -3,7 +3,10 @@ window.MessageMusic = (() => {
   'use strict';
   const tempos = {night: 72, lofi: 86, pulse: 112};
   const scale = [60, 63, 65, 67, 70, 72, 75, 79];
-  let mix, session, timer, voices = 0;
+  let mix, session, timer, sounding = 0;
+  const voices = () => window.MixEngine.VOICES;
+  const isVoice = mode => Object.prototype.hasOwnProperty.call(voices(),mode);
+  const waves = new Map();
   const history = [];
   function hash(value) {
     let h = 0;
@@ -12,8 +15,8 @@ window.MessageMusic = (() => {
   }
 
   function tone(key,sender,mode){
-    const voice=['pluck','flute','glass'].includes(mode)?mode:['flute','pluck','glass'][hash(key)%3];
-    const midi=scale[hash(sender||key)%scale.length]+(voice==='glass'?12:0)+(key.startsWith('dm:')?12:0);
+    const voice=isVoice(mode)?mode:['flute','pluck','glass'][hash(key)%3];
+    const midi=scale[hash(sender||key)%scale.length]+voices()[voice].shift+(key.startsWith('dm:')?12:0);
     return {voice,midi};
   }
 
@@ -159,7 +162,7 @@ window.MessageMusic = (() => {
     const router=window.MixerRouter;
     const source=preview?'preview':replay?'replay':'live';
     if(router && !router.allowed(key,source))return true;
-    if(mode!=='default' && !['pluck','flute','glass'].includes(mode))return false;
+    if(mode!=='default' && !isVoice(mode))return false;
     if(!router)return render(settings,key,messages,options,0);
     const programState=window.TrackStudio?.state(key);
     if(mode==='default' && !['musical','night','lofi','pulse'].includes(settings.defaultSound) &&
@@ -172,7 +175,7 @@ window.MessageMusic = (() => {
   }
 
   function render(settings, key, messages, {preview=false, replay=false, replayCycle=0, mode='default'}, delay) {
-    const instrument = ['pluck','flute','glass'].includes(mode);
+    const instrument = isVoice(mode);
     const mapping=message=>window.MixerState?.mapMessage(key,message)||{pitch:0,duration:1};
     const hit=message=>window.TrackStudio?.trigger(key,{replay,replayCycle,preview,delay,...mapping(message)});
     if (!paused && messages.length && hit(messages[0])) {
@@ -183,7 +186,7 @@ window.MessageMusic = (() => {
     if (!ambientPreset && !instrument && settings.defaultSound !== 'musical') return false;
     // Consume silent events so the caller does not fall back to a chime.
     if (paused && !preview) return true;
-    const preset = ambientPreset && !window.TrackStudio?.hasBacking && settings.musicBacking === true ? settings.defaultSound : 'musical';
+    const preset = ambientPreset && !window.TrackStudio?.hasBacking && !window.BackingTrack?.active && settings.musicBacking === true ? settings.defaultSound : 'musical';
     const ctx = window.ChannelAudio.getAudioContext(window);
     if (ctx?.state !== 'running') return false;
     if (!replay && (preview || (session && (session.preview || session.preset !== preset)))) stop();
@@ -194,24 +197,28 @@ window.MessageMusic = (() => {
     }
     // Limit bursts, including when a poll delivers several conversations together.
     for (const message of messages) {
-      if (voices >= 8) break;
+      if (sounding >= 8) break;
       const osc = ctx.createOscillator(), env = ctx.createGain(), t = ctx.currentTime+delay;
       const {voice,midi}=tone(key,message[2],mode);
       const {pitch,duration}=mapping(message);
-      osc.type = voice === 'pluck' ? 'triangle' : 'sine';
-      osc.frequency.value = 440 * 2 ** ((midi + pitch - 69) / 12);
+      const shape=voices()[voice],length=duration*shape.tail;
+      if(shape.partials){
+        if(!waves.has(voice))waves.set(voice,ctx.createPeriodicWave(new Float32Array(shape.partials.length+1),new Float32Array([0,...shape.partials])));
+        osc.setPeriodicWave(waves.get(voice));
+      }else osc.type=shape.wave;
+      osc.frequency.value = 440 * 2 ** (((window.BackingTrack?.fit(midi) ?? midi) + pitch - 69) / 12);
       env.gain.setValueAtTime(0,t);
-      env.gain.linearRampToValueAtTime(.09,t+(voice === 'flute' ? .07 : .012));
-      env.gain.exponentialRampToValueAtTime(.0001,t+duration*(voice === 'pluck' ? .42 : .95));
+      env.gain.linearRampToValueAtTime(.09*shape.gain,t+shape.attack);
+      env.gain.exponentialRampToValueAtTime(.0001,t+length);
       const strip=ctx.createGain();
       strip.gain.value=window.MixerRouter?.gain(key)??1;
       const unbind=window.MixerRouter?.bind(key,level=>strip.gain.setTargetAtTime(level,ctx.currentTime,.005));
       osc.connect(env).connect(strip);
       strip.connect(mix);
-      voices++;
+      sounding++;
       const note={replay,finish(){
         if(!active.delete(note))return;
-        voices--;
+        sounding--;
         unbind?.();osc.onended=null;env.disconnect();strip.disconnect();osc.stop();
       }};
       active.add(note);

@@ -6,9 +6,9 @@
   let stopped=false,generation=0,replayGeneration=0,radio,master=100,backing=100;
   let replay=false,liveDuringReplay=true;
   const percent=(x,fallback)=>Number.isFinite(x)?Math.min(100,Math.max(0,x)):fallback;
-  function notify(kind='change',key){
+  function notify(kind='change',key,source){
     for(const fn of listeners){
-      try{fn({kind,key});}catch(error){console.error('Mixer listener',error);}
+      try{fn({kind,key,source});}catch(error){console.error('Mixer listener',error);}
     }
   }
   function track(key){return {...(tracks.get(key)||{level:100,mute:false,solo:false})};}
@@ -50,7 +50,7 @@
     const play=(delay=0)=>{
       if(stamp!==generation || (source==='replay' && playbackStamp!==replayGeneration) || !allowed(key,source))return;
       render(delay);
-      if(key!==undefined)notify('activity',key);
+      if(key!==undefined)notify('activity',key,source);
     };
     if(root.MixerClock && source!=='preview'){
       root.MixerClock.schedule(play,{key,replay:source==='replay',lookaheadMs});
@@ -71,6 +71,7 @@
       ()=>root.ChannelAudio?.stopAll(),
       ()=>root.MessageMusic?.stop(true),
       ()=>root.TrackStudio?.stopAll(),
+      ()=>root.BackingTrack?.silence(),
       ()=>root.DayMixer?.stop()
     ]){
       try{stop();}catch(error){console.error('Audio cleanup',error);}
@@ -99,7 +100,7 @@
     get master(){return master;},get backing(){return backing;},
     setMaster(x){master=percent(x,master);if(!master)root.MixerClock?.cancelAll();update();},
     setBacking(x){backing=percent(x,backing);update();},
-    setReplay(running,allow=liveDuringReplay){replay=!!running;liveDuringReplay=!!allow;},
+    setReplay(running,allow=liveDuringReplay){replay=!!running;liveDuringReplay=!!allow;root.BackingTrack?.playback(replay);},
     setLiveDuringReplay(value){liveDuringReplay=!!value;notify();},
     get liveDuringReplay(){return liveDuringReplay;}
   };

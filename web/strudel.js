@@ -4,16 +4,45 @@ window.TrackStudio=(()=>{
   const sessions=new Map(), drafts=new Map();
   let settings={}, trackKey;
   // Portable synth-only examples. No radio data, samples or initialization code.
+  // Every pattern sits in C minor, so any of them can play together. Avoid effects that need an
+  // AudioWorklet (shape, crush, supersaw): browsers withhold it on plain LAN HTTP. Add new ones at the end.
   const presets=[
-    ['track','Dewdrop','note("<76 83 79 74>").s("sine").attack(.004).decay(.14).sustain(0).release(.1).gain(.34)'],
-    ['track','Copper wire','note("<50 57 55 62>").s("triangle").lpf(850).decay(.22).sustain(0).gain(.24)'],
-    ['track','Twin sparks','note("<[72 79] [74 81] [69 76]> ~ ~ ~").s("sine").decay(.08).sustain(0).gain(.27)'],
-    ['track','Soft beacon','note("<[60,67] [62,69] [55,64]> ~ ~ ~").s("triangle").attack(.05).release(.3).gain(.13)'],
-    ['backing','Night ferry','note("<[48,55,64] [45,52,60] [41,48,57] [43,50,62]>").s("sine").attack(.35).release(.65).gain(.09)'],
-    ['backing','Relay lights','note("<60 57 62 55> ~ 67 [~ 71] ~ 64 ~ 69").s("triangle").decay(.13).sustain(0).gain(.14)'],
-    ['backing','Low tide','note("<36 41 38 43> ~ [~ 43] ~").s("triangle").lpf(330).attack(.02).release(.25).gain(.23)'],
-    ['backing','Switchyard','stack(\n  note("36 ~ 36 [~ 43]").s("sine").decay(.16).sustain(0).gain(.24),\n  note("~ 78 ~ [81 74]").s("triangle").decay(.04).sustain(0).gain(.08)\n)']
-  ].map(([kind,name,source],i)=>({id:'builtin:'+i,kind,name,source}));
+    ['track','Channels','Dewdrop','note("<76 83 79 74>").s("sine").attack(.004).decay(.14).sustain(0).release(.1).gain(.34)'],
+    ['track','Channels','Copper wire','note("<50 57 55 62>").s("triangle").lpf(850).decay(.22).sustain(0).gain(.24)'],
+    ['track','Direct messages','Twin sparks','note("<[72 79] [74 81] [69 76]> ~ ~ ~").s("sine").decay(.08).sustain(0).gain(.27)'],
+    ['track','Direct messages','Soft beacon','note("<[60,67] [62,69] [55,64]> ~ ~ ~").s("triangle").attack(.05).release(.3).gain(.13)'],
+    ['backing','Calm','Night ferry','note("<[48,55,64] [45,52,60] [41,48,57] [43,50,62]>").s("sine").attack(.35).release(.65).gain(.09)'],
+    ['backing','Groove','Relay lights','note("<60 57 62 55> ~ 67 [~ 71] ~ 64 ~ 69").s("triangle").decay(.13).sustain(0).gain(.14)'],
+    ['backing','Calm','Low tide','note("<36 41 38 43> ~ [~ 43] ~").s("triangle").lpf(330).attack(.02).release(.25).gain(.23)'],
+    ['backing','Groove','Switchyard','stack(\n  note("36 ~ 36 [~ 43]").s("sine").decay(.16).sustain(0).gain(.24),\n  note("~ 78 ~ [81 74]").s("triangle").decay(.04).sustain(0).gain(.08)\n)'],
+    ['track','Channels','Wooden steps','note("<[60 ~ 67 ~] [63 ~ 70 ~] [65 67 ~ ~] [58 ~ 65 ~]>").s("sine").fm(.7).fmh(4).decay(.16).sustain(0).gain(.3)'],
+    ['track','Channels','Harbour bell','note("<67 70 72 65>").s("sine").fm(1.4).fmh(3.5).decay(1.1).sustain(0).release(.3).gain(.2)'],
+    ['track','Channels','Pixel hop','note("<[60 67 72 ~] [63 70 75 ~] [58 65 70 ~]>").fast(2).mask("1 0").s("square").lpf(2400).decay(.06).sustain(0).gain(.13)'],
+    ['track','Channels','Sub post','note("<36 39 34 41>").s("triangle").lpf(280).attack(.01).decay(.5).sustain(0).gain(.42)'],
+    ['track','Channels','Glass ladder','note("<[72 75 79 84] [84 79 75 72] [70 74 77 82]>").s("sine").decay(.22).sustain(0).delay(.3).delaytime(.19).delayfeedback(.35).gain(.17)'],
+    ['track','Channels','Tape organ','note("<[48,60,67] [46,58,65] [44,56,63]>").s("sine").fm(.4).fmh(2).attack(.03).decay(.7).sustain(.2).release(.2).gain(.13)'],
+    ['track','Direct messages','Knock knock','note("60 60 ~ ~ ~ ~ ~ ~").s("triangle").lpf(700).decay(.09).sustain(0).gain(.4)'],
+    ['track','Direct messages','Paper plane','note("<[67 72 75 79] [70 74 77 82]> ~").s("sine").attack(.01).decay(.12).sustain(0).gain(.24)'],
+    ['track','Direct messages','Whisper','note("<79 84 82 77>").s("sine").vib(5).vibmod(.15).attack(.12).release(.5).gain(.14)'],
+    ['track','Rooms','Campfire','note("<[60 63 67 63] [58 62 65 62] [56 60 63 60]>").s("triangle").lpf(1300).decay(.3).sustain(0).room(.3).gain(.2)'],
+    ['track','Rooms','Long hall','note("<[60,67] [58,65] [63,70]>").s("sine").decay(.5).sustain(0).room(.7).roomsize(4).gain(.18)'],
+    ['track','Rooms','Roundtable','note("<60 63 65 67 70 72 75>").s("sine").fm(.6).fmh(2).decay(.35).sustain(0).gain(.26)'],
+    ['track','Alerts','Sonar','note("84 ~ ~ ~").s("sine").decay(.5).sustain(0).delay(.5).delaytime(.33).delayfeedback(.5).gain(.22)'],
+    ['track','Alerts','Watchtower','note("[72 79]*2 ~").s("square").lpf(1500).decay(.08).sustain(0).gain(.13)'],
+    ['track','Alerts','Radio static','stack(\n  s("pink ~ ~ ~").decay(.12).sustain(0).hpf(1800).gain(.16),\n  note("~ <67 72> ~ ~").s("sine").decay(.16).sustain(0).gain(.26)\n)'],
+    ['track','Alerts','Lone drum','s("sbd ~ <~ sbd> ~").decay(.3).sustain(0).gain(.6)'],
+    ['backing','Calm','Northern lights','setcpm(15)\nstack(\n  note("<[48,55,63,70] [44,56,60,67] [41,53,60,68] [43,55,62,70]>").s("triangle").lpf(sine.range(400,1200).slow(8)).attack(.8).release(1.5).gain(.09),\n  note("~ <84 79 87 82> ~ <75 ~ 72 77>").s("sine").decay(.8).sustain(0).delay(.5).delaytime(.75).delayfeedback(.5).gain(.07)\n)'],
+    ['backing','Calm','Solar wind','setcpm(12)\nstack(\n  s("pink").lpf(sine.range(300,1400).slow(6)).attack(.8).release(.8).gain(.07),\n  note("<[36,43] [34,41] [32,39] [34,41]>").s("sine").attack(.6).release(1).gain(.2)\n)'],
+    ['backing','Calm','Music box','setcpm(20)\nnote("<[72 79 75 79] [72 80 75 80] [77 84 80 84] [74 82 79 82]>").s("sine").fm(.8).fmh(4).decay(.7).sustain(0).room(.4).gain(.14)'],
+    ['backing','Groove','Late desk','setcpm(82/4)\nstack(\n  note("<[53,60,63,68] [55,62,65,70] [48,55,58,63] [48,55,58,63]>").struct("x ~ ~ x ~ ~ x ~").s("triangle").lpf(900).decay(.4).sustain(0).gain(.12),\n  note("<41 43 36 36> ~ ~ <~ 43 ~ 39>").s("triangle").lpf(320).release(.1).gain(.3),\n  s("sbd ~ [~ sbd] ~").gain(.5),\n  s("~ white ~ white").hpf(1500).decay(.1).sustain(0).gain(.12),\n  s("white*8").hpf(7000).decay(.03).sustain(0).gain("[.05 .03]*4").swingBy(1/3,4)\n)'],
+    ['backing','Groove','Dub mast','setcpm(70/4)\nstack(\n  note("<[36 ~ ~ 36 39 ~ ~ ~] [41 ~ ~ 41 43 ~ 39 ~]>").s("sine").release(.1).gain(.36),\n  note("~ <[60,63,67] [60,65,68]> ~ <[60,63,67] [60,65,68]>").s("square").lpf(1100).decay(.09).sustain(0).delay(.6).delaytime(.32).delayfeedback(.55).gain(.1),\n  s("~ ~ sbd ~").gain(.6),\n  s("~ white ~ white").hpf(6000).decay(.05).sustain(0).gain(.06)\n)'],
+    ['backing','Groove','Kalimba walk','setcpm(26)\nstack(\n  note("<[60 67 63 70 60 72 67 63] [56 63 60 68 56 72 63 60]>").s("sine").fm(.7).fmh(4).decay(.25).sustain(0).gain(.18),\n  note("<36 32> ~ <43 39> ~").s("triangle").lpf(350).decay(.4).sustain(0).gain(.3)\n)'],
+    ['backing','Groove','Three on eight','setcpm(28)\nstack(\n  note("<36 34 32 34>(3,8)").s("triangle").lpf(400).decay(.2).sustain(0).gain(.32),\n  note("<67 70 72 75>(5,8,2)").s("triangle").decay(.1).sustain(0).gain(.12),\n  s("white(7,16)").hpf(7000).decay(.03).sustain(0).gain(.05)\n)'],
+    ['backing','Driving','Night express','setcpm(100/4)\nstack(\n  note("<36 32 34 39>*8").s("sawtooth").lpf(sine.range(300,900).slow(4)).decay(.13).sustain(0).gain(.17),\n  note("<[60 63 67 72]*2 [56 60 63 68]*2 [58 62 65 70]*2 [63 67 70 75]*2>").s("square").lpf(1800).decay(.08).sustain(0).delay(.3).delaytime(.225).gain(.06),\n  s("sbd*4").gain(.5),\n  s("~ white ~ white").hpf(1200).decay(.12).sustain(0).gain(.12)\n)'],
+    ['backing','Driving','Packet storm','setcpm(120/4)\nstack(\n  s("sbd*4").gain(.55),\n  s("[~ white]*4").hpf(7000).decay(.04).sustain(0).gain(.09),\n  note("[~ 36 36 <36 39 34 43>]*4").s("sawtooth").lpf(500).decay(.1).sustain(0).gain(.16),\n  note("<[60,63,67] [60,63,68] [58,62,65] [58,63,67]>(3,8)").s("sawtooth").lpf(1300).decay(.15).sustain(0).gain(.05)\n)'],
+    ['backing','Driving','Arcade relay','setcpm(132/4)\nstack(\n  note("<[60 63 67 72]*4 [56 60 63 68]*4 [58 62 65 70]*4 [55 59 62 67]*4>").s("square").lpf(3000).decay(.05).sustain(0).gain(.06),\n  note("<36 32 34 31>*4").s("triangle").decay(.15).sustain(0).gain(.28),\n  s("sbd ~ sbd ~").gain(.45)\n)'],
+    ['backing','Driving','Broken antenna','setcpm(160/4)\nstack(\n  s("sbd ~ ~ ~ ~ sbd ~ ~").gain(.55),\n  s("~ ~ white ~ ~ [~ white] white ~").hpf(1300).decay(.09).sustain(0).gain(.12),\n  s("white*8").hpf(8000).decay(.02).sustain(0).gain(.05),\n  note("<[48,55,63] [44,51,60]>/2").s("triangle").lpf(1000).attack(.3).release(.6).gain(.1),\n  note("<36 ~ 32 ~>").s("sine").decay(1).sustain(0).gain(.35)\n)']
+  ].map(([kind,group,name,source],i)=>({id:'builtin:'+i,kind,group,name,source}));
   // Fetch in the parent so opaque frames need no CORS access to the radio host.
   // Only the sandbox evaluates the runtime. Share one verified download per tab.
   let runtime;
@@ -41,8 +70,17 @@ window.TrackStudio=(()=>{
       if(initial)gain.value=level;
       else gain.setTargetAtTime(level,ctx.currentTime,.005);
     }
-    function output(hap,time,cps){
-      return strudel.webaudioOutput(hap,time,cps);
+    // The scheduler swallows output errors, which left a silent loop marked as playing.
+    let warned='',ready=false;
+    function warn(error){
+      let text=String(error?.message||error).slice(0,300);
+      if(/AudioWorklet/i.test(text))text='This pattern uses an effect that needs HTTPS (such as shape, crush, distort or supersaw). Open Farscape over HTTPS or remove the effect.';
+      if(text===warned)return;
+      warned=text;
+      if(ready)report('warning',text);
+    }
+    async function output(hap,time,cps){
+      try{return await strudel.webaudioOutput(hap,time,cps);}catch(error){warn(error);}
     }
     function hit({preview=false,replay=false,replayCycle=0,delay=0,pitch=0,duration=1}={}){
       const cps=Math.max(0.5,Number(repl.scheduler.cps)||0.5);
@@ -58,7 +96,7 @@ window.TrackStudio=(()=>{
           const value={...hap.value};
           if(pitch && typeof value.note==='number')value.note+=pitch;
           else if(pitch && typeof value.freq==='number')value.freq*=2**(pitch/12);
-          strudel.superdough(value,start,hap.duration*duration/cps,cps,Number(hap.whole.begin));
+          Promise.resolve(strudel.superdough(value,start,hap.duration*duration/cps,cps,Number(hap.whole.begin))).catch(warn);
         }
       }
     }
@@ -103,6 +141,8 @@ window.TrackStudio=(()=>{
         if(!pattern)throw repl.state.evalError||Error('No pattern returned.');
         if(!loop)hit({preview:true});
         report('ready',loop?'Playing':'Enabled');
+        ready=true;
+        if(warned)report('warning',warned);
       }catch(err){fail(err);}
     };
     report('loaded','');
@@ -196,7 +236,10 @@ window.TrackStudio=(()=>{
         pending.delete(key);
         dispose(previews,key);
         if(!session.preview)dispose(sessions,key);
-        if(session.loop&&!session.preview)window.MessageMusic?.stopBacking();
+        if(session.loop){
+          if(!session.preview)window.MessageMusic?.stopBacking();
+          window.BackingTrack?.stop();
+        }
         session.ready=true;
         session.frame.hidden=true;
         (session.preview?previews:sessions).set(key,session);
@@ -206,6 +249,8 @@ window.TrackStudio=(()=>{
         refresh();
       }
       if(kind==='error' && typeof text==='string')fail(session,text);
+      // Part of the pattern could not sound. The rest keeps playing.
+      if(kind==='warning' && typeof text==='string' && session.ready){errors.set(key,text.slice(0,300));refresh();}
       return;
     }
   });
@@ -223,7 +268,11 @@ window.TrackStudio=(()=>{
     const key=()=>loop?null:trackKey;
     const ui={panel,input,status,key,end};
     const picker=panel.querySelector('select');
-    for(const p of presets)if(p.kind===(loop?'backing':'track'))picker.add(new Option(p.name,p.id));
+    for(const p of presets)if(p.kind===(loop?'backing':'track')){
+      let group=[...picker.children].find(node=>node.label===p.group);
+      if(!group){group=document.createElement('optgroup');group.label=p.group;picker.append(group);}
+      group.append(new Option(p.name,p.id));
+    }
     picker.onchange=()=>{
       const p=presets.find(item=>item.id===picker.value);
       picker.value='';

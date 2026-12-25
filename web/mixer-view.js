@@ -1,7 +1,8 @@
 // One editor and one permanent frame host. Only the visible bank of strips needs DOM.
 (function(root){
   'use strict';
-  const voices={default:'Default',pluck:'Pluck',flute:'Flute',glass:'Glass',ping:'Ping',double:'Two-tone',bell:'Bell',custom:'Custom file',silent:'Silent'};
+  const instruments={pluck:'Pluck',flute:'Flute',glass:'Glass',marimba:'Marimba',organ:'Organ',chip:'Chip',bass:'Bass',chime:'Chime'};
+  const voices={default:'Default',...instruments,ping:'Ping',double:'Two-tone',bell:'Bell',custom:'Custom file',silent:'Silent'};
   const kinds={channel:'Channel',dm:'Direct',room:'Room'};
   function matches(tracks,query,group){
     const needle=query.trim().toLowerCase();
@@ -47,10 +48,11 @@
         </div>
       </div>
       <div class="mx-bus mx-line">
-        <button data-mx="backingEdit">Edit backing</button>
+        <button data-mx="backingEdit">Strudel loop…</button>
         <label>Backing <input type="range" data-mx="backing"></label><output data-mx="backingValue"></output>
         <span data-mx="loopState"></span><button data-mx="stopBacking">Stop loop</button>
       </div>
+      <div class="mx-track" data-mx="track" role="group" aria-label="Farscape backing track"></div>
       <div class="mx-split">
         <div class="mx-console">
           <div class="mx-line mx-filters">
@@ -106,11 +108,19 @@
       });}
       catch(err){fail(err);}
     }
+    // Entries are [value, label, group]. Entries with the same group share a heading.
     function options(select,entries){
       if(select._items===JSON.stringify(entries))return;
       select._items=JSON.stringify(entries);
-      const prior=select.value;
-      select.replaceChildren(...entries.map(([value,label])=>new Option(label,value)));
+      const prior=select.value,nodes=[];
+      for(const [value,label,group] of entries){
+        const option=new Option(label,value);
+        if(!group){nodes.push(option);continue;}
+        let parent=nodes.find(node=>node.tagName==='OPTGROUP' && node.label===group);
+        if(!parent){parent=document.createElement('optgroup');parent.label=group;nodes.push(parent);}
+        parent.append(option);
+      }
+      select.replaceChildren(...nodes);
       if(entries.some(([value])=>value===prior))select.value=prior;
     }
     function strip(track){
@@ -204,7 +214,7 @@
           ui[field].checked=!!track[field];
         }
         const muted=reason(track,state);
-        ui.policy.textContent=(muted?muted+'. ':'')+(!['default','pluck','flute','glass'].includes(track.mode||'default')?'Choose Default or a musical voice to use Strudel.':'One cycle per arrival. '+(state.replayEnabled?'Replay notes on.':'Replay notes off.'));
+        ui.policy.textContent=(muted?muted+'. ':'')+(track.mode && track.mode!=='default' && !instruments[track.mode]?'Choose Default or a musical voice to use Strudel.':'One cycle per arrival. '+(state.replayEnabled?'Replay notes on.':'Replay notes off.'));
       }else ui.policy.textContent='Starts manually and repeats until stopped. The loop keeps its own tempo.';
       ui.previewTone.disabled=!!state.stopped;
       ui.load.disabled=ui.preview.disabled=!!state.stopped || !ui.code.value.trim();
@@ -216,7 +226,7 @@
         lastGood.set(selected,candidate.get(selected));candidate.delete(selected);
       }
       ui.revert.hidden=!lastGood.has(selected) || lastGood.get(selected)===ui.code.value;
-      options(ui.preset,[['','Open preset…'],...(studio?.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,'Built-in · '+p.name]),...(state.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,p.name])]);
+      options(ui.preset,[['','Open preset…'],...(studio?.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,p.name,'Built-in · '+p.group]),...(state.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,p.name,'Saved'])]);
       ui.presetTools.hidden=!ui.preset.value || ui.preset.value.startsWith('builtin:');
     }
     function update(next){
@@ -239,6 +249,7 @@
       }
       if(document.activeElement!==ui.bpm)ui.bpm.value=state.bpm??96;
       ui.grid.value=state.grid||'immediate';
+      drawTrack?.();
       for(const id of ['liveDuringReplay','replayEnabled'])ui[id].checked=!!state[id];
       options(ui.group,[['','All groups'],...[...new Set(state.tracks.map(t=>t.group).filter(Boolean))].map(g=>[g,g])]);
       ui.warning.textContent=root.MixerState?.storageWarning?.()||'';
@@ -247,6 +258,14 @@
       if(selected===undefined || (selected!=='backing'&&!target()))choose(state.tracks[0]?.key??'backing');
       else{drawBank();inspector();}
     }
+    const drawTrack=root.BackingTrack?.mount(ui.track);
+    ui.track.addEventListener('backing-code',event=>{
+      if((drafts.get('backing')||studio?.draft?.(null)) && !root.confirm('Replace the Strudel backing draft with this track?'))return;
+      choose('backing',true);
+      setDraft(event.detail);
+      inspector();
+      say('Backing track copied into the Strudel editor. Press Load code to play it.');
+    });
     const refresh=()=>{start=0;drawBank();};
     ui.search.oninput=ui.group.onchange=refresh;
     ui.back.onclick=()=>{el.classList.remove('mx-editing');drawBank();ui.search.focus();};
@@ -258,7 +277,7 @@
     for(const id of ['master','backing'])ui[id].oninput=()=>{ui[id+'Value'].textContent=ui[id].value+'%';send(id,{level:+ui[id].value});};
     for(const id of ['liveDuringReplay','replayEnabled'])ui[id].onchange=()=>send(id,{enabled:ui[id].checked});
     for(const id of ['pitchBySender','durationByLength','mode'])ui[id].onchange=()=>send('track',{key:selected,patch:{[id]:id==='mode'?ui.mode.value:ui[id].checked}});
-    ui.bpm.onchange=ui.grid.onchange=()=>send('clock',{bpm:+ui.bpm.value,grid:ui.grid.value});
+    ui.bpm.onchange=ui.grid.onchange=()=>Promise.resolve(send('clock',{bpm:+ui.bpm.value,grid:ui.grid.value})).then(()=>root.BackingTrack?.changed());
     ui.previewTone.onclick=()=>send('previewTone',{key:selected});
     ui.code.oninput=()=>{
       drafts.set(selected,ui.code.value);
@@ -336,7 +355,7 @@
           clearTimeout(row.timer);
           row.timer=setTimeout(()=>row.classList.remove('mx-hit'),380);
         }
-      }else{inspector();drawBank();}
+      }else{inspector();drawBank();drawTrack?.();}
     });
     const resize=new ResizeObserver(()=>{if(!el.hidden)drawBank();});
     resize.observe(ui.bank);

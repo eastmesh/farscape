@@ -15,12 +15,19 @@ Use this guide with Farscape 0.13.0 or later in the main web client. Start with 
 
 In Mixer, save any draft you want to keep before choosing **Open preset…**. Each built-in option replaces the draft and turns off online sample maps. **Preview 3s** lets you audition it. Click inside the player when prompted. Edit the code and save a named copy to keep a variation. The track palette and Settings backing editor also offer **Try a local preset…**.
 
-| Track instrument | Sound | Backing loop | Sound |
-| --- | --- | --- | --- |
-| Dewdrop | Short, clear ping | Night ferry | Slowly shifting chords |
-| Copper wire | Low, rounded pluck | Relay lights | Syncopated pulses |
-| Twin sparks | Two quick notes | Low tide | Filtered bass |
-| Soft beacon | Gentle two-note chord | Switchyard | Bass and high ticks |
+All presets are in C minor, like Farscape's message notes, so they can play together. They use only synthesized sounds.
+
+| For | Presets |
+| --- | --- |
+| Channels | Dewdrop, Copper wire, Wooden steps, Harbour bell, Pixel hop, Sub post, Glass ladder, Tape organ |
+| Direct messages | Twin sparks, Soft beacon, Knock knock, Paper plane, Whisper |
+| Rooms | Campfire, Long hall, Roundtable |
+| Alerts | Sonar, Watchtower, Radio static, Lone drum |
+| Calm backing | Night ferry, Low tide, Northern lights, Solar wind, Music box |
+| Groove backing | Relay lights, Switchyard, Late desk, Dub mast, Kalimba walk, Three on eight |
+| Driving backing | Night express, Packet storm, Arcade relay, Broken antenna |
+
+The groups are suggestions. Any track preset works on any conversation. To start from Farscape's own backing track, shape it in Mixer and choose **Open as Strudel code**.
 
 Farscape supplies the [pinned runtime and license](../web/vendor/strudel/README.md). Releases through v0.14.0 still load the player online.
 
@@ -38,7 +45,7 @@ Strudel and the bundled Walzer accompaniment can play together. Leave the ambien
 ## Try a track first
 
 1. In **Settings → Sounds**, enable **Play sounds** and **Play a sound when a message arrives**. Set Volume above zero.
-2. On the timeline, open the palette for one conversation. Set **Sound mode** to **Default**, Pluck, Flute or Glass. If you changed the mode, save it and reopen the palette. Silent, custom files and classic sound overrides take precedence over Strudel.
+2. On the timeline, open the palette for one conversation. Set **Sound mode** to **Default** or a musical instrument. If you changed the mode, save it and reopen the palette. Silent, custom files and classic sound overrides take precedence over Strudel.
 3. Expand **Strudel track instrument**. Paste the following single-note test. It uses a synthesizer, so leave the sample maps unchecked.
 
 ```js
@@ -69,6 +76,7 @@ The website may offer newer functions, visual tools, MIDI devices and sample lib
 - **No playback button** — Refresh the page and check that the local Farscape host is reachable. Retry without sample maps. See the [network requirements](../INSTALL.md#optional-strudel-audio).
 - **Preview works but arrivals are silent** — Check the saved sound mode, the track's mute and visibility, and whether music is paused. Test with a new incoming message.
 - **A pattern works online but fails here** — Try the single-note test, then add your functions and samples one at a time. Check the error beside the editor.
+- **A message about HTTPS** — `shape`, `crush`, `distort`, `supersaw` and similar effects need an AudioWorklet, which browsers allow only over HTTPS or on localhost. Remove the effect or set up HTTPS.
 - **No internet** — Choose a built-in Strudel preset or use synthesized voices without remote sample maps. The radio does not require the Strudel service.
 
 Only run code you trust. The browser isolates the player from Farscape's page, but a program can use processor time, produce loud sounds and make network requests. Review code before running it.

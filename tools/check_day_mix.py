@@ -54,9 +54,26 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
             assert wav.getnframes() == 240 * 22050 and wav.getframerate() == 22050
         page.click('#stopMix')
         assert page.locator('#mixPlayer').is_hidden()
+        # A mood, a custom length and compressed silence, rendered with a backing track.
+        page.select_option('#mixMood', 'rave')
+        page.select_option('#mixLength', 'custom')
+        page.fill('#mixMinutes', '0')
+        page.fill('#mixSeconds', '45')
+        page.press('#mixSeconds', 'Tab')
+        assert page.input_value('#mixSeconds') == '45' and page.input_value('#mixMood') == 'rave'
+        page.uncheck('[data-set=wholeBars]')
+        page.click('#renderMix')
+        page.wait_for_function("document.querySelector('#mixPlayer').duration===45")
+        page.click('#stopMix')
         page.set_viewport_size({'width': 375, 'height': 750})
         assert page.locator('#dayMixer').evaluate('d=>d.scrollWidth<=d.clientWidth')
         page.click('#closeMix')
+        # The backing track runs from the timeline and stops with everything else.
+        page.click('#backingToggle')
+        page.wait_for_function('BackingTrack.playing')
+        page.click('#mixerEmergency')
+        assert not page.evaluate('BackingTrack.active')
+        page.click('#mixerEmergency')
         # Also exercise the integrated Mixer with a real radio session and a fresh browser store.
         page.click('#mixerTab')
         page.locator('[data-control=edit]').first.click()

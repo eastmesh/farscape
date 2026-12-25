@@ -4388,6 +4388,7 @@ function setSoundSettings(change){
       : 'Each message plays a short note on its track. Optional backing loops until a minute after the last message. Backing previews last eight seconds.';
     window.MessageMusic.configure(soundSettings);
     window.TrackStudio?.configure(soundSettings);
+    window.BackingTrack?.configure(soundSettings);
     if(!soundSettings.enabled || !soundSettings.messages || !soundSettings.volume)window.MixerRouter?.silence();
     window.MixerController?.sync();
   }
@@ -4414,7 +4415,7 @@ if(window.MessageMusic){
   $('musicStop').onclick=()=>{
     const music=window.MessageMusic;
     music.setPaused(!music.paused);
-    if(music.paused){window.TrackStudio?.stopAll();window.DayMixer?.stop();}
+    if(music.paused){window.TrackStudio?.stopAll();window.BackingTrack?.silence();window.DayMixer?.stop();}
     $('musicStop').textContent=music.paused?'Resume music':'Stop music';
     $('musicStop').hidden=!music.paused && $('musicOptions').hidden;
     $('messageSoundStatus').textContent=music.paused?'Automatic music paused in this tab until you resume or reload.':'';
@@ -6679,7 +6680,7 @@ function sanitizeTrackLayoutEmojis(value){
 }
 // A conversation's emoji and sound: {emoji, mode, sound:{type,data}} with the custom sound file in base64. Only
 // conversations that differ from the default are kept; a custom sound without its file falls back to the default.
-const PROFILE_SOUND_MODES=['default','ping','double','bell','pluck','flute','glass','custom','silent'];
+const PROFILE_SOUND_MODES=['default','ping','double','bell','pluck','flute','glass','marimba','organ','chip','bass','chime','custom','silent'];
 function sanitizeProfileConversations(value){
   const conversations={};
   if(!value || typeof value!=='object' || Array.isArray(value))return conversations;

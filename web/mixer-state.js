@@ -38,7 +38,8 @@
     const clock=env.MixerClock;
     function preferences(raw){
       const {grid,bpm}=clock.normalizeGrid(raw||{});
-      return {grid,bpm,backingLevel:level(raw?.backingLevel),allowLive:raw?.allowLive!==false};
+      return {grid,bpm,backingLevel:level(raw?.backingLevel),allowLive:raw?.allowLive!==false,
+        ...(env.MixEngine?{track:env.MixEngine.recipe(raw?.track)}:{})};
     }
     let identity=null,generation=0,values=preferences(),warning='';
     const tracks=new Map();

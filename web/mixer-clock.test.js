@@ -71,3 +71,14 @@ test('abandoned jobs, per-track bursts and suspension cannot dump an unlimited b
   assert.equal(clock.status().dropped,200);
   assert.deepEqual(normalizeGrid({bpm:10000,grid:'unknown'}),{bpm:240,grid:'immediate'});
 });
+test('grid triggers follow a backing track and keep its bars after a cancel',()=>{
+  let time=1000;
+  const clock=createClock({now:()=>time,later:()=>1,clear(){}});
+  clock.configure({bpm:120,grid:'bar'});
+  clock.align(1300);
+  assert.equal(clock.nextBoundary(1301),3300);
+  time=1500;clock.cancelAll();
+  assert.equal(clock.nextBoundary(1500),3300);
+  clock.align(NaN);
+  assert.equal(clock.nextBoundary(1500),3300);
+});

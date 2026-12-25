@@ -84,7 +84,7 @@ Farscape checks memory every minute and removes expired records from all local r
 
 In **Settings → Sounds**, choose **Musical notes** or an ambient preset under **Sound for conversations without their own**. The original chime remains the default. Click or tap the page after opening it to enable browser audio.
 
-- **Musical notes** assigns each sender a stable pitch and each conversation a tone. DMs play an octave higher. Choose Pluck, Flute or Glass in the track palette to override the tone. Existing custom files, classic sound overrides and silent tracks keep their own behaviour.
+- **Musical notes** assigns each sender a stable pitch and each conversation a tone. DMs play an octave higher. Choose Pluck, Flute, Glass, Marimba, Organ, Chip, Bass or Chime in the track palette or Mixer to override the tone. Existing custom files, classic sound overrides and silent tracks keep their own behaviour.
 - **Late Night Mesh**, **Lo-Fi Radio** and **Packet Pulse** play short track notes by default. Enable **Loop ambient backing after messages** to add accompaniment. Eligible incoming messages in the last minute bring in bass, rhythm and lead. The backing fades out after a minute without activity. Preview lasts eight seconds. **Stop music** pauses automatic music in this tab until you resume or reload. Turn off message sounds for lasting silence.
 - **Play musical notes during timeline playback** is opt-in. Jump plays each eligible incoming message. Timed playback plays each eligible message crossed, with up to eight simultaneous notes. Replay does not increase live activity.
 - Open **Customise Walzer music** with backing enabled to set tempo (50–160 BPM), backing volume and levels for pad, keys, bass, beat and lead. Changes preview automatically and are shared across presets in your browser profile. Reset restores each preset’s own tempo and mix.
@@ -98,7 +98,7 @@ The [Mixer and Strudel guide](docs/strudel.md) covers per-radio drafts, presets,
 
 ### Strudel code
 
-In Mixer, choose a track or backing loop, then **Open preset…**. Select a built-in sound, press **Load code** and click the player button. The four instruments advance with incoming messages and the four backing patterns loop continuously. Edit the draft and save a named copy to keep your changes.
+In Mixer, choose a track or backing loop, then **Open preset…**. Select a built-in sound, press **Load code** and click the player button. Track instruments advance with incoming messages and backing patterns loop continuously. Presets are grouped by use and share a key, so they can play together. Edit the draft and save a named copy to keep your changes.
 
 [Follow the Strudel guide](docs/strudel.md) to play your first note, try a loop, stop playback and troubleshoot sample loading. Strudel code is excluded from profiles.
 
@@ -106,16 +106,30 @@ Use **Settings → Sounds → Strudel backing loop** for continuous playback. Fo
 
 - The backing loop runs independently of traffic. **Stop all Strudel** removes every player. Turning off message sounds also stops them.
 - For a track, the preview plays cycle zero. Each incoming message advances one cycle, with up to 32 onsets and a two-second maximum cycle interval. Long releases and effects can extend beyond the cycle. Use a default or musical instrument sound mode. Silent, file and classic overrides keep their existing behaviour. For replay, enable timeline notes.
-- This uses the official [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) runtime (AGPL-3.0-or-later) from the local Farscape host in an isolated frame. All eight built-in Strudel presets work offline. The optional sample maps come from GitHub. Use only trusted code, which can make network requests. The player receives code, volume and triggers without chat content or radio identifiers.
+- This uses the official [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0) runtime (AGPL-3.0-or-later) from the local Farscape host in an isolated frame. All built-in Strudel presets work offline and over plain HTTP. Effects that need an AudioWorklet (such as `shape`, `crush`, `distort` and `supersaw`) work only where Farscape is opened over HTTPS or on localhost, and Farscape says so when a pattern uses one. The optional sample maps come from GitHub. Use only trusted code, which can make network requests. The player receives code, volume and triggers without chat content or radio identifiers.
 - The shared target is Strudel's JavaScript pattern language. Browser permissions, sample availability and worklet support can vary. Site-only visual widgets, external MIDI, arbitrary network hosts and editor extensions are outside this integration. Existing bundled Walzer presets still work offline.
 
 ### Day Mix
 
-Open **Day Mix** beside the timeline speed control or in **Settings → Sounds**. Pick a local calendar day and a duration of 1, 2, 4 or 8 minutes. The default fits the first and last eligible messages into four minutes. **Midnight to midnight** preserves the quiet time at either end. The oldest day in the rolling window and today can be partial.
+Open **Day Mix** beside the timeline speed control, in Mixer or in **Settings → Sounds**, and pick a local calendar day. Choose a **Mood** for a finished-sounding song in one step, press **Surprise me**, or set everything yourself. **Field recording** is the plain mix with nothing added. Your settings are remembered in this browser.
 
-Adjust Level, Mute and Solo to balance the export. Click **Render WAV** and then Play or **Download WAV**. Nothing plays automatically. The controls affect only this snapshot. Reopen Day Mix to refresh the selection. **Stop mix**, editing the mix and closing the dialog discard the current render.
+- **Time:** a run length from 10 seconds to 10 minutes, or **Auto** for one beat per message. **Compress dead air** removes a share of every silence beyond the length you choose, so conversations keep their rhythm while the hours between them shrink. **Midnight to midnight** keeps the quiet at either end, and the day can play backwards.
+- **Rhythm:** BPM from 40 to 200 (or **Tap tempo**), snapping to a grid, swing, note length and how many notes may sound at once. **End on a whole bar** adjusts the length slightly to fit.
+- **Sound:** key, scale, echo, reverb, warmth, vinyl crackle and loudness.
+- **Backing track:** any built-in style or **My Mixer backing track**, with an intro. It can build with the day's activity and dip under each message.
 
-Day Mix follows timeline timestamps and skips outgoing, blocked, muted, hidden and silent conversations. It uses built-in voices and sender pitches, substituting these for custom recordings and Strudel code. Eight notes can overlap. The result reports any skipped events. The local 22,050 Hz mono WAV contains audio only. A four-minute download is about 10.6 MB.
+Each conversation has Level, Mute, Solo, Instrument and Octave. Click **Render WAV**, then Play or **Download WAV**. Nothing plays automatically. While it plays, the map and status show the original time of day; click the map to jump. The controls affect only this snapshot. Reopen Day Mix to refresh the selection. **Stop mix**, editing the mix and closing the dialog discard the current render.
+
+Day Mix follows timeline timestamps and skips outgoing, blocked, muted, hidden and silent conversations. Custom recordings and Strudel code are replaced by built-in voices. The result reports any skipped notes. The local 22,050 Hz mono WAV contains audio only. A four-minute download is about 10.6 MB. The oldest day in the rolling window and today can be partial.
+
+### Backing track
+
+Mixer has a backing track built into Farscape, with nothing to install or download. Pick one of nine styles, press **Play backing track**, and use **New variation** for different notes and chords. **Shape the track** sets the key, scale, swing, energy and the level of each part. The Mixer's BPM is its tempo, and the **Backing** fader its level.
+
+- **Play during timeline playback** starts and stops it with the timeline. **Play while live messages arrive** starts it with a live message sound and fades it after a quiet minute. Both are off until you choose them. The **♫** button beside the timeline's speed control plays it at any time.
+- Choose a **Grid** in Mixer to land live and replayed notes on its beat. **Keep message notes in key** moves them to its key and scale.
+- **Download loop** saves the eight bars as a WAV. **Open as Strudel code** writes them as a program you can edit. It sounds similar rather than identical, because Strudel uses its own instruments.
+- One backing plays at a time: starting it stops a Strudel loop or ambient backing, and starting a Strudel loop stops it.
 
 ## Notifications
 

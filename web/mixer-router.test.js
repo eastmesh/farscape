@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
 
 function fixture(){
-  const window={};
+  const window={MixEngine:require('./mix-engine')};
   const env={window,setTimeout,clearTimeout,clearInterval,console,performance};
   for(const file of ['channel-audio','mixer-router','message-music']){
     vm.runInNewContext(fs.readFileSync(__dirname+'/'+file+'.js','utf8'),env);

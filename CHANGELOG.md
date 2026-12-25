@@ -9,6 +9,11 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-25
 
+- Day Mix can now shape the song: choose a mood or press Surprise me, set BPM or tap it, pick any length from 10 seconds to 10 minutes, compress dead air, snap to a grid with swing, change key and scale, and add echo, reverb, warmth or vinyl crackle. Each conversation can have its own instrument and octave, and a map shows the time of day being played.
+- Farscape has its own backing track. Choose one of nine styles in Mixer, shape its key, energy and parts, and play it any time, during timeline playback or while live messages arrive. Day Mix can put the same track behind a day's messages.
+- Five new instruments for channels, direct messages and rooms: Marimba, Organ, Chip, Bass and Chime.
+- Strudel has 27 more built-in presets, grouped by use. All of them share a key and work over plain HTTP.
+- A Strudel loop that uses an unavailable sound or effect now says so instead of showing Playing in silence.
 - Strudel runs locally with four track instruments and four backing loops. Built-in presets work without internet access. Online sample maps remain optional.
 
 ## 2026-12-25 · 0.14.0

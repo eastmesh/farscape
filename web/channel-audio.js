@@ -101,7 +101,7 @@ async function play(blob,env=globalThis,timeoutMs=2000,volume=1,key,source=key==
  }else await run();
 }
 const MAX_FILE_BYTES=1024*1024,MAX_TOTAL_BYTES=10*MAX_FILE_BYTES;
-const BUILT_IN_SOUNDS=['default','ping','double','bell'],SOUND_MODES=[...BUILT_IN_SOUNDS,'pluck','flute','glass','custom','silent'];
+const BUILT_IN_SOUNDS=['default','ping','double','bell'],SOUND_MODES=[...BUILT_IN_SOUNDS,'pluck','flute','glass','marimba','organ','chip','bass','chime','custom','silent'];
 function soundMode(mode,hasFile){return SOUND_MODES.includes(mode)?mode:(hasFile?'custom':'default');}
 // Each built-in sound is a list of notes: [start s, length s, Hz, peak, decay per s (0 = flat with short fades)].
 const SOUND_NOTES={
