@@ -393,7 +393,7 @@ impl App {
             if let Purpose::Rotate(op) = purpose {
                 self.fail_rotation(op);
             } else if let Purpose::Send(key, id) = purpose {
-                self.set_status(key, id, Status::Failed);
+                self.send_failed(key, id);
             }
         }
         // Whatever was not answered by now never will be: the radio may or may not have it.
@@ -468,14 +468,14 @@ impl App {
         if let (Request::SendChannelText { index, text, .. }, Purpose::Send(key @ ChatKey::Channel(secret), id)) = (&request, &purpose) {
             // The slot was checked when the message was written; it may have been changed since.
             if !self.channels.iter().any(|c| c.idx == *index && c.secret == *secret && self.confirmed_channels.contains(index)) {
-                self.set_status(*key, *id, Status::Failed);
+                self.send_failed(*key, *id);
                 self.note("Channel changed before queued message could be sent".into());
                 return;
             }
             // A rename can leave a queued packet too long. The firmware silently
             // truncates it, which would also strip the multipart end marker.
             if !self.channel_text_fits(text) {
-                self.set_status(*key, *id, Status::Failed);
+                self.send_failed(*key, *id);
                 self.note("Channel message no longer fits with the current node name".into());
                 return;
             }
@@ -614,7 +614,9 @@ impl App {
                         remote.busy = None;
                         remote.login_error = Some("Companion did not acknowledge the login command.".into());
                     }
-                    (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
+                    (_, Purpose::Send(key, id)) => {
+                self.send_failed(key, id);
+            }
                     (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, "The companion did not answer".into()),
                     (_, Purpose::Command(pk)) => self.admin(pk).refused("the companion did not answer", now()),
                     (_, Purpose::Change(id) | Purpose::NodeChange(id)) => self.settle(id, Err("the radio did not answer, so it may not have been saved")),
@@ -743,7 +745,9 @@ impl App {
         match (request, purpose) {
             (_, Purpose::NewNode(c)) => self.heard_not_added(*c),
             (Request::NextMessage, _) => self.syncing = false,
-            (_, Purpose::Send(key, id)) => self.set_status(key, id, Status::Failed),
+            (_, Purpose::Send(key, id)) => {
+                self.send_failed(key, id);
+            }
             (_, Purpose::Admin(pk, ask, _)) => self.admin(pk).ask_failed(ask, "The companion couldn't send the request".into()),
             (_, Purpose::Command(pk)) => self.admin(pk).refused("the companion couldn't send it", now()),
             (_, Purpose::Change(id) | Purpose::NodeChange(id)) => self.settle(id, Err("the radio gave an answer Farscape doesn't understand")),
@@ -769,8 +773,9 @@ impl App {
             (Request::NextMessage, _) => self.syncing = false,
             (Request::GetChannel(_), _) => {}
             (_, Purpose::Send(key, id)) => {
-                self.set_status(key, id, Status::Failed);
-                self.toast(format!("Send failed: {why}"));
+                if self.send_failed(key, id) {
+                    self.toast(format!("Send failed: {why}"));
+                }
             }
             // Optional settings and look-ups: older firmware simply doesn't support them.
             (
@@ -1181,7 +1186,7 @@ impl App {
             self.awaiting_ack.remove(i);
             let ChatKey::Contact(pk) = key else { continue };
             if attempt >= MAX_ATTEMPTS || !self.connected() {
-                self.set_status(key, id, Status::Failed);
+                self.send_failed(key, id);
                 continue;
             }
             if let Some(m) = self.msg_mut(key, id) {
@@ -2179,6 +2184,16 @@ impl App {
 
     fn msg_mut(&mut self, key: ChatKey, id: u64) -> Option<&mut Message> {
         self.chats.get_mut(&key)?.msgs.iter_mut().rev().find(|m| m.id == id)
+    }
+
+    /// A send came to nothing. Returns whether the message failed with it: one confirmed late, while a retry of it was
+    /// under way, was delivered whatever became of the retry.
+    fn send_failed(&mut self, key: ChatKey, id: u64) -> bool {
+        let failed = !self.msg_ref(key, id).is_some_and(|m| matches!(m.status, Status::Delivered(_)));
+        if failed {
+            self.set_status(key, id, Status::Failed);
+        }
+        failed
     }
 
     fn set_status(&mut self, key: ChatKey, id: u64, s: Status) {
@@ -3362,6 +3377,44 @@ pub(crate) mod tests {
                 assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Delivered(200));
             }
             assert!(app.awaiting_ack.is_empty() && app.overdue_acks.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_retry_that_fails_after_a_late_confirmation_leaves_the_message_delivered() {
+        type End = (&'static str, fn(&mut App));
+        let ends: [End; 4] = [
+            ("no answer", |app| {
+                let (request, purpose) = match app.session.waiting() {
+                    Some((r, Purpose::Send(key, id))) => (r.clone(), Purpose::Send(*key, *id)),
+                    _ => panic!("the retry is waiting for its answer"),
+                };
+                app.session.sent(request, purpose, ANSWER_TIMEOUT);
+                app.tick();
+            }),
+            ("radio error", |app| app.receive(&[1, 3])),
+            ("unexpected answer", |app| app.receive(&[0])),
+            ("link dropped", |app| app.disconnect()),
+        ];
+        for (how, end) in ends {
+            let (mut app, _sent) = connected_app();
+            let key = ChatKey::Contact([0x42; 32]);
+            app.send_text(key, "hello");
+            let id = app.chats[&key].msgs.last().unwrap().id;
+            app.send_queued(|r| matches!(r, Request::SendText { .. }));
+            app.receive(&[6, 0, 0xEF, 0xBE, 0xAD, 0xDE, 0x88, 0x13, 0, 0]);
+            app.msg_mut(key, id).unwrap().deadline = Some(Instant::now() - Duration::from_secs(1));
+            app.check_acks();
+            app.send_queued(|r| matches!(r, Request::SendText { attempt: 1, .. }));
+            app.receive(&[0x82, 0xEF, 0xBE, 0xAD, 0xDE, 200, 0, 0, 0]);
+            let (failed, toasts) = (app.diagnostics.failed, app.toasts.len());
+            end(&mut app);
+            assert!(!app.session.busy(), "{how}: the retry is over");
+            assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Delivered(200), "{how}");
+            assert_eq!(app.diagnostics.failed, failed, "{how}: no failure is counted");
+            assert_eq!(app.toasts.len(), toasts, "{how}: no failure is announced");
+            assert!(!queued_commands(&app).iter().any(|r| matches!(r, Request::SendText { .. })), "{how}: nothing is sent again");
+            assert!(app.awaiting_ack.is_empty(), "{how}");
         }
     }
 
