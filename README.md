@@ -92,7 +92,7 @@ In **Settings → Sounds**, choose **Musical notes** or an ambient preset under 
 
 ### Mixer
 
-Open the sliders button beside Chat and Timeline, or visit `?view=mixer`. Choose a conversation to change its sound, adjust its level or try a short preview. Mute quiets one strip and Solo isolates selected strips. The activity lights show triggers. **Stop audio** silences playback across views. **Resume alerts** allows new events without restarting loops.
+Open the sliders button beside Chat and Timeline, or visit `?view=mixer`. Choose a conversation to change its sound, adjust its level or try a short preview. Mute quiets one strip and Solo isolates selected strips. The activity lights show triggers. **Message length sets note length** lets you choose how long short and long messages play, from 20% to 400%. **Sender notes** lists people heard on the track, so you can choose the note each one plays. These choices are stored in this browser without the senders' names. **Stop audio** silences playback across views. **Resume alerts** allows new events without restarting loops.
 
 The [Mixer and Strudel guide](docs/strudel.md) covers per-radio drafts, presets, replay and timing. Copy any v0.13.0 editor text before updating.
 
@@ -118,9 +118,11 @@ Open **Day Mix** beside the timeline speed control, in Mixer or in **Settings �
 - **Sound:** key, scale, echo, reverb, warmth, vinyl crackle and loudness.
 - **Backing track:** any built-in style or **My Mixer backing track**, with an intro. It can build with the day's activity and dip under each message.
 
-Each conversation has Level, Mute, Solo, Instrument and Octave. Click **Render WAV**, then Play or **Download WAV**. Nothing plays automatically. While it plays, the map and status show the original time of day; click the map to jump. The controls affect only this snapshot. Reopen Day Mix to refresh the selection. **Stop mix**, editing the mix and closing the dialog discard the current render.
+Each conversation has Level, Mute, Solo, Instrument and Octave. Choose **Strudel code…** as an instrument, or as the backing style, to define the sound with your own program or a preset, and press **Try sound** to hear it. Each message plays the program's next cycle, repeating after 16 (after 8 where message length changes the notes). A backing plays its first eight cycles, one per bar at the mix's BPM. Programs are rendered in the same isolated frame as live ones, their loudness is evened out, and the code is kept in this browser for the selected radio, apart from the live track's code. Run only code you trust.
 
-Day Mix follows timeline timestamps and skips outgoing, blocked, muted, hidden and silent conversations. Custom recordings and Strudel code are replaced by built-in voices. The result reports any skipped notes. The local 22,050 Hz mono WAV contains audio only. A four-minute download is about 10.6 MB. The oldest day in the rolling window and today can be partial.
+**Message length** makes longer messages play longer notes. Notes chosen for senders and note lengths set for a track in Mixer apply here too. Click **Render WAV**, then Play or **Download WAV**. Nothing plays automatically. While it plays, the map and status show the original time of day; click the map to jump. The controls affect only this snapshot. Reopen Day Mix to refresh the selection. **Stop mix**, editing the mix and closing the dialog discard the current render.
+
+Day Mix follows timeline timestamps and skips outgoing, blocked, muted, hidden and silent conversations. Custom recordings are replaced by built-in voices, and so are a live track's Strudel programs unless you choose Strudel code here. The result reports any skipped notes. The local 22,050 Hz mono WAV contains audio only. A four-minute download is about 10.6 MB. The oldest day in the rolling window and today can be partial.
 
 ### Backing track
 

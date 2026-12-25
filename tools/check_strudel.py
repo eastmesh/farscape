@@ -108,6 +108,35 @@ with sync_playwright() as playwright:
             print(preset['name'], round(frame.evaluate('peak'), 3), flush=True)
         for tab in tabs:
             tab.close()
+    # Day Mix renders programs without a player. Every preset must give finite, audible, unclipped samples.
+    tab = play('note("60").s("sine")', False)
+    for result in tab.evaluate('''async () => {
+      const results=[];
+      for(let i=0;i<TrackStudio.presets.length;i+=6)results.push(...await Promise.all(TrackStudio.presets.slice(i,i+6).map(async p=>{
+        const {list,problem}=await TrackStudio.render(p.source,p.kind==='backing'?{cycles:8,bpm:120}:{cycles:4}).promise;
+        let peak=0;for(const part of list)for(const n of part)peak=Math.max(peak,Number.isFinite(n)?Math.abs(n):99);
+        return [p.name,p.kind,list.length,list[0].length,peak,problem];
+      })));
+      return results;
+    }'''):
+        name, kind, parts, length, peak, problem = result
+        assert not problem and .005 < peak < 1.5, result
+        assert parts == (1 if kind == 'backing' else 4), result
+        assert kind == 'track' or length == 8 * 2 * 22050, result
+    # Longer messages must last longer, and pitch must move named notes as well as numbers.
+    lengths = tab.evaluate('''async () => {
+      const size=async (code,options)=>(await TrackStudio.render(code,{cycles:1,...options}).promise).list[0];
+      const code='note("60").s("sine").decay(.2).sustain(0)';
+      const crossings=part=>{let n=0;for(let i=1;i<2000;i++)if(part[i-1]<0&&part[i]>=0)n++;return n;};
+      const named='n("0").scale("C4:minor").s("sine")';
+      return [(await size(code,{duration:.4})).length,(await size(code,{duration:2})).length,
+        crossings(await size(named,{})),crossings(await size(named,{pitch:12}))];
+    }''')
+    assert lengths[1] > 3 * lengths[0], lengths
+    assert abs(lengths[3] - 2 * lengths[2]) <= 2, lengths
+    assert 'nosuchsound' in tab.evaluate('TrackStudio.render(`s("nosuchsound")`).promise.then(()=>"",e=>e.message)')
+    assert tab.locator('iframe').count() == 1
+    tab.close()
     # A loop that cannot sound says why instead of only showing Playing.
     tab = play('note("c3").s("supersaw")', True)
     start(tab)

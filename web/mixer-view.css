@@ -49,6 +49,10 @@
 #mixerView .mx-knobs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:4px 18px;margin:8px 0}
 #mixerView .mx-knobs label{display:grid;grid-template-columns:54px minmax(0,1fr) 5ch}
 #mixerView .mx-knobs input[type=range]{width:100%}
+#mixerView .mx-inspector summary{cursor:pointer;padding:8px 0;font-weight:600}
+#mixerView .mx-senders{display:grid;gap:4px;max-height:260px;overflow:auto}
+#mixerView .mx-senders label{display:grid;grid-template-columns:minmax(0,1fr) 130px}
+#mixerView .mx-senders span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mixerView .mx-split{display:grid;grid-template-columns:minmax(0,1fr) clamp(342px,34vw,545px);gap:var(--mx-gap);align-items:start}
 #mixerView .mx-console,#mixerView .mx-inspector{min-width:0}
 #mixerView [data-mx=search]{flex:1;min-width:128px}

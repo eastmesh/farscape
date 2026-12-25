@@ -131,3 +131,51 @@ test('the engine is served, cached offline and loaded before what uses it',()=>{
   const at=file=>html.indexOf('src="'+file);
   assert.ok(at('mix-engine.js')<at('mixer-state.js') && at('backing-track.js')<at('app.js') && at('message-music.js')<at('backing-track.js'));
 });
+test('dipping under messages is gradual, so it never clicks',()=>{
+  // Compare a steady pad with and without dips: the difference must change slowly from sample to sample.
+  const events=Array.from({length:30},(_,i)=>({...event(i*10),level:1e-6}));
+  const parts=Object.fromEntries(Object.keys(E.PARTS).map(p=>[p,p==='pad'?100:0]));
+  const pcm=duck=>new Int16Array(E.renderMix(day(events,{length:'20',backing:'drift',backingLevel:100,duck,build:false},{backing:{style:'drift',parts}})).buffer,44);
+  const on=pcm(true),off=pcm(false);
+  let change=0,dipped=0;
+  for(let i=1;i<on.length;i++){
+    change=Math.max(change,Math.abs((on[i]-off[i])-(on[i-1]-off[i-1])));
+    dipped=Math.max(dipped,Math.abs(on[i]-off[i]));
+  }
+  assert.ok(dipped>800);
+  assert.ok(change<dipped*.2,change+' '+dipped);
+});
+test('Strudel sounds play a new cycle per message and share the level control',()=>{
+  const cycles=[new Float32Array(400).fill(.02),new Float32Array(400).fill(.01)];
+  const events=[0,50,100].map(time=>({...event(time),sound:0}));
+  const {buffer,played}=E.renderMix(day(events,{length:'30'},{sounds:[cycles]}));
+  const pcm=new Int16Array(buffer,44),at=seconds=>pcm[Math.round(seconds*22050)+50]/32767;
+  assert.equal(played,3);
+  assert.ok(Math.abs(at(0)-.18)<.001 && Math.abs(at(13.75)-.09)<.001 && Math.abs(at(27.5)-.18)<.001);
+  // An octave up lasts half as long.
+  const high=new Int16Array(E.renderMix(day(events.map(e=>({...e,bend:12})),{length:'30'},{sounds:[cycles]})).buffer,44);
+  assert.ok(high[150]&&!high[250]&&pcm[250]);
+});
+test('a Strudel backing repeats every eight bars under the messages',()=>{
+  const bpm=120,loop=new Float32Array(8*2*22050);
+  loop.fill(.1,0,2000);
+  const {buffer}=E.renderMix(day([{...event(0),level:1e-6}],{length:'40',bpm,backing:'strudel',backingLevel:100,build:false,duck:false},{backingLoop:loop}));
+  const pcm=new Int16Array(buffer,44);
+  for(const start of [0,16,32])assert.ok(pcm[start*22050+500]>1000);
+  assert.ok(Math.abs(pcm[8*22050])<5);
+});
+test('message length changes how long a note lasts',()=>{
+  assert.equal(E.lengthFactor(0,0),1);assert.equal(E.lengthFactor(500,0),1);
+  assert.ok(E.lengthFactor(2,100)<.5 && E.lengthFactor(130,100)===2.5);
+  const last=duration=>{
+    const pcm=new Int16Array(E.renderMix(day([{...event(0),duration}],{length:'20'})).buffer,44);
+    let i=pcm.length-1;while(!pcm[i])i--;return i/22050;
+  };
+  assert.ok(last(.4)<.41 && last(2.5)>last(.4)*3);
+});
+test('high notes leave out overtones the sample rate cannot hold',()=>{
+  // MIDI 108 is 4186 Hz: a square wave's third harmonic would fold back to 9,492 Hz.
+  const pcm=new Int16Array(E.renderMix(day([{...event(0,108),voice:'chip'}],{length:'10'})).buffer,44);
+  const power=hz=>{let c=0,s=0;for(let i=300;i<2300;i++){c+=pcm[i]*Math.cos(2*Math.PI*hz*i/22050);s+=pcm[i]*Math.sin(2*Math.PI*hz*i/22050);}return Math.hypot(c,s);};
+  assert.ok(power(9492)<power(4186)*.01);
+});

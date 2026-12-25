@@ -18,6 +18,15 @@
     }
     return rows.sort((a,b)=>a.position-b.position);
   }
+  // People heard on a track, newest first, for choosing their notes.
+  function senders(key){
+    const track=tracks().find(t=>t.key===key),names=new Set();
+    if(track)for(let i=data.length-1;i>=0&&names.size<30;i--){
+      const message=data[i];
+      if(message[0]===track.id && message[2] && !isOutgoingMessage(message))names.add(message[2]);
+    }
+    return [...names];
+  }
   function refresh(){
     frame=0;
     emergency.textContent=router.stopped?'Resume alerts':'Stop audio';
@@ -30,7 +39,7 @@
     mixer.update({scope:radio||'',tracks:tracks(),master:soundSettings.volume,backing:config.backingLevel,
       bpm:config.bpm,grid:config.grid,stopped:router.stopped,connected:radioReady,playing:playbackRunning,
       liveDuringReplay:config.allowLive,replayEnabled:!!soundSettings.musicReplay,audioEnabled:soundSettings.enabled && soundSettings.messages,
-      presets,queued:clock.queued,dropped:clock.dropped});
+      presets,senders,queued:clock.queued,dropped:clock.dropped});
   }
   function sync(){
     if(!frame)frame=requestAnimationFrame(refresh);
@@ -125,7 +134,7 @@
           return;
         }
         const voice=track.mode;
-        window.MessageMusic.play({...soundSettings,defaultSound:'musical'},key,[[0,0,'Mesh']],{preview:true,mode:voice});
+        window.MessageMusic.play({...soundSettings,defaultSound:'musical'},key,[[0,0,p.sender||'Mesh','x'.repeat(p.length||0)]],{preview:true,mode:voice});
         break;
       }
       default:throw Error('Unknown mixer action.');

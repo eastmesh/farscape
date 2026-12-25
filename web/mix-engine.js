@@ -140,10 +140,12 @@ function barEvents(plan,index,energy=plan.energy/100){
 }
 
 const SIZE=4096,tables=new Map();
-function wave(name,{wave:type,partials}){
+// Leave out harmonics above what the sample rate can hold. They fold back as a harsh buzz.
+function wave(voice,{wave:type,partials},step){
+  const limit=Math.min(12,Math.max(1,Math.floor(SIZE*.45/step))),name=voice+':'+limit;
   if(tables.has(name))return tables.get(name);
-  const harmonics=partials||(type==='triangle'?Array.from({length:12},(_,i)=>i%2?0:(i%4?-1:1)*.81/((i+1)*(i+1))):
-    type==='square'?Array.from({length:9},(_,i)=>i%2?0:1/(i+1)):[1]);
+  const harmonics=(partials||(type==='triangle'?Array.from({length:12},(_,i)=>i%2?0:(i%4?-1:1)*.81/((i+1)*(i+1))):
+    type==='square'?Array.from({length:9},(_,i)=>i%2?0:1/(i+1)):[1])).slice(0,limit);
   const table=new Float32Array(SIZE+1);
   let peak=0;
   for(let i=0;i<=SIZE;i++){
@@ -161,9 +163,9 @@ const BACKING_VOICES={
 };
 // Add one pitched note. Loops wrap their tails round to the start, so the seam is silent.
 function addNote(out,start,midi,voice,seconds,level,rate,wrap){
-  const own=BACKING_VOICES[voice],shape=own||VOICES[voice],table=wave(own?'backing-'+voice:voice,shape);
+  const own=BACKING_VOICES[voice],shape=own||VOICES[voice];
   const release=own?own.release:.12,length=Math.floor((seconds+release)*rate);
-  const step=SIZE*440*Math.pow(2,(midi-69)/12)/rate;
+  const step=SIZE*440*Math.pow(2,(midi-69)/12)/rate,table=wave(own?'backing-'+voice:voice,shape,step);
   let phase=0;
   for(let j=0;j<length;j++){
     let i=start+j;
@@ -216,16 +218,16 @@ function soften(samples){
 
 const SNAPS={off:0,'1/4':1,'1/8':.5,'1/8T':1/3,'1/16':.25};
 const MIX_DEFAULTS={length:'240',bpm:96,wholeBars:false,snap:'off',swing:0,deadAir:0,gapMinutes:10,reverse:false,
-  key:0,scale:'original',noteLength:1,voices:8,echo:0,space:0,warmth:0,crackle:0,loud:false,
+  key:0,scale:'original',noteLength:1,lengthEffect:0,voices:8,echo:0,space:0,warmth:0,crackle:0,loud:false,
   backing:'none',backingLevel:60,build:true,duck:true,intro:0};
 const MOODS={
   field:{label:'Field recording',about:'Untouched timing, nothing added',set:{}},
-  night:{label:'Night Relay',about:'Slow glow after dark',set:{bpm:72,wholeBars:true,snap:'1/8',swing:20,deadAir:85,echo:35,space:45,warmth:35,noteLength:1.5,loud:true,backing:'night',backingLevel:60,intro:2}},
-  lofi:{label:'Lo-Fi Desk',about:'Swung, warm and crackly',set:{bpm:82,wholeBars:true,snap:'1/16',swing:60,deadAir:90,echo:15,space:20,warmth:60,crackle:35,loud:true,backing:'lofi',backingLevel:65,intro:2}},
+  night:{label:'Night Relay',about:'Slow glow after dark',set:{bpm:72,wholeBars:true,snap:'1/8',swing:20,deadAir:85,echo:35,space:45,warmth:35,noteLength:1.5,lengthEffect:50,loud:true,backing:'night',backingLevel:60,intro:2}},
+  lofi:{label:'Lo-Fi Desk',about:'Swung, soft and warm',set:{bpm:82,wholeBars:true,snap:'1/16',swing:60,deadAir:90,echo:15,space:20,warmth:60,loud:true,backing:'lofi',backingLevel:65,intro:2}},
   rave:{label:'Packet Rave',about:'Locked to the kick',set:{bpm:128,wholeBars:true,snap:'1/16',deadAir:100,gapMinutes:5,echo:30,space:10,noteLength:.6,voices:12,loud:true,backing:'pulse',backingLevel:75,intro:4}},
   drive:{label:'Night Drive',about:'Neon arpeggios',set:{bpm:100,wholeBars:true,snap:'1/8',deadAir:95,key:9,echo:40,space:30,loud:true,backing:'drive',backingLevel:60,intro:4}},
   dub:{label:'Dub Repeater',about:'Every packet echoes',set:{bpm:70,wholeBars:true,snap:'1/8',swing:35,deadAir:90,key:7,echo:80,space:45,warmth:30,noteLength:.7,loud:true,backing:'dub',backingLevel:70,intro:2}},
-  drift:{label:'Ionosphere',about:'Long, weightless tones',set:{bpm:60,deadAir:60,gapMinutes:30,noteLength:3,voices:16,space:85,echo:25,warmth:25,loud:true,backing:'drift',backingLevel:70,intro:1}},
+  drift:{label:'Ionosphere',about:'Long, weightless tones',set:{bpm:60,deadAir:60,gapMinutes:30,noteLength:2,lengthEffect:80,voices:16,space:85,echo:25,warmth:25,loud:true,backing:'drift',backingLevel:70,intro:1}},
   island:{label:'Sunny Mesh',about:'Major key and marimba',set:{bpm:108,wholeBars:true,snap:'1/16',swing:15,deadAir:95,key:5,scale:'major5',echo:15,space:20,noteLength:.7,loud:true,backing:'island',backingLevel:65,intro:2}},
   arcade:{label:'8-Bit Beacon',about:'Arcade speed run',set:{bpm:132,wholeBars:true,snap:'1/16',deadAir:100,gapMinutes:2,key:4,noteLength:.35,voices:12,loud:true,backing:'chip',backingLevel:60,intro:2}},
   rewind:{label:'Rewind',about:'The day, backwards',set:{bpm:80,snap:'1/8T',deadAir:80,reverse:true,scale:'dorian',echo:55,space:60,noteLength:1.5,loud:true,backing:'night',backingLevel:45,intro:1}}
@@ -237,9 +239,9 @@ function mixSettings(raw){
   const length=v.length==='auto'?'auto':String(Math.round(clamp(v.length,10,600,240)));
   return {length,bpm:n('bpm',40,200),wholeBars:bool('wholeBars'),snap:pick(v.snap,SNAPS,d.snap),swing:n('swing',0,100),
     deadAir:n('deadAir',0,100),gapMinutes:n('gapMinutes',1,120),reverse:bool('reverse'),key:n('key',0,11),
-    scale:pick(v.scale,SCALES,d.scale),noteLength:clamp(v.noteLength,.2,4,d.noteLength),voices:n('voices',1,24),
+    scale:pick(v.scale,SCALES,d.scale),noteLength:clamp(v.noteLength,.2,4,d.noteLength),lengthEffect:n('lengthEffect',0,100),voices:n('voices',1,24),
     echo:n('echo',0,100),space:n('space',0,100),warmth:n('warmth',0,100),crackle:n('crackle',0,100),loud:bool('loud'),
-    backing:v.backing==='mixer'?'mixer':pick(v.backing,STYLES,'none'),backingLevel:n('backingLevel',0,100),
+    backing:v.backing==='mixer'||v.backing==='strudel'?v.backing:pick(v.backing,STYLES,'none'),backingLevel:n('backingLevel',0,100),
     build:bool('build'),duck:bool('duck'),intro:n('intro',0,8)};
 }
 // Places a day's messages in the finished track. The dialog draws from this; the worker renders from it.
@@ -260,7 +262,9 @@ function arrange({events,from,to,trim,settings}){
   const span=warped[warped.length-1];
   let seconds=s.length==='auto'?Math.max(15,Math.min(600,list.length*beat+2*s.intro*bar)):Number(s.length);
   if(s.wholeBars)seconds=Math.max(1,Math.min(Math.floor(600/bar),Math.round(seconds/bar)))*bar;
-  const tail=Math.min(seconds/2,Math.max(1,s.noteLength));
+  // Leave the last note room to finish. Strudel sounds bring their own release.
+  const longest=list.reduce((most,e)=>Math.max(most,e.sound!==undefined||e.part!==undefined?2.5:Math.min(6,s.noteLength*(e.duration||1))),1);
+  const tail=Math.min(seconds/2,longest);
   // Leave room for messages even when a short track has a long intro.
   const intro=Math.min(s.backing==='none'?0:s.intro*bar,seconds/4);
   const start=s.snap==='off'?intro:Math.ceil(intro/beat-1e-6)*beat,room=Math.max(0,seconds-tail-start-(intro?intro/2:0));
@@ -273,7 +277,7 @@ function arrange({events,from,to,trim,settings}){
       while(index>0 && index*step>seconds-tail)index--;
       at=swung(index*SNAPS[s.snap],s.swing)*beat;
     }
-    return {...event,at:Math.min(at,seconds-tail),midi:fit(event.midi,s.key,s.scale)};
+    return {...event,at:Math.min(at,seconds-tail),midi:event.fixed?event.midi:fit(event.midi,s.key,s.scale)};
   });
   if(s.reverse)notes=notes.reverse();
   notes.sort((a,b)=>a.at-b.at);
@@ -300,22 +304,35 @@ function barEnergy(mix){
 }
 function renderMix(plan){
   const mix=arrange(plan),s=mix.settings,rate=22050,count=Math.round(mix.seconds*rate);
-  const samples=new Float32Array(count),active=[],hits=[],hold=Math.floor(Math.min(mix.seconds/2,s.noteLength)*rate);
+  const samples=new Float32Array(count),hits=[];
+  let active=[];
   let played=0;
-  for(const {at:time,midi,voice,level} of mix.notes){
+  const turns=new Map(),lifts=(plan.sounds||[]).map(cycles=>peakOf(cycles,.18));
+  for(const {at:time,midi,voice,level,sound,part=sound,bend=0,duration=1} of mix.notes){
     const at=Math.floor(time*rate);
-    while(active.length && active[0]<=at)active.shift();
+    const length=Math.max(.05,Math.min(mix.seconds/2,6,s.noteLength*duration)),hold=Math.floor(length*rate);
+    active=active.filter(end=>end>at);
     if(active.length>=s.voices)continue;
     active.push(at+hold);
     hits.push(at);
     played++;
-    const shape=VOICES[voice]||VOICES.pluck,table=wave(VOICES[voice]?voice:'pluck',shape);
-    const step=SIZE*440*Math.pow(2,(midi-69)/12)/rate,loud=level*.18*shape.gain;
+    if(plan.sounds?.[sound]?.length){
+      // A Strudel sound: like a live track, each message plays the next cycle.
+      const cycles=plan.sounds[sound],turn=turns.get(part)||0,cycle=cycles[turn%cycles.length],rise=Math.pow(2,bend/12);
+      turns.set(part,turn+1);
+      for(let j=0,from=0;from<cycle.length-1 && at+j<count;j++,from+=rise){
+        const whole=from|0;
+        samples[at+j]+=(cycle[whole]+(cycle[whole+1]-cycle[whole])*(from-whole))*level*lifts[sound];
+      }
+      continue;
+    }
+    const shape=VOICES[voice]||VOICES.pluck;
+    const step=SIZE*440*Math.pow(2,(midi-69)/12)/rate,table=wave(VOICES[voice]?voice:'pluck',shape,step),loud=level*.18*shape.gain;
     let phase=0;
     for(let j=0;j<hold && at+j<count;j++){
       const t=j/rate,whole=phase|0;
       samples[at+j]+=(table[whole]+(table[whole+1]-table[whole])*(phase-whole))*loud*
-        Math.min(1,t/shape.attack,(hold-j)/rate*40)*Math.exp(-t*shape.decay/s.noteLength);
+        Math.min(1,t/shape.attack,(hold-j)/rate*40)*Math.exp(-t*shape.decay/length);
       phase+=step;
       while(phase>=SIZE)phase-=SIZE;
     }
@@ -325,15 +342,27 @@ function renderMix(plan){
     for(let i=delay;i<count;i++)samples[i]+=samples[i-delay]*feedback;
   }
   if(s.space)reverb(samples,s.space/100,rate);
-  if(plan.backing && s.backing!=='none' && s.backingLevel){
-    const style=recipe({...plan.backing,key:s.key,scale:s.scale,swing:s.swing}),bed=new Float32Array(count),energy=barEnergy(mix);
-    energy.forEach((amount,i)=>addBar(bed,i*mix.bar,s.bpm,barEvents(style,i,amount*style.energy/100),rate,false,style.variation*31+i));
+  const hasBacking=s.backing==='strudel'?!!plan.backingLoop?.length:!!plan.backing && s.backing!=='none';
+  if(hasBacking && s.backingLevel){
+    const bed=new Float32Array(count),energy=barEnergy(mix);
+    if(s.backing==='strudel'){
+      const size=LOOP_BARS*mix.bar*rate,bar=mix.bar*rate,lift=peakOf([plan.backingLoop],.6);
+      for(let i=0;i<count;i++){
+        const place=Math.max(0,Math.min(energy.length-1,i/bar-.5)),low=Math.floor(place),high=Math.min(energy.length-1,low+1);
+        bed[i]=(plan.backingLoop[Math.floor(i-Math.floor(i/size)*size)]||0)*lift*(energy[low]+(energy[high]-energy[low])*(place-low));
+      }
+    }
+    const style=recipe({...plan.backing,key:s.key,scale:s.scale,swing:s.swing});
+    if(s.backing!=='strudel')energy.forEach((amount,i)=>addBar(bed,i*mix.bar,s.bpm,barEvents(style,i,amount*style.energy/100),rate,false,style.variation*31+i));
     const level=s.backingLevel/100;
-    let dip=1,next=0;
-    const recover=1-Math.exp(-1/(rate*.18));
+    let target=1,dip=1,next=0;
+    const recover=1-Math.exp(-1/(rate*.18)),glide=1-Math.exp(-1/(rate*.012));
+    // Ease into each dip a little before the note. An instant change of level is heard as a click.
+    const ahead=Math.round(rate*.025);
     for(let i=0;i<count;i++){
-      if(next<hits.length && hits[next]<=i){while(next<hits.length && hits[next]<=i)next++;if(s.duck)dip=Math.min(dip,.55);}
-      dip+=(1-dip)*recover;
+      if(next<hits.length && hits[next]-ahead<=i){while(next<hits.length && hits[next]-ahead<=i)next++;if(s.duck)target=.55;}
+      target+=(1-target)*recover;
+      dip+=(target-dip)*glide;
       samples[i]+=bed[i]*level*dip;
     }
   }
@@ -341,8 +370,8 @@ function renderMix(plan){
     const rnd=random(9001);
     let dust=0;
     for(let i=0;i<count;i++){
-      if(rnd()<9/rate)dust=(rnd()-.5)*.5;
-      samples[i]+=(dust+(rnd()-.5)*.012)*s.crackle/100;
+      if(rnd()<9/rate)dust=(rnd()-.5)*.3;
+      samples[i]+=(dust+(rnd()-.5)*.008)*s.crackle/100;
       dust*=.72;
     }
   }
@@ -352,11 +381,17 @@ function renderMix(plan){
     for(let i=0;i<count;i++){low+=(samples[i]-low)*cut;samples[i]=low;}
   }
   // Effects can still be ringing at the end.
-  if(s.echo||s.space||s.crackle||(plan.backing&&s.backing!=='none')){
+  if(s.echo||s.space||s.crackle||hasBacking||plan.sounds){
     const fade=Math.min(count,Math.round(rate*1.2));
     for(let i=0;i<fade;i++)samples[count-1-i]*=i/fade;
   }
   return {buffer:wav(samples,rate,s.loud),played,skipped:mix.notes.length-played,seconds:mix.seconds};
+}
+// Programs differ widely in gain. Bring each one's loudest moment to the same level, keeping its own dynamics.
+function peakOf(cycles,wanted){
+  let peak=0;
+  for(const cycle of cycles)for(let i=0;i<cycle.length;i++)peak=Math.max(peak,Math.abs(cycle[i]));
+  return peak>1e-4?wanted/peak:0;
 }
 function reverb(samples,amount,rate){
   const count=samples.length,wet=new Float32Array(count);
@@ -440,7 +475,9 @@ function toStrudel(raw,bpm){
   return '// '+STYLES[plan.style].label+' · variation '+plan.variation+' · made with Farscape\nsetcpm('+clamp(bpm,40,240,96)+'/4)\n'+
     (lines.length?'stack(\n'+lines.join(',\n')+'\n)':'silence');
 }
-const api={VOICES,KEYS,SCALES,STYLES,PARTS,SNAPS,MOODS,LENGTHS,MIX_DEFAULTS,LOOP_BARS,
+// How long a note plays for a message of this many characters. At full effect a word is brief and a full packet rings on.
+const lengthFactor=(characters,effect)=>1+((.35+2.15*Math.min(1,Math.max(0,characters)/130))-1)*effect/100;
+const api={lengthFactor,VOICES,KEYS,SCALES,STYLES,PARTS,SNAPS,MOODS,LENGTHS,MIX_DEFAULTS,LOOP_BARS,
   fit,recipe,barEvents,renderLoop,mixSettings,arrange,barEnergy,renderMix,wav,toStrudel};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;
 if(root)root.MixEngine=api;

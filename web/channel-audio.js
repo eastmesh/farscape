@@ -21,7 +21,21 @@ function createDetector(){
  }};
 }
 let sharedAudioContext,sharedAudioContextCtor;
-function getAudioContext(env){const Ctor=env.AudioContext||env.webkitAudioContext;if(!Ctor)return null;if(!sharedAudioContext||sharedAudioContextCtor!==Ctor){sharedAudioContext=new Ctor();sharedAudioContextCtor=Ctor;}return sharedAudioContext;}
+function getAudioContext(env){const Ctor=env.AudioContext||env.webkitAudioContext;if(!Ctor)return null;if(!sharedAudioContext||sharedAudioContextCtor!==Ctor){sharedAudioContext=new Ctor({latencyHint:'playback'});sharedAudioContextCtor=Ctor;}return sharedAudioContext;}
+// Everything on the shared context meets here. Without a limiter, notes and a backing together pass full scale and
+// crackle. The trim undoes the compressor's own make-up gain. A larger buffer (latencyHint above) rides out busy moments.
+let outputContext,outputNode;
+function getOutput(context){
+ if(!context.createDynamicsCompressor)return context.destination;
+ if(outputContext!==context){
+  const limiter=context.createDynamicsCompressor(),trim=context.createGain();
+  limiter.threshold.value=-6;limiter.knee.value=6;limiter.ratio.value=12;limiter.attack.value=.002;limiter.release.value=.15;
+  trim.gain.value=.75;
+  limiter.connect(trim);trim.connect(context.destination);
+  outputContext=context;outputNode=limiter;
+ }
+ return outputNode;
+}
 async function unlock(env=globalThis){const context=getAudioContext(env);if(!context)return false;if(context.state!=='running')await context.resume();return context.state==='running';}
 function withTimeout(promise,timeoutMs){let timer;return Promise.race([Promise.resolve(promise),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Audio playback timed out')),timeoutMs);})]).finally(()=>clearTimeout(timer));}
 const active=new Set(), gains=new Set();
@@ -91,8 +105,8 @@ async function play(blob,env=globalThis,timeoutMs=2000,volume=1,key,source=key==
      level.gain.value=volume*router.gain(key);
      unbind=bindGain(router,key,volume,gain=>level.gain.setTargetAtTime(gain,context.currentTime,.005));
    }
-   node.connect(level);level.connect(context.destination);
-  }else node.connect(context.destination);
+   node.connect(level);level.connect(getOutput(context));
+  }else node.connect(getOutput(context));
   active.add(finish);node.onended=finish;
   try{node.start();}catch(error){finish();throw error;}
  };
@@ -188,12 +202,12 @@ function playTyping(kind,volume=.5,env=globalThis){
  const make=TYPING_SOUNDS[kind],context=getAudioContext(env);
  if(env.MixerRouter?.stopped||!make||!context||!(volume>0))return false;
  if(context.state!=='running')context.resume?.().catch?.(()=>{});
- const out=context.createGain();out.gain.value=Math.min(1,volume);out.connect(context.destination);
+ const out=context.createGain();out.gain.value=Math.min(1,volume);out.connect(getOutput(context));
  const finish=()=>{if(active.delete(finish))out.disconnect?.();};
  active.add(finish);
  make(context,out,context.currentTime+.01);
  setTimeout(finish,2000).unref?.();
  return true;
 }
-return {stopAll,setVolume,getAudioContext,createDetector,play,unlock,playTyping,TYPING_SOUNDS:Object.keys(TYPING_SOUNDS),validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
+return {stopAll,setVolume,getAudioContext,getOutput,createDetector,play,unlock,playTyping,TYPING_SOUNDS:Object.keys(TYPING_SOUNDS),validateSound,createStore,soundMode,soundKey,defaultSound,builtInSound,BUILT_IN_SOUNDS,MAX_FILE_BYTES,MAX_TOTAL_BYTES};
 });

@@ -48,8 +48,22 @@ test('metadata effects are opt in, stable, finite and bounded; no text escapes',
   const mapped=state.mapMessage('a',message);
   assert.deepEqual(mapped,state.mapMessage('a',message));
   assert.equal(mapped.duration,1.8);
-  assert.ok(mapped.pitch>=-5 && mapped.pitch<=6);
+  assert.ok(mapped.pitch>=-9 && mapped.pitch<=12);
   assert.deepEqual(state.mapMessage('a',null),{pitch:0,duration:1});
+});
+test('note lengths and sender notes are adjustable, bounded and saved without names',()=>{
+  const {state,data}=fixture(),code=state.senderCode('Alex');
+  state.scope('A');
+  state.setTrack('a',{durationByLength:true,shortNote:20,longNote:9999,senderNotes:{[code]:67,'<b>':60,zz:5}});
+  assert.equal(state.track('a').longNote,400);
+  assert.deepEqual(state.track('a').senderNotes,{[code]:67});
+  assert.equal(state.mapMessage('a',[1,2,'Alex','']).duration,.2);
+  assert.equal(state.mapMessage('a',[1,2,'Alex','x'.repeat(130)]).duration,4);
+  assert.equal(state.mapMessage('a',[1,2,'Alex','']).note,67);
+  assert.equal('note' in state.mapMessage('a',[1,2,'Sam','']),false);
+  assert.doesNotMatch([...data.values()].join(''),/Alex/);
+  state.scope('B');state.scope('A');
+  assert.deepEqual(state.track('a').senderNotes,{[code]:67});
 });
 const sample={kind:'track',name:'Test',source:'/* preserve whitespace */\n  throw new Error("Never evaluate me")\n'};
 test('presets round-trip inert source and reject bad sizes, schemas and unsafe fields',()=>{

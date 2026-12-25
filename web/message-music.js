@@ -177,7 +177,11 @@ window.MessageMusic = (() => {
   function render(settings, key, messages, {preview=false, replay=false, replayCycle=0, mode='default'}, delay) {
     const instrument = isVoice(mode);
     const mapping=message=>window.MixerState?.mapMessage(key,message)||{pitch:0,duration:1};
-    const hit=message=>window.TrackStudio?.trigger(key,{replay,replayCycle,preview,delay,...mapping(message)});
+    // A note chosen for a sender moves a Strudel program by its distance from C4, where it plays as written.
+    const hit=message=>{
+      const {pitch,duration,note}=mapping(message);
+      return window.TrackStudio?.trigger(key,{replay,replayCycle,preview,delay,pitch:note===undefined?pitch:note-60,duration});
+    };
     if (!paused && messages.length && hit(messages[0])) {
       for (let i=1;i<Math.min(messages.length,8);i++) hit(messages[i]);
       return true;
@@ -193,22 +197,23 @@ window.MessageMusic = (() => {
     if (!mix) {
       mix = ctx.createGain();
       mix.gain.value = settings.volume / 100;
-      mix.connect(ctx.destination);
+      mix.connect(window.ChannelAudio.getOutput?.(ctx)||ctx.destination);
     }
     // Limit bursts, including when a poll delivers several conversations together.
     for (const message of messages) {
       if (sounding >= 8) break;
-      const osc = ctx.createOscillator(), env = ctx.createGain(), t = ctx.currentTime+delay;
+      const osc = ctx.createOscillator(), env = ctx.createGain(), t = ctx.currentTime+Math.max(.005,delay);
       const {voice,midi}=tone(key,message[2],mode);
-      const {pitch,duration}=mapping(message);
+      // Built-in voices already take their note from the sender.
+      const {duration,note:chosen}=mapping(message);
       const shape=voices()[voice],length=duration*shape.tail;
       if(shape.partials){
         if(!waves.has(voice))waves.set(voice,ctx.createPeriodicWave(new Float32Array(shape.partials.length+1),new Float32Array([0,...shape.partials])));
         osc.setPeriodicWave(waves.get(voice));
       }else osc.type=shape.wave;
-      osc.frequency.value = 440 * 2 ** (((window.BackingTrack?.fit(midi) ?? midi) + pitch - 69) / 12);
+      osc.frequency.value = 440 * 2 ** (((chosen ?? window.BackingTrack?.fit(midi) ?? midi) - 69) / 12);
       env.gain.setValueAtTime(0,t);
-      env.gain.linearRampToValueAtTime(.09*shape.gain,t+shape.attack);
+      env.gain.linearRampToValueAtTime(.09*shape.gain,t+Math.max(.006,shape.attack));
       env.gain.exponentialRampToValueAtTime(.0001,t+length);
       const strip=ctx.createGain();
       strip.gain.value=window.MixerRouter?.gain(key)??1;
@@ -219,10 +224,15 @@ window.MessageMusic = (() => {
       const note={replay,finish(){
         if(!active.delete(note))return;
         sounding--;
-        unbind?.();osc.onended=null;env.disconnect();strip.disconnect();osc.stop();
+        unbind?.();osc.onended=null;
+        // Stopping mid-wave clicks. Fade for a few milliseconds first.
+        const now=ctx.currentTime;
+        strip.gain.setTargetAtTime(0,now,.006);
+        osc.stop(now+.04);
+        osc.onended=()=>{env.disconnect();strip.disconnect();};
       }};
       active.add(note);
-      osc.onended=note.finish;
+      osc.onended=()=>{note.finish();env.disconnect();strip.disconnect();};
       osc.start(t);
       osc.stop(t+duration);
     }

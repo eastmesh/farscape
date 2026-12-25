@@ -1252,7 +1252,7 @@ html:not([data-timeline-view-icon="on"]) #controls #timelineViewSelect{padding-l
 #dayMixer .mixHead,#mixTracks fieldset,#mixTracks label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #dayMixer h2{margin:0 auto 0 0}
 #mixTracks{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin:18px 0}
-#mixTracks fieldset{min-width:0;border:1px solid currentColor;border-radius:8px;padding:12px}
+#mixTracks fieldset{min-width:0;align-content:flex-start;border:1px solid currentColor;border-radius:8px;padding:12px}
 #mixTracks legend{overflow-wrap:anywhere;max-width:100%}
 #mixTracks input[type=range]{max-width:42vw}
 #mixControls{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));margin-top:14px}
@@ -1262,6 +1262,9 @@ html:not([data-timeline-view-icon="on"]) #controls #timelineViewSelect{padding-l
 #mixControls input[type=number]{width:76px}
 #mixControls input[type=range]{width:110px}
 #mixControls output{min-width:4ch;font-variant-numeric:tabular-nums}
+.mixCode{flex:1 1 100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.mixCode textarea{width:100%;box-sizing:border-box;min-height:96px;resize:vertical;font:14px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}
+@media(max-width:780px){.mixCode textarea{font-size:16px}}
 #mixMap{display:block;width:100%;height:72px;margin-top:14px;border-radius:8px;background:rgba(128,128,128,.14);cursor:pointer}
 #backingToggle[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-2px}
 #dayMixer .mixNote{font-size:.9em;opacity:.85}

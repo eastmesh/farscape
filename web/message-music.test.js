@@ -116,7 +116,7 @@ test('saved ambient presets play only finite track notes until backing is enable
     music.play(settings,'b',rows,{mode:'flute',replay:true});
   }
   assert.deepEqual(notes.map(n=>n.type),Array(3).fill(['triangle','sine']).flat());
-  assert.ok(notes.every(n=>n.end===1));
+  assert.ok(notes.every(n=>n.end>=1 && n.end<1.01));
   assert.equal(status.textContent,undefined);
 });
 test('timed replay sounds all tracks crossed together in either direction',()=>{

@@ -65,16 +65,37 @@ window.TrackStudio=(()=>{
     let program,loop,level,repl,pattern,cycle=0,ctx,playingReplay=false;
     // Each opaque player owns its graph. The pinned runtime exposes its final gain,
     // allowing faders and mute to affect long releases without altering pattern code.
+    // The limiter keeps stacked notes below full scale, where they would crackle.
+    let limiter,limited;
     function updateLevel(initial=false){
+      const final=strudel.getSuperdoughAudioController().output.destinationGain;
+      if(limited!==final){
+        if(!limiter){
+          const trim=ctx.createGain();
+          trim.gain.value=.75;
+          limiter=ctx.createDynamicsCompressor();
+          limiter.threshold.value=-6;limiter.knee.value=6;limiter.ratio.value=12;limiter.attack.value=.002;limiter.release.value=.15;
+          limiter.connect(trim);trim.connect(ctx.destination);
+        }
+        final.disconnect();final.connect(limiter);limited=final;
+      }
       const gain=strudel.getSuperdoughAudioController().output.destinationGain.gain;
       if(initial)gain.value=level;
       else gain.setTargetAtTime(level,ctx.currentTime,.005);
     }
     // The scheduler swallows output errors, which left a silent loop marked as playing.
     let warned='',ready=false;
+    function explain(error){
+      const text=String(error?.message||error).slice(0,300);
+      return /AudioWorklet/i.test(text)?'This pattern uses an effect that needs HTTPS (such as shape, crush, distort or supersaw). Open Farscape over HTTPS or remove the effect.':text;
+    }
+    function loadSamples(){
+      const maps=['tidal-drum-machines','piano','Dirt-Samples','vcsl','mridangam'];
+      return Promise.all(maps.map(name=>strudel.samples(
+        'https://raw.githubusercontent.com/felixroos/dough-samples/main/'+name+'.json')));
+    }
     function warn(error){
-      let text=String(error?.message||error).slice(0,300);
-      if(/AudioWorklet/i.test(text))text='This pattern uses an effect that needs HTTPS (such as shape, crush, distort or supersaw). Open Farscape over HTTPS or remove the effect.';
+      const text=explain(error);
       if(text===warned)return;
       warned=text;
       if(ready)report('warning',text);
@@ -82,11 +103,74 @@ window.TrackStudio=(()=>{
     async function output(hap,time,cps){
       try{return await strudel.webaudioOutput(hap,time,cps);}catch(error){warn(error);}
     }
+    // Patterns name notes as numbers or, after scale(), as text such as "Eb4".
+    function bend(value,pitch){
+      const note=typeof value.note==='string'?strudel.noteToMidi(value.note):value.note;
+      if(typeof note==='number' && Number.isFinite(note))value.note=note+pitch;
+      else if(typeof value.freq==='number')value.freq*=2**(pitch/12);
+    }
+    // Most instruments fade by decay or release, so a longer note has to stretch those as well.
+    function stretch(value,amount){
+      for(const field of ['decay','release'])if(typeof value[field]==='number')value[field]*=amount;
+    }
+    let clearing;
+    function clearReplay(){
+      if(!clearing)return;
+      clearTimeout(clearing);clearing=0;
+      strudel.getSuperdoughAudioController().reset();
+      updateLevel(true);
+    }
+    // Render without a player button or a sound: separate cycles for an instrument, or one seamless loop.
+    async function offline({program,samples,cycles,cps:tempo,pitch=0,duration=1,rate}){
+      const wrap=tempo>0;
+      const repl=await initStrudel({audioContext:new OfflineAudioContext(2,128,rate)});
+      if(samples)await loadSamples();
+      const pattern=await repl.evaluate(program,false);
+      if(!pattern)throw repl.state.evalError||Error('No pattern returned.');
+      const cps=wrap?tempo:Math.max(.5,Number(repl.scheduler.cps)||.5),tail=wrap?3:2*Math.max(1,duration);
+      const slot=wrap?1/cps:1/cps+tail,total=Math.round((cycles*slot+(wrap?tail:0))*rate);
+      const out=new OfflineAudioContext(2,total,rate);
+      strudel.setAudioContext(out);
+      strudel.setSuperdoughAudioController(null);
+      await strudel.initAudio();
+      let problem='',count=0;
+      for(let cycle=0;cycle<cycles;cycle++){
+        for(const hap of pattern.queryArc(cycle,cycle+1).filter(h=>h.hasOnset()).slice(0,wrap?128:32)){
+          hap.ensureObjectValue();
+          const value={...hap.value};
+          if(pitch)bend(value,pitch);
+          if(duration!==1)stretch(value,duration);
+          // Offline time starts at zero, and a few effects reach slightly back.
+          const at=.02+cycle*slot+(Number(hap.whole.begin)-cycle)/cps;
+          try{await strudel.superdough(value,at,Number(hap.duration)*duration/cps,cps,Number(hap.whole.begin));count++;}
+          catch(error){problem=explain(error);}
+        }
+      }
+      if(!count)throw Error(problem||'This pattern has no notes in its first '+cycles+' cycles.');
+      const audio=await out.startRendering(),left=audio.getChannelData(0),right=audio.getChannelData(1);
+      const lead=Math.round(.02*rate),mono=new Float32Array(total-lead);
+      for(let i=0;i<mono.length;i++)mono[i]=(left[i+lead]+right[i+lead])/2;
+      const list=[];
+      if(wrap){
+        const size=Math.round(cycles*slot*rate),loop=mono.slice(0,size);
+        for(let i=size;i<mono.length;i++)loop[i-size]+=mono[i]*Math.min(1,(mono.length-i)/rate);
+        list.push(loop);
+      }else for(let cycle=0;cycle<cycles;cycle++){
+        let from=Math.round(cycle*slot*rate),to=Math.min(mono.length,Math.round((cycle+1)*slot*rate)-lead);
+        const cut=to;
+        while(to>from && Math.abs(mono[to-1])<.0002)to--;
+        const part=mono.slice(from,to),fade=to===cut?Math.min(part.length,rate>>3):0;
+        for(let i=0;i<fade;i++)part[part.length-1-i]*=i/fade;
+        list.push(part);
+      }
+      parent.postMessage({kind:'rendered',list,problem},'*',list.map(part=>part.buffer));
+    }
     function hit({preview=false,replay=false,replayCycle=0,delay=0,pitch=0,duration=1}={}){
       const cps=Math.max(0.5,Number(repl.scheduler.cps)||0.5);
       const now=ctx.currentTime+(preview ? .24 : Math.max(.04,delay||.08));
       const position=preview?0:replay?Math.max(0,Math.trunc(replayCycle)||0):cycle++;
       const events=pattern.queryArc(position,position+1).filter(h=>h.hasOnset()).slice(0,32);
+      clearReplay();
       playingReplay=replay;
       for(const hap of events){
         const start=now+(Number(hap.whole.begin)-position)/cps;
@@ -94,8 +178,8 @@ window.TrackStudio=(()=>{
         else {
           hap.ensureObjectValue();
           const value={...hap.value};
-          if(pitch && typeof value.note==='number')value.note+=pitch;
-          else if(pitch && typeof value.freq==='number')value.freq*=2**(pitch/12);
+          if(pitch)bend(value,pitch);
+          if(duration!==1)stretch(value,duration);
           Promise.resolve(strudel.superdough(value,start,hap.duration*duration/cps,cps,Number(hap.whole.begin))).catch(warn);
         }
       }
@@ -108,26 +192,29 @@ window.TrackStudio=(()=>{
     window.onmessage=async event=>{
       if(event.source!==parent)return;
       const data=event.data;
+      if(data.kind==='render'){
+        if(!window.initStrudel)return fail('Could not start the local Strudel runtime.');
+        try{await offline(data);}catch(error){fail(error);}
+        return;
+      }
       level=data.level;
       if(data.kind==='hit' && pattern && !loop)return hit(data);
       if(data.kind==='volume' && pattern)return updateLevel();
       if(data.kind==='cancelReplay' && playingReplay){
         playingReplay=false;
-        strudel.getSuperdoughAudioController().reset();
-        updateLevel(true);
+        // Fade before the reset. Cutting notes off mid-wave clicks.
+        strudel.getSuperdoughAudioController().output.destinationGain.gain.setTargetAtTime(0,ctx.currentTime,.008);
+        clearTimeout(clearing);
+        clearing=setTimeout(clearReplay,50);
         return;
       }
       if(data.kind!=='setup')return;
       program=data.program;
       loop=data.loop;
       if(!window.initStrudel)return fail('Could not start the local Strudel runtime.');
-      ctx=new AudioContext();
+      ctx=new AudioContext({latencyHint:'playback'});
       repl=await initStrudel({audioContext:ctx,onSchedule:output});
-      if(data.samples){
-        const maps=['tidal-drum-machines','piano','Dirt-Samples','vcsl','mridangam'];
-        await Promise.all(maps.map(name=>strudel.samples(
-          'https://raw.githubusercontent.com/felixroos/dough-samples/main/'+name+'.json')));
-      }
+      if(data.samples)await loadSamples();
       button.textContent=loop?'Play loop':'Enable track and preview';
       button.disabled=false;
     };
@@ -223,6 +310,41 @@ window.TrackStudio=(()=>{
     refresh();
     return true;
   }
+  // Turn a program into plain samples for Day Mix. Only code, tempo and pitch go in; only audio comes back.
+  function render(program,{cycles=16,bpm=0,pitch=0,duration=1,samples=false,rate=22050}={}){
+    let cancel;
+    const promise=new Promise((resolve,reject)=>{
+      if(!program.trim()||program.length>65536)return reject(Error('Enter a pattern of at most 65,536 characters.'));
+      const frame=document.createElement('iframe');
+      frame.setAttribute('sandbox','allow-scripts');
+      frame.title='Strudel rendering';
+      frame.style.cssText='position:fixed;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+      frame.tabIndex=-1;
+      let timer;
+      const finish=(settle,value)=>{
+        clearTimeout(timer);
+        window.removeEventListener('message',receive);
+        frame.remove();
+        settle(value);
+      };
+      function receive(event){
+        if(!event.source||event.source!==frame.contentWindow)return;
+        const {kind,text,list,problem}=event.data||{};
+        if(kind==='loaded')frame.contentWindow.postMessage({kind:'render',program,cycles,pitch,duration,samples,rate,cps:bpm/240},'*');
+        else if(kind==='error')finish(reject,Error(String(text).slice(0,300)));
+        else if(kind==='rendered'){
+          if(!Array.isArray(list)||!list.length||list.some(part=>!(part instanceof Float32Array)))finish(reject,Error('The pattern could not be rendered.'));
+          else finish(resolve,{list,problem:String(problem||'').slice(0,300)});
+        }
+      }
+      cancel=()=>finish(reject,Error('Stopped.'));
+      timer=setTimeout(()=>finish(reject,Error('Rendering this pattern took too long. Try a simpler one.')),60000);
+      window.addEventListener('message',receive);
+      document.body.append(frame);
+      localPlayer().then(html=>{frame.srcdoc=html;}).catch(()=>finish(reject,Error('Cannot load the local Strudel runtime. Refresh Farscape and try again.')));
+    });
+    return {promise,cancel:()=>cancel?.()};
+  }
   window.addEventListener('message',event=>{
     for(const map of [pending,sessions,previews])for(const [key,session] of map){
       if(!event.source || event.source!==session.frame.contentWindow)continue;
@@ -313,7 +435,7 @@ window.TrackStudio=(()=>{
   function updateLevels(){
     for(const map of [sessions,pending,previews])for(const session of map.values())if(session.sent)post(session,'volume');
   }
-  return {presets,select,stopAll,stop,load,state,updateLevels,
+  return {presets,render,select,stopAll,stop,load,state,updateLevels,
     get hasBacking(){return sessions.has(null);},
     cancelPending(key){if(pending.has(key)){dispose(pending,key);refresh();}},
     cancelReplay(){for(const session of sessions.values())if(!session.loop)post(session,'cancelReplay');},

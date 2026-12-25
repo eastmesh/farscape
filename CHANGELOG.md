@@ -9,6 +9,9 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-25
 
+- Fixed crackling audio: backing tracks no longer click when they dip under messages, notes fade instead of being cut off, a limiter stops stacked sounds from distorting, and playback uses a larger buffer. The Lo-Fi mood no longer adds vinyl crackle.
+- Day Mix can use Strudel code for any conversation's instrument and for the backing track. Try each sound before rendering. No player button is needed.
+- Tracks respond to messages in more detail. In Mixer, set how long short and long messages play, and choose the note each sender plays. Day Mix follows these and has its own Message length control.
 - Day Mix can now shape the song: choose a mood or press Surprise me, set BPM or tap it, pick any length from 10 seconds to 10 minutes, compress dead air, snap to a grid with swing, change key and scale, and add echo, reverb, warmth or vinyl crackle. Each conversation can have its own instrument and octave, and a map shows the time of day being played.
 - Farscape has its own backing track. Choose one of nine styles in Mixer, shape its key, energy and parts, and play it any time, during timeline playback or while live messages arrive. Day Mix can put the same track behind a day's messages.
 - Five new instruments for channels, direct messages and rooms: Marimba, Organ, Chip, Bass and Chime.

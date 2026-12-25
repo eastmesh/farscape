@@ -71,8 +71,16 @@
           <h2 tabindex="-1" data-mx="name"></h2>
           <div data-mx="trackTools">
             <div class="mx-line"><label>Sound <select data-mx="mode"></select></label><button data-mx="previewTone">Try sound</button></div>
-            <div class="mx-line"><label hidden><input type="checkbox" data-mx="pitchBySender"> Sender pitch</label>
-            <label hidden><input type="checkbox" data-mx="durationByLength"> Length affects duration</label></div>
+            <div class="mx-line"><label hidden><input type="checkbox" data-mx="pitchBySender"> Sender changes the Strudel note</label>
+            <label hidden><input type="checkbox" data-mx="durationByLength"> Message length sets note length</label></div>
+            <div data-mx="lengthTools">
+              <div class="mx-line"><label>Short message <input type="range" min="20" max="400" step="10" data-mx="shortNote"><output></output></label><button data-mx="tryShort">Try</button></div>
+              <div class="mx-line"><label>Long message <input type="range" min="20" max="400" step="10" data-mx="longNote"><output></output></label><button data-mx="tryLong">Try</button></div>
+            </div>
+            <details data-mx="senderPanel"><summary>Sender notes</summary>
+              <p>Each sender has a steady note of their own. Choose another here. On a Strudel track, C4 plays the code as written and other notes move it up or down.</p>
+              <div class="mx-senders" data-mx="senderList"></div>
+            </details>
           </div>
           <p data-mx="policy"></p>
           <div class="mx-line"><label class="mx-caption" for="mxSource">Strudel code</label>
@@ -196,6 +204,30 @@
       inspector();
       if(edit)ui.name.focus();
     }
+    const noteNames=['C','C♯','D','E♭','E','F','F♯','G','A♭','A','B♭','B'];
+    function drawSenders(track){
+      if(!ui.senderPanel.open || !track)return;
+      const names=state.senders?.(track.key)||[],chosen=track.senderNotes||{},signature=JSON.stringify([track.key,names,chosen]);
+      if(ui.senderList._drawn===signature)return;
+      ui.senderList._drawn=signature;
+      if(!names.length){ui.senderList.textContent='No senders heard on this track yet.';return;}
+      ui.senderList.replaceChildren(...names.map(name=>{
+        const label=document.createElement('label'),text=document.createElement('span'),select=document.createElement('select');
+        text.textContent=name;
+        select.add(new Option('Automatic',''));
+        for(let midi=48;midi<=84;midi++)select.add(new Option(noteNames[midi%12]+(Math.floor(midi/12)-1),midi));
+        const code=root.MixerState.senderCode(name);
+        select.value=String(chosen[code]??'');
+        select.onchange=()=>{
+          const notes={...(target()?.senderNotes||{})};
+          delete notes[code];
+          if(select.value)notes[code]=Number(select.value);
+          Promise.resolve(send('track',{key:selected,patch:{senderNotes:notes}})).then(()=>send('previewTone',{key:selected,sender:name}));
+        };
+        label.append(text,select);
+        return label;
+      }));
+    }
     function inspector(){
       const track=target();
       const kind=track?'track':'backing';
@@ -213,6 +245,12 @@
           ui[field].parentElement.hidden=typeof track[field]!=='boolean';
           ui[field].checked=!!track[field];
         }
+        ui.lengthTools.hidden=!track.durationByLength;
+        for(const field of ['shortNote','longNote'])if(document.activeElement!==ui[field]){
+          ui[field].value=track[field];
+          ui[field].nextElementSibling.textContent=track[field]+'%';
+        }
+        drawSenders(track);
         const muted=reason(track,state);
         ui.policy.textContent=(muted?muted+'. ':'')+(track.mode && track.mode!=='default' && !instruments[track.mode]?'Choose Default or a musical voice to use Strudel.':'One cycle per arrival. '+(state.replayEnabled?'Replay notes on.':'Replay notes off.'));
       }else ui.policy.textContent='Starts manually and repeats until stopped. The loop keeps its own tempo.';
@@ -278,6 +316,13 @@
     for(const id of ['liveDuringReplay','replayEnabled'])ui[id].onchange=()=>send(id,{enabled:ui[id].checked});
     for(const id of ['pitchBySender','durationByLength','mode'])ui[id].onchange=()=>send('track',{key:selected,patch:{[id]:id==='mode'?ui.mode.value:ui[id].checked}});
     ui.bpm.onchange=ui.grid.onchange=()=>Promise.resolve(send('clock',{bpm:+ui.bpm.value,grid:ui.grid.value})).then(()=>root.BackingTrack?.changed());
+    for(const id of ['shortNote','longNote']){
+      ui[id].oninput=()=>{ui[id].nextElementSibling.textContent=ui[id].value+'%';};
+      ui[id].onchange=()=>send('track',{key:selected,patch:{[id]:+ui[id].value}});
+    }
+    ui.tryShort.onclick=()=>send('previewTone',{key:selected,length:1});
+    ui.tryLong.onclick=()=>send('previewTone',{key:selected,length:130});
+    ui.senderPanel.addEventListener('toggle',()=>drawSenders(target()));
     ui.previewTone.onclick=()=>send('previewTone',{key:selected});
     ui.code.oninput=()=>{
       drafts.set(selected,ui.code.value);

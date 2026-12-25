@@ -57,7 +57,7 @@
       if(bus)return;
       bus=ctx.createGain();
       bus.gain.value=0;
-      bus.connect(ctx.destination);
+      bus.connect(env.ChannelAudio.getOutput?.(ctx)||ctx.destination);
       unbind=env.MixerRouter?.bind(null,()=>level());
       level();
     }
@@ -87,7 +87,10 @@
         if(current.at>now){try{current.source.stop();}catch{}current.source.disconnect();}
         else fade(current,at,now);
       }
-      gain.gain.setValueAtTime(1,now);
+      // A loop can begin in the middle of a wrapped note.
+      gain.gain.setValueAtTime(0,now);
+      gain.gain.setValueAtTime(0,at);
+      gain.gain.linearRampToValueAtTime(1,at+.015);
       source.start(at);
       source.onended=()=>{source.disconnect();gain.disconnect();};
       current={source,gain,at,bpm};

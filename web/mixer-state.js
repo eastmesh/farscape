@@ -5,8 +5,23 @@
   const sourceLimit=65536,fileLimit=262144;
   const bytes=text=>new TextEncoder().encode(text).length;
   const level=n=>Number.isFinite(n)?Math.max(0,Math.min(100,Math.round(n))):100;
+  const between=(n,low,high,fallback)=>Number.isFinite(n)?Math.max(low,Math.min(high,Math.round(n))):fallback;
+  const hashOf=text=>{
+    let hash=0;
+    for(const char of text)hash=(Math.imul(31,hash)+char.codePointAt(0))>>>0;
+    return hash;
+  };
+  // Chosen notes are stored against a short code for the sender, so settings hold no names.
+  const senderCode=name=>hashOf(name).toString(36);
+  function senderNotes(raw){
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))return {};
+    return Object.fromEntries(Object.entries(raw).filter(([code,note])=>/^[a-z0-9]{1,7}$/.test(code)&&Number.isInteger(note)&&note>=36&&note<=96).slice(-100));
+  }
+  // Steps that stay in key when a pattern written in the backing's scale is moved.
+  const SENDER_STEPS=[0,3,-5,7,-2,5,-7,10,-9,12];
   function trackValues(raw={}){
-    return {level:level(raw?.level),mute:raw?.mute===true,solo:raw?.solo===true,
+    return {shortNote:between(raw?.shortNote,20,400,50),longNote:between(raw?.longNote,20,400,180),senderNotes:senderNotes(raw?.senderNotes),
+      level:level(raw?.level),mute:raw?.mute===true,solo:raw?.solo===true,
       pitchBySender:raw?.pitchBySender===true,durationByLength:raw?.durationByLength===true};
   }
   function validateSource(source,allowEmpty=false){
@@ -95,16 +110,15 @@
     }
     function mapMessage(key,message){
       const prefs=tracks.get(key);
-      let pitch=0,duration=1;
+      let pitch=0,duration=1,note;
       if(prefs?.pitchBySender && typeof message?.[2]==='string' && message[2]){
-        let hash=0;
-        for(const char of message[2])hash=(Math.imul(31,hash)+char.codePointAt(0))>>>0;
-        pitch=hash%12-5;
+        pitch=SENDER_STEPS[hashOf(message[2])%SENDER_STEPS.length];
       }
+      if(prefs && typeof message?.[2]==='string')note=prefs.senderNotes[senderCode(message[2])];
       if(prefs?.durationByLength && typeof message?.[3]==='string'){
-        duration=Math.min(1.8,.5+message[3].length/100);
+        duration=(prefs.shortNote+(prefs.longNote-prefs.shortNote)*Math.min(1,message[3].length/130))/100;
       }
-      return {pitch,duration};
+      return note===undefined?{pitch,duration}:{pitch,duration,note};
     }
 
     // One transaction per edit. A failed write never removes the last saved revision.
@@ -188,7 +202,7 @@
       });
     }
     scope(null);
-    return {scope,settings:()=>({...values}),configure,track,setTrack,mapMessage,
+    return {scope,settings:()=>({...values}),configure,track,setTrack,mapMessage,senderCode,
       storageWarning:()=>warning,saveDraft,draft,list,save,
       remove:(id,revision)=>edit(id,()=>null,{revision}),
       rename:(id,name,revision)=>edit(id,row=>({...row,name}),{revision}),

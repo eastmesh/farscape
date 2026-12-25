@@ -32,6 +32,7 @@
         <label>Snap notes to <select data-set="snap"><option value="off">Off</option><option value="1/4">1/4</option><option value="1/8">1/8</option><option value="1/8T">1/8 triplet</option><option value="1/16">1/16</option></select></label>
         ${slider('swing','Swing')}
         <label>Note length <select data-set="noteLength">${[.35,.6,.7,1,1.5,2,3,4].map(n=>option(n,n+' s')).join('')}</select></label>
+        ${slider('lengthEffect','Message length','How far longer messages play longer notes')}
         <label>Notes at once <select data-set="voices">${[4,8,12,16,24].map(n=>option(n,n)).join('')}</select></label>
         <label><input type="checkbox" data-set="wholeBars"> End on a whole bar</label>
       </fieldset>
@@ -42,11 +43,12 @@
         <label><input type="checkbox" data-set="loud"> Maximise loudness</label>
       </fieldset>
       <fieldset><legend>Backing track</legend>
-        <label>Style <select data-set="backing"><option value="none">None</option><option value="mixer">My Mixer backing track</option>${choices(E.STYLES)}</select></label>
+        <label>Style <select data-set="backing"><option value="none">None</option><option value="mixer">My Mixer backing track</option><option value="strudel">Strudel code…</option>${choices(E.STYLES)}</select></label>
         ${slider('backingLevel','Level')}
         <label>Intro <select data-set="intro">${[0,1,2,4,8].map(n=>option(n,n?n+(n>1?' bars':' bar'):'None')).join('')}</select></label>
         <label><input type="checkbox" data-set="build"> Build with the day’s activity</label>
         <label><input type="checkbox" data-set="duck"> Dip under messages</label>
+        <div class="mixCode" id="mixLoopCode" hidden></div>
       </fieldset>
     </div>
     <div id="mixTracks"></div>
@@ -55,7 +57,7 @@
     <div class="mixHead"><button type="button" id="renderMix">Render WAV</button>
       <button type="button" id="stopMix">Stop mix</button><a id="saveMix" hidden>Download WAV</a></div>
     <p id="mixStatus" role="status"></p><audio id="mixPlayer" controls hidden></audio>
-    <p class="mixNote">Times follow the timeline. Today and the oldest day may be incomplete. Sound files and Strudel programs are replaced by built-in tones. Adjusting this mix leaves live alerts unchanged.</p>`;
+    <p class="mixNote">Times follow the timeline. Today and the oldest day may be incomplete. Sound files are replaced by built-in tones. Choose Strudel code as an instrument to use a program. Run only code you trust. Adjusting this mix leaves live alerts unchanged.</p>`;
   document.body.append(dialog);
   const field=id=>dialog.querySelector('#'+id);
   const date=field('mixDate'),length=field('mixLength'),timing=field('mixTiming'),mood=field('mixMood');
@@ -65,7 +67,90 @@
   const controls=[...dialog.querySelectorAll('[data-set]')];
   let worker,url,parts=[],scope,mix,settings,frame=0,custom=false,typing=false;
   try{settings=E.mixSettings(JSON.parse(localStorage.getItem(STORE)||'null'));}catch{settings=E.mixSettings();}
+  // Strudel sounds are rendered to samples first, then mixed by the worker. Finished ones are kept for the next render.
+  let jobs=new Set(),turn=0,trial;
+  const rendered=new Map();
+  async function strudelSound(program,options){
+    const id=JSON.stringify([program,options]);
+    if(!rendered.has(id)){
+      const job=window.TrackStudio.render(program,options);
+      jobs.add(job);
+      let result;
+      try{result=await job.promise;}finally{jobs.delete(job);}
+      if(rendered.size>=24)rendered.delete(rendered.keys().next().value);
+      rendered.set(id,result);
+    }
+    return rendered.get(id);
+  }
+  const keyPitch=()=>settings.key>6?settings.key-12:settings.key;
+  const instrumentOptions=(code,duration=1)=>({cycles:duration===1?16:8,duration,pitch:keyPitch(),samples:code.samples.checked});
+  const loopOptions=code=>({cycles:E.LOOP_BARS,bpm:settings.bpm,pitch:keyPitch(),samples:code.samples.checked});
+  function stopTrial(){
+    if(trial){try{trial.stop();}catch{}trial=null;}
+  }
+  // An editor for one sound. The draft is kept for this radio, apart from the live track's own code.
+  function codeEditor(host,kind,draftKey,liveKey,options){
+    host.innerHTML='<label>Preset <select><option value="">Open preset…</option></select></label>'+
+      '<textarea rows="5" spellcheck="false" autocapitalize="none" autocorrect="off" aria-label="Strudel code"></textarea>'+
+      '<label><input type="checkbox"> Load sample maps from GitHub</label>'+
+      '<button type="button">Try sound</button><button type="button">Copy from live track</button><span role="status"></span>';
+    const [picker,input,samples,say]=[host.querySelector('select'),host.querySelector('textarea'),host.querySelector('input'),host.querySelector('span')];
+    const [tryIt,copy]=host.querySelectorAll('button');
+    const editor={input,samples,say,get source(){return input.value;}};
+    for(const preset of window.TrackStudio.presets.filter(p=>p.kind===kind)){
+      let group=[...picker.children].find(node=>node.label===preset.group);
+      if(!group){group=document.createElement('optgroup');group.label=preset.group;picker.append(group);}
+      group.append(new Option(preset.name,preset.id));
+    }
+    const store=()=>{window.MixerState.saveDraft(draftKey,input.value).catch(()=>{});};
+    const put=source=>{input.value=source;say.textContent='';store();setLevels();};
+    picker.onchange=event=>{
+      event.stopPropagation();
+      const preset=window.TrackStudio.presets.find(p=>p.id===picker.value);
+      picker.value='';
+      if(preset){samples.checked=false;put(preset.source);}
+    };
+    input.oninput=()=>{say.textContent='';store();};
+    const live=async()=>window.TrackStudio.draft(liveKey)||await window.MixerState.draft(liveKey).catch(()=>'');
+    copy.textContent=kind==='backing'?'Copy from live loop':'Copy from live track';
+    copy.onclick=async()=>{const source=await live();if(source)put(source);else say.textContent='There is no live code to copy.';};
+    editor.prepare=async()=>{
+      if(input.value)return;
+      const saved=await window.MixerState.draft(draftKey).catch(()=>'')||await live();
+      if(!input.value){input.value=saved||window.TrackStudio.presets.find(p=>p.kind===kind).source;setLevels();}
+    };
+    tryIt.onclick=async()=>{
+      cancel();
+      const mine=turn;
+      if(window.MixerRouter?.stopped||!soundSettings.enabled||!soundSettings.messages||!soundSettings.volume){say.textContent='Resume alerts and turn on message sounds first.';return;}
+      say.textContent='Rendering…';
+      try{
+        const unlocked=window.ChannelAudio.unlock();
+        const result=await strudelSound(input.value,options(editor));
+        await unlocked;
+        if(mine!==turn||!dialog.open)return;
+        // Three messages' worth, or the first bars of a loop.
+        const ctx=window.ChannelAudio.getAudioContext(window),parts=kind==='backing'?result.list:result.list.slice(0,3);
+        const step=kind==='backing'?0:Math.round(22050*.8),length=Math.min(22050*8,Math.max(...parts.map((part,i)=>i*step+part.length)));
+        const mixdown=new Float32Array(Math.max(1,length));
+        parts.forEach((part,i)=>{for(let j=0;j<part.length&&i*step+j<length;j++)mixdown[i*step+j]+=part[j];});
+        const peak=Math.max(.001,mixdown.reduce((high,n)=>Math.max(high,Math.abs(n)),0)),fade=Math.min(length,4000);
+        for(let i=0;i<fade;i++)mixdown[length-1-i]*=i/fade;
+        const buffer=ctx.createBuffer(1,mixdown.length,22050),source=ctx.createBufferSource(),gain=ctx.createGain();
+        buffer.copyToChannel(mixdown,0);
+        source.buffer=buffer;gain.gain.value=.4/peak*soundSettings.volume/100;
+        source.connect(gain);gain.connect(window.ChannelAudio.getOutput(ctx));
+        source.onended=()=>{gain.disconnect();if(trial===source)trial=null;};
+        trial=source;source.start();
+        say.textContent=result.problem||'Playing.';
+      }catch(error){if(mine===turn)say.textContent=error.message;}
+    };
+    return editor;
+  }
   function cancel(){
+    turn++;
+    for(const job of [...jobs])job.cancel();
+    stopTrial();
     if(worker){worker.terminate();worker=null;}
     cancelAnimationFrame(frame);
     player.pause();
@@ -88,10 +173,22 @@
     return {from,to,settings,trim:timing.value==='trim',
       events:parts.flatMap(part=>part.gain?part.events.map(e=>({time:e.time,level:part.gain,...voiceOf(part,e)})):[])};
   };
+  // What the Mixer has set for this track: a note chosen for the sender, sender pitch and message length.
+  function reply(part,message){
+    const {pitch,duration,note}=window.MixerState.mapMessage(part.key,message);
+    return {bend:note===undefined?pitch:note-60,note,characters:String(message[3]??'').length,
+      ownDuration:window.MixerState.track(part.key).durationByLength?duration:undefined};
+  }
+  const durationOf=event=>event.ownDuration??E.lengthFactor(event.characters,settings.lengthEffect);
+  // Strudel programs are rendered at a few lengths rather than once per message.
+  const STEPS=[.35,.6,1,1.6,2.5,4];
+  const nearest=duration=>STEPS.reduce((best,step)=>Math.abs(Math.log(step/duration))<Math.abs(Math.log(best/duration))?step:best);
   // An override changes the tone and its natural register, keeping each sender's own pitch.
   function voiceOf(part,event){
+    const duration=durationOf(event),fixed=event.note!==undefined;
+    if(part.voice.value==='strudel')return {voice:event.voice,midi:(event.note??event.midi)+12*Number(part.octave.value),fixed,part:part.id,length:nearest(duration),bend:event.bend+12*Number(part.octave.value)};
     const voice=part.voice.value||event.voice;
-    return {voice,midi:event.midi-E.VOICES[event.voice].shift+E.VOICES[voice].shift+12*Number(part.octave.value)};
+    return {voice,duration,fixed,midi:(event.note??event.midi-E.VOICES[event.voice].shift+E.VOICES[voice].shift)+12*Number(part.octave.value)};
   }
   function setLevels(){
     cancel();
@@ -160,7 +257,11 @@
       minutes.value=Math.floor(total/60);seconds.value=total%60;
     }
     field('mixAbout').textContent=E.MOODS[mood.value]?.about||'';
+    loopHost.hidden=settings.backing!=='strudel';
+    if(!loopHost.hidden&&dialog.open)loopCode.prepare();
   }
+  const loopHost=field('mixLoopCode'),loopCode=codeEditor(loopHost,'backing','daymix-backing',null,loopOptions);
+  loopHost.oninput=()=>setLevels();
   function change(patch,keepMood=false){
     settings=E.mixSettings({...settings,...patch});
     if(!keepMood)mood.value='';
@@ -232,18 +333,28 @@
         }else tracks.set(id,{key,mode,name:trackNameOf(kind,id)||kind,events:[]});
       }
       const part=tracks.get(id);
-      if(part)part.events.push({time,...window.MessageMusic.tone(part.key,sender,part.mode)});
+      if(part)part.events.push({time,...window.MessageMusic.tone(part.key,sender,part.mode),...reply(part,message)});
     }
     parts=[...tracks.values()].filter(Boolean);
+    parts.forEach((part,i)=>{part.id=i;});
     for(const part of parts){
       const row=document.createElement('fieldset');
       row.innerHTML='<legend></legend><label>Level <input type="range" min="0" max="100" value="80"> <output></output></label> <label><input type="checkbox"> Mute</label> <label><input type="checkbox"> Solo</label>'+
-        `<label>Instrument <select><option value=""></option>${choices(E.VOICES)}</select></label><label>Octave <select><option value="1">+1</option><option value="0" selected>0</option><option value="-1">−1</option></select></label>`;
+        `<label>Instrument <select><option value=""></option>${choices(E.VOICES)}<option value="strudel">Strudel code…</option></select></label><label>Octave <select><option value="1">+1</option><option value="0" selected>0</option><option value="-1">−1</option></select></label><div class="mixCode" hidden></div>`;
       row.querySelector('legend').textContent=part.name+' · '+part.events.length;
       [part.level,part.mute,part.solo]=row.querySelectorAll('input');
       [part.voice,part.octave]=row.querySelectorAll('select');
       part.voice.options[0].textContent='Track’s own ('+E.VOICES[part.events[0].voice].label+')';
       part.readout=row.querySelector('output');
+      const host=row.querySelector('.mixCode');
+      part.voice.onchange=()=>{
+        const on=part.voice.value==='strudel';
+        host.hidden=!on;
+        if(on){
+          if(!part.code)part.code=codeEditor(host,'track','daymix:'+part.key,part.key,instrumentOptions);
+          part.code.prepare();
+        }
+      };
       row.oninput=setLevels;
       list.append(row);
     }
@@ -264,14 +375,40 @@
   field('stopMix').onclick=()=>{cancel();draw();status.textContent='Stopped.';};
   field('closeMix').onclick=()=>dialog.close();
   dialog.onclose=()=>{cancel();parts=[];mix=null;list.replaceChildren();};
-  render.onclick=()=>{
+  render.onclick=async()=>{
     cancel();
     const job=plan();
     if(!job.events.length)return setLevels();
-    if(settings.backing!=='none')job.backing=settings.backing==='mixer'?window.MixerState.settings().track:{style:settings.backing};
+    if(settings.backing!=='none'&&settings.backing!=='strudel')job.backing=settings.backing==='mixer'?window.MixerState.settings().track:{style:settings.backing};
     render.disabled=true;
     status.textContent='Rendering locally…';
     const fail=message=>{cancel();status.textContent=message;};
+    const mine=turn,problems=[];
+    let what='';
+    try{
+      for(const part of parts)if(part.gain&&part.voice.value==='strudel'){
+        what=part.name+': ';
+        status.textContent='Rendering the Strudel sound for '+part.name+'…';
+        job.sounds=job.sounds||[];
+        const events=job.events.filter(event=>event.part===part.id);
+        for(const length of new Set(events.map(event=>event.length))){
+          const result=await strudelSound(part.code.source,instrumentOptions(part.code,length));
+          if(mine!==turn)return;
+          for(const event of events)if(event.length===length)event.sound=job.sounds.length;
+          job.sounds.push(result.list);
+          if(result.problem&&!problems.includes(what+result.problem))problems.push(what+result.problem);
+        }
+      }
+      if(settings.backing==='strudel'){
+        what='Backing: ';
+        status.textContent='Rendering the Strudel backing…';
+        const result=await strudelSound(loopCode.source,loopOptions(loopCode));
+        if(mine!==turn)return;
+        job.backingLoop=result.list[0];
+        if(result.problem)problems.push(what+result.problem);
+      }
+      status.textContent='Rendering locally…';
+    }catch(error){if(mine===turn)fail(what+error.message);return;}
     try{
       const running=worker=new Worker('/day-mix.js');
       running.onerror=()=>{if(worker===running)fail('Rendering failed. Try a shorter mix.');};
@@ -286,7 +423,7 @@
         player.hidden=window.MixerRouter?.stopped||!soundSettings.enabled || !soundSettings.messages || !soundSettings.volume;
         player.volume=soundSettings.volume/100;
         status.textContent=result.played+' notes rendered. '+result.skipped+' skipped at the limit of '+settings.voices+' at once.'+
-          (player.hidden?' Message audio is disabled. Download to listen.':'');
+          (player.hidden?' Message audio is disabled. Download to listen.':'')+(problems.length?' '+problems.join(' '):'');
       };
       running.postMessage(job);
     }catch{fail('Your browser could not start the audio worker.');}

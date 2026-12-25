@@ -7,8 +7,8 @@ Use this guide with Farscape 0.13.0 or later in the main web client. Start with 
 1. Open Mixer from the header and select a track or the backing loop. Enable message sounds and raise the master and strip levels. Use **Try sound** to check the selected voice.
 2. Paste trusted code. **Preview 3s** auditions a separate player. **Load code** prepares a replacement. Press the playback button inside the player to start it. Stop that player from its inspector or use **Stop audio** to silence everything.
 3. Mixer stores drafts and named presets in this browser for the selected radio. Save a named preset before experimenting. Export JSON for a backup or copy the source for strudel.cc. Import and reload leave code inactive. Review the source before loading it.
-4. Leave timing on Immediate for notifications. For rhythmic triggers choose a sixteenth, eighth, quarter or bar at 40–240 BPM. The grid controls trigger timing. Free-running Strudel loops keep their own tempo. Optional sender pitch and message-length duration controls leave the source unchanged.
-5. Enable replay notes and choose whether live arrivals should sound during replay. Stopping replay can cut short an overlapping live note on the same Strudel track. For a downloadable recording, use Day Mix with its separate built-in instruments and export levels.
+4. Leave timing on Immediate for notifications. For rhythmic triggers choose a sixteenth, eighth, quarter or bar at 40–240 BPM. The grid controls trigger timing. Free-running Strudel loops keep their own tempo. **Sender changes the Strudel note**, **Message length sets note length** and **Sender notes** leave the source unchanged. Length stretches each note with its decay and release. A sender's chosen note moves the program by its distance from C4.
+5. Enable replay notes and choose whether live arrivals should sound during replay. Stopping replay can cut short an overlapping live note on the same Strudel track. For a downloadable recording, use Day Mix, where any conversation or the backing can also be Strudel code.
 
 
 ## Built-in presets on the local Strudel build
