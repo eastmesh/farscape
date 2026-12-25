@@ -64,7 +64,7 @@ fn kindle_snapshot<'a>(app: &'a App, ids: &mut HashMap<ChatKey, usize>) -> crate
         let kind = match contact_kind(c.kind)? { "room" => Kind::Room, _ => Kind::Dm };
         Some((ChatKey::Contact(c.pubkey), kind))
     }));
-    conversations.extend(history_only_contacts(app).into_iter().map(|pk| (ChatKey::Contact(pk), Kind::Dm)));
+    conversations.extend(history_only_contacts(app).into_iter().map(|pk| (ChatKey::Contact(pk), if history_kind(app, &pk) == "room" { Kind::Room } else { Kind::Dm })));
     let mut snap = Snapshot { connection: match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"}, tracks: Vec::new(), entries: Vec::new() };
     for (key, kind) in conversations {
         let next = ids.len(); let id = *ids.entry(key).or_insert(next);
@@ -289,33 +289,76 @@ const STATE_MESSAGES: usize = 250;
 struct StateCache {
     messages: HashMap<ChatKey, MessagesJson>,
     preference_ids: HashMap<ChatKey, Option<String>>,
+    /// The last few states sent, by tag, with the hash of each conversation's messages in them.
+    sent: std::collections::VecDeque<(String, Arc<HashMap<ChatKey, u64>>)>,
 }
+
+/// How many states sent are remembered: pages open at once usually have the same one or the one before.
+const STATES_REMEMBERED: usize = 8;
 
 #[derive(Default)]
 struct MessagesJson {
     id: usize,
     shown: Vec<(u64, crate::app::Status)>,
     json: String,
+    hash: u64,
+}
+
+/// One conversation in /api/state: its details as JSON and which messages go with them.
+struct StateEntry { key: ChatKey, meta: String, hash: u64 }
+
+/// The state, worked out but not yet written as one text: a page that has it already needs only its tag.
+struct StateParts { tag: String, rest: String, channels: Vec<StateEntry>, contacts: Vec<StateEntry> }
+
+impl StateParts {
+    /// The whole state as JSON. Conversations whose messages are as `known` has them say `"same":true` instead.
+    fn body(&self, cache: &StateCache, known: Option<&Arc<HashMap<ChatKey, u64>>>) -> String {
+        let same = |e: &StateEntry| known.is_some_and(|k| k.get(&e.key) == Some(&e.hash));
+        let entries = || self.channels.iter().chain(&self.contacts);
+        let size: usize = entries().map(|e| e.meta.len() + 20 + if same(e) { 0 } else { cache.messages[&e.key].json.len() }).sum();
+        let mut out = String::with_capacity(self.rest.len() + size + 64);
+        out.push_str(&self.rest);
+        out.pop();
+        for (name, list) in [("channels", &self.channels), ("contacts", &self.contacts)] {
+            out.push_str(",\"");
+            out.push_str(name);
+            out.push_str("\":[");
+            for (i, e) in list.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                out.push_str(&e.meta);
+                out.pop();
+                if same(e) { out.push_str(",\"same\":true}"); }
+                else { out.push_str(",\"messages\":"); out.push_str(&cache.messages[&e.key].json); out.push('}'); }
+            }
+            out.push(']');
+        }
+        out.push('}');
+        out
+    }
 }
 
 impl StateCache {
     /// The conversation's newest messages as a JSON array. Once stored, a message only ever changes its status, so the
     /// ids and statuses of the messages shown say exactly when the text is out of date.
     /// Messages from blocked senders are left out.
-    fn messages(&mut self, app: &App, key: ChatKey, id: usize) -> &str {
+    /// Returns a hash of the text, which is kept in `messages`.
+    fn messages(&mut self, app: &App, key: ChatKey, id: usize) -> u64 {
         let chat = app.chats.get(&key);
         let newest = || chat.into_iter().flat_map(|c| c.msgs.iter().rev().filter(|m| !app.is_blocked(&key, m)).take(STATE_MESSAGES));
         let entry = self.messages.entry(key).or_default();
         let current = entry.id == id && !entry.json.is_empty() && entry.shown.len() == newest().count()
             && newest().zip(&entry.shown).all(|(m, &(i, s))| m.id == i && m.status == s);
         if !current {
-            *entry = MessagesJson {
-                id,
-                shown: newest().map(|m| (m.id, m.status)).collect(),
-                json: Value::Array(newest().map(|m| web_message(id, m)).collect()).to_string(),
-            };
+            let json = Value::Array(newest().map(|m| web_message(id, m)).collect()).to_string();
+            *entry = MessagesJson { id, shown: newest().map(|m| (m.id, m.status)).collect(), hash: hash(json.as_bytes()), json };
         }
-        &entry.json
+        entry.hash
+    }
+
+    fn remember(&mut self, state: &StateParts) {
+        if self.sent.iter().any(|(tag, _)| *tag == state.tag) { return; }
+        if self.sent.len() == STATES_REMEMBERED { self.sent.pop_front(); }
+        self.sent.push_back((state.tag.clone(), Arc::new(state.channels.iter().chain(&state.contacts).map(|e| (e.key, e.hash)).collect())));
     }
 
     /// A conversation's preference id is fixed by the seed and its key, so it is worked out once.
@@ -327,9 +370,6 @@ impl StateCache {
     }
 }
 
-/// `object`, a JSON object, written out with one more member, `name`, whose value is the JSON text `raw`.
-fn with_raw_member(object: &Value, name: &str, raw: &str) -> String { with_raw_member_text(object.to_string(), name, raw) }
-
 /// What the radio can do with channel regions: whether it can send a channel's messages in a region of its own
 /// (protocol 8 and later), with no region at all (12 and later), and its default region, if one is set.
 fn regions_json(app: &App) -> Value {
@@ -337,8 +377,8 @@ fn regions_json(app: &App) -> Value {
     json!({"supported":protocol>=8,"everywhere":protocol>=12,"default":app.default_scope.as_ref().and_then(|s| s.as_ref().map(|(n,_)| n.as_str()))})
 }
 
-/// The body of /api/state: the connection, every channel and companion or room with its newest messages, and the radio.
-fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCache, seed: Option<&[u8; 32]>, session: Option<&str>, saved: Option<&Target>, paused: bool) -> String {
+/// What /api/state answers: the connection, every channel and companion or room with its newest messages, and the radio.
+fn state_parts(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCache, seed: Option<&[u8; 32]>, session: Option<&str>, saved: Option<&Target>, paused: bool) -> StateParts {
     let mut id_of = |key| { let next = ids.len(); *ids.entry(key).or_insert(next) };
     let mut shown = std::collections::HashSet::new();
     let mut channels = Vec::new();
@@ -347,7 +387,7 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
         let (id, chat) = (id_of(key), app.chats.get(&key));
         shown.insert(key);
         let meta = json!({"id":id,"slot":(!app.managed_slot(ch.idx)).then_some(ch.idx),"preferenceId":cache.preference_id(key, seed),"name":app.chat_title(&key),"confirmed":app.channel_confirmed(&ch.secret),"unread":chat.map_or(0,|c| c.unread),"region":app.channel_region(&ch.secret)});
-        channels.push(with_raw_member(&meta, "messages", cache.messages(app, key, id)));
+        channels.push(StateEntry { key, meta: meta.to_string(), hash: cache.messages(app, key, id) });
     }
     for (secret,name) in app.extra_channels() {
         let key = ChatKey::Channel(*secret);
@@ -355,7 +395,7 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
         shown.insert(key);
         let meta = json!({"id":id,"slot":null,"preferenceId":cache.preference_id(key,seed),"name":name,
             "confirmed":true,"unread":app.chats.get(&key).map_or(0,|c|c.unread),"region":app.channel_region(secret)});
-        channels.push(with_raw_member(&meta,"messages",cache.messages(app,key,id)));
+        channels.push(StateEntry { key, meta: meta.to_string(), hash: cache.messages(app, key, id) });
     }
     let mut contacts = Vec::new();
     for c in app.contacts.iter().filter(|c| !app.is_blocked_contact(&c.pubkey)) {
@@ -364,32 +404,31 @@ fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCac
         let (id, chat, remote) = (id_of(key), app.chats.get(&key), app.remotes.get(&c.pubkey));
         shown.insert(key);
         let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":kind,"name":app.chat_title(&key),"favourite":c.is_favourite(),"unread":chat.map_or(0,|c|c.unread),"joined":remote.and_then(|r|r.logged_in).is_some(),"busy":remote.and_then(|r|r.busy),"login_error":remote.and_then(|r|r.login_error.as_deref())});
-        contacts.push(with_raw_member(&meta, "messages", cache.messages(app, key, id)));
+        contacts.push(StateEntry { key, meta: meta.to_string(), hash: cache.messages(app, key, id) });
     }
     for pk in history_only_contacts(app) {
         let key = ChatKey::Contact(pk);
         let (id, chat) = (id_of(key), app.chats.get(&key));
         shown.insert(key);
         let meta = json!({"id":id,"preferenceId":cache.preference_id(key, seed),"kind":history_kind(app, &pk),"name":app.chat_title(&key),"unread":chat.map_or(0,|c|c.unread),"joined":false,"busy":null,"login_error":null,"onRadio":false});
-        contacts.push(with_raw_member(&meta, "messages", cache.messages(app, key, id)));
+        contacts.push(StateEntry { key, meta: meta.to_string(), hash: cache.messages(app, key, id) });
     }
     cache.messages.retain(|key, _| shown.contains(key));
     let radio = app.me.as_ref().map(|m| json!({"name":m.name,"frequency":m.freq_khz,"bandwidth":m.bw_hz,"sf":m.sf,"cr":m.cr,"power":m.tx_power,"maxPower":m.max_tx_power,"lat":m.lat,"lon":m.lon,"repeat":app.device.as_ref().and_then(|d| d.repeat),"clock":app.device_clock.map(|(t,_)|t)}));
     let channel_limit = channel_text_limit(app.me.as_ref().map_or("",|m|m.name.as_str()));
     let rest = json!({"connection":match &app.conn {Conn::Connected=>"Connected",Conn::Disconnected=>"Disconnected",Conn::Connecting(_)=>"Connecting"},"channelSyncReady":app.channel_sync_ready(),"preferenceSession":session,"radioIdentity":app.me.as_ref().map(|m|crate::util::hex(&m.pubkey)),"radio":radio,"remembered":saved.is_some(),"link":link_json(app,saved,paused),"limit":channel_limit,"limits":{"dm":MAX_TEXT_BYTES,"room":MAX_ROOM_POST_BYTES,"channel":channel_limit},"regions":regions_json(app)});
-    let body = with_raw_member(&rest, "channels", &format!("[{}]", channels.join(",")));
-    with_raw_member_text(body, "contacts", &format!("[{}]", contacts.join(",")))
-}
-
-/// A JSON object already written out (`{...}`), with one more member, `name`, whose value is the JSON text `raw`.
-fn with_raw_member_text(mut text: String, name: &str, raw: &str) -> String {
-    text.pop();
-    if text.len() > 1 { text.push(','); }
-    text.push_str(&Value::from(name).to_string());
-    text.push(':');
-    text.push_str(raw);
-    text.push('}');
-    text
+    let rest = rest.to_string();
+    let tag = {
+        use std::hash::Hasher;
+        let (mut h, mut size) = (std::hash::DefaultHasher::new(), rest.len());
+        h.write(rest.as_bytes());
+        for list in [&channels, &contacts] {
+            h.write_usize(list.len());
+            for e in list { h.write(e.meta.as_bytes()); h.write_u64(e.hash); size += e.meta.len(); }
+        }
+        format!("\"{:016x}-{size:x}\"", h.finish())
+    };
+    StateParts { tag, rest, channels, contacts }
 }
 
 fn encode_target(t: &Target) -> Value {
@@ -609,11 +648,58 @@ fn proxy_origin(host: &str, scheme: &str) -> Option<String> {
 fn send<R: Read + Send + 'static>(req: Request, response: Response<R>) {
     let _ = std::thread::Builder::new().name("http-response".into()).spawn(move || { let _ = req.respond(response); });
 }
+/// Bodies smaller than this fit in a packet or so anyway and are sent as they are.
+const MIN_GZIP: usize = 1024;
+
+/// Whether the browser takes gzip (every one does; scripts and proxies may not).
+fn accepts_gzip(req: &Request) -> bool {
+    req.headers().iter().find(|h| h.field.equiv("Accept-Encoding")).is_some_and(|h| h.value.as_str().split(',').any(|coding| {
+        let (name, weight) = coding.split_once(';').unwrap_or((coding, ""));
+        name.trim().eq_ignore_ascii_case("gzip") && weight.trim().strip_prefix("q=").is_none_or(|q| q.trim().parse::<f32>().is_ok_and(|q| q > 0.0))
+    }))
+}
+/// Whether a kind of file gets smaller: pictures are compressed already.
+fn compressible(mime: &str) -> bool { !mime.starts_with("image/") }
+
+fn gzip(body: &[u8], level: u32) -> Vec<u8> {
+    use std::io::Write;
+    let mut out = flate2::write::GzEncoder::new(Vec::with_capacity(body.len() / 3), flate2::Compression::new(level));
+    // Writing to memory cannot fail.
+    let _ = out.write_all(body);
+    out.finish().unwrap_or_default()
+}
+
+/// Send `body` with `headers`, compressed if the browser takes it. Compressing is done on the response's own thread, so
+/// a large answer does not hold up the service loop. A file built in is compressed once and kept.
+fn send_body(req: Request, status: u16, mime: &str, mut headers: Vec<Header>, body: Body) {
+    headers.push(Header::from_bytes("Content-Type", mime).unwrap());
+    let compress = body.len() >= MIN_GZIP && compressible(mime);
+    if compress { headers.push(Header::from_bytes("Vary", "Accept-Encoding").unwrap()); }
+    let compress = compress && accepts_gzip(&req);
+    if compress { headers.push(Header::from_bytes("Content-Encoding", "gzip").unwrap()); }
+    let _ = std::thread::Builder::new().name("http-response".into()).spawn(move || {
+        let body: std::borrow::Cow<'static, [u8]> = match body {
+            Body::Asset(i) if compress => ASSETS_GZIP[i].get_or_init(|| gzip(ASSETS[i].2, 9)).as_slice().into(),
+            Body::Asset(i) => ASSETS[i].2.into(),
+            Body::Made(data) if compress => gzip(&data, 3).into(),
+            Body::Made(data) => data.into(),
+        };
+        let len = body.len();
+        let _ = req.respond(Response::new(StatusCode(status), headers, std::io::Cursor::new(body), Some(len), None));
+    });
+}
+enum Body {
+    /// A file built in, by its place in `ASSETS`.
+    Asset(usize),
+    Made(Vec<u8>),
+}
+impl Body {
+    fn len(&self) -> usize { match self { Body::Asset(i) => ASSETS[*i].2.len(), Body::Made(data) => data.len() } }
+}
+static ASSETS_GZIP: [std::sync::OnceLock<Vec<u8>>; ASSETS.len()] = [const { std::sync::OnceLock::new() }; ASSETS.len()];
+
 fn respond(req: Request, status: u16, mime: &str, data: Vec<u8>) {
-    send(req, Response::from_data(data).with_status_code(StatusCode(status))
-        .with_header(Header::from_bytes("Content-Type", mime).unwrap())
-        .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap())
-        .with_header(Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap()));
+    send_body(req, status, mime, vec![Header::from_bytes("Cache-Control", "no-store").unwrap(), Header::from_bytes("X-Content-Type-Options", "nosniff").unwrap()], Body::Made(data));
 }
 /// Send the browser on to `to` with a GET (after a form post, so a refresh does not post it again).
 fn see_other(req: Request, to: &str) {
@@ -649,10 +735,11 @@ fn reply(req: Request, status: u16, data: Value) { respond(req, status, "applica
 
 /// A validator for a response body. Tags are only compared against ones this build handed out,
 /// so a fast hash plus the length is enough: it only decides whether to answer 304.
-fn etag(body: &[u8]) -> String {
+fn etag(body: &[u8]) -> String { format!("\"{:016x}-{:x}\"", hash(body), body.len()) }
+fn hash(bytes: &[u8]) -> u64 {
     use std::hash::Hasher;
-    let mut h = std::hash::DefaultHasher::new(); h.write(body);
-    format!("\"{:016x}-{:x}\"", h.finish(), body.len())
+    let mut h = std::hash::DefaultHasher::new(); h.write(bytes);
+    h.finish()
 }
 fn not_modified(req: &Request, tag: &str) -> bool {
     req.headers().iter().find(|h| h.field.equiv("If-None-Match"))
@@ -660,13 +747,14 @@ fn not_modified(req: &Request, tag: &str) -> bool {
 }
 /// Answer with a body the browser may keep, but must revalidate before every use ("no-cache"):
 /// unchanged bodies cost a 304 with no payload instead of a full download.
-fn respond_validated<R: Read + Send + 'static>(req: Request, mime: &str, tag: &str, body: R, len: usize) {
-    let headers = [("Cache-Control", "no-cache"), ("ETag", tag), ("X-Content-Type-Options", "nosniff")];
-    let headers = headers.iter().map(|(k, v)| Header::from_bytes(*k, *v).unwrap());
+/// The tag is sent as weak because the same one covers the plain and the compressed body.
+fn respond_validated(req: Request, mime: &str, tag: &str, body: impl FnOnce() -> Body) {
+    let weak = format!("W/{tag}");
+    let headers: Vec<_> = [("Cache-Control", "no-cache"), ("ETag", weak.as_str()), ("X-Content-Type-Options", "nosniff")].iter().map(|(k, v)| Header::from_bytes(*k, *v).unwrap()).collect();
     if not_modified(&req, tag) {
-        send(req, Response::new(StatusCode(304), headers.collect(), std::io::Cursor::new(Vec::new()), Some(0), None));
+        send(req, Response::new(StatusCode(304), headers, std::io::Cursor::new(Vec::new()), Some(0), None));
     } else {
-        send(req, Response::new(StatusCode(200), headers.chain([Header::from_bytes("Content-Type", mime).unwrap()]).collect(), body, Some(len), None));
+        send_body(req, 200, mime, headers, body());
     }
 }
 
@@ -723,10 +811,13 @@ pub struct Tls {
 }
 
 pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<(), String> {
-    let server = bind(addr, tls.as_ref()).map_err(|e| if tls.is_some() { format!("HTTPS could not start: {e}") } else { e })?;
+    let server = Arc::new(bind(addr, tls.as_ref()).map_err(|e| if tls.is_some() { format!("HTTPS could not start: {e}") } else { e })?);
     let tls = tls.is_some();
     let updater = crate::updater::Updater::load(crate::util::data_dir().join("update.json"));
-    let mut app = App::new(Arc::new(|| {}));
+    // What the radio says is handled as it arrives rather than at the loop's next turn: requests go one at a time, so
+    // reading the radio took a turn for each.
+    let waker = server.clone();
+    let mut app = App::new(Arc::new(move || waker.unblock()));
     // Conversation numbers are kept between runs: the page stores its track layout by them.
     let mut ids = crate::store::load_conversation_ids();
     let mut saved_ids = ids.len();
@@ -754,7 +845,7 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
     let watch_file=crate::util::data_dir().join("web-repeater-readings.json");
     app.watches=std::fs::read(&watch_file).ok().filter(|b|b.len()<=16<<20).and_then(|b|serde_json::from_slice::<Value>(&b).ok()).map(|v|crate::repeater::watches_from_json(&v)).unwrap_or_default();
     let mut watches_saved=std::time::Instant::now();
-    let mut asset_tags = HashMap::<String, String>::new();
+    let mut asset_tags = HashMap::<usize, String>::new();
     let mut state_cache = StateCache::default();
     loop {
         app.tick();
@@ -814,9 +905,9 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
         };
         let path = req.url().split('?').next().unwrap_or("");
         if req.method() == &Method::Get {
-            if let Some(&(_, mime, bytes)) = ASSETS.iter().find(|(p, _, _)| *p == path) {
-                let tag = asset_tags.entry(path.to_owned()).or_insert_with(|| etag(bytes)).clone();
-                respond_validated(req, mime, &tag, bytes, bytes.len()); continue;
+            if let Some((i, &(_, mime, bytes))) = ASSETS.iter().enumerate().find(|(_, (p, _, _))| *p == path) {
+                let tag = asset_tags.entry(i).or_insert_with(|| etag(bytes)).clone();
+                respond_validated(req, mime, &tag, || Body::Asset(i)); continue;
             }
             // Themes made with the standalone Farscape Theme Tool (read fresh so refreshes pick up changes).
             if path == "/kindle" {
@@ -871,9 +962,16 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
                 "/api/update" => updater.status(),
                 "/api/diagnostics" => app.diagnostics.snapshot(&app),
                 "/api/state" => {
-                    let body = state_body(&app, &mut ids, &mut state_cache, preference_seed.as_ref(), session_id.as_deref(), saved.as_ref(), paused);
-                    let tag = etag(body.as_bytes()); let len = body.len();
-                    respond_validated(req, "application/json", &tag, std::io::Cursor::new(body), len); continue;
+                    let state = state_parts(&app, &mut ids, &mut state_cache, preference_seed.as_ref(), session_id.as_deref(), saved.as_ref(), paused);
+                    // A page that says it can (Farscape-Delta) is sent only the messages of the conversations that
+                    // changed since the state it has, which it names by its tag.
+                    let known = header("Farscape-Delta").and_then(|_| header("If-None-Match")).and_then(|tag| state_cache.sent.iter().find(|(t, _)| t == tag.trim_start_matches("W/"))).map(|(_, hashes)| hashes.clone());
+                    let cache = &mut state_cache;
+                    respond_validated(req, "application/json", &state.tag, || {
+                        cache.remember(&state);
+                        Body::Made(state.body(cache, known.as_ref()).into_bytes())
+                    });
+                    continue;
                 }
                 "/api/settings" if app.connected() => {
                     let device = app.device.as_ref();
@@ -1460,6 +1558,9 @@ mod tests {
     }
 
     /// /api/state as it was built before its messages were kept between polls.
+    fn state_body(app: &App, ids: &mut HashMap<ChatKey, usize>, cache: &mut StateCache, seed: Option<&[u8;32]>, session: Option<&str>, saved: Option<&Target>, paused: bool) -> String {
+        state_parts(app, ids, cache, seed, session, saved, paused).body(cache, None)
+    }
     fn reference_state(app: &App, ids: &mut HashMap<ChatKey, usize>, seed: Option<&[u8;32]>, session: Option<&str>, saved: Option<&Target>, paused: bool) -> Value {
         let channels: Vec<_> = app.channels.iter().map(|ch| {
             let k = ChatKey::Channel(ch.secret);
@@ -1526,6 +1627,43 @@ mod tests {
         assert_eq!(check(&app, "its history deleted"), None, "a conversation no longer listed is forgotten");
         app.chats.remove(&ChatKey::Channel(public));
         check(&app, "history deleted");
+    }
+
+    #[test]
+    fn a_page_is_sent_only_the_conversations_that_changed() {
+        use crate::app::{Channel, Message, Status};
+        let mut app = crate::app::tests::app_with_contacts(&[], &[]);
+        let (a, b) = ([1; 16], [2; 16]);
+        app.channels = vec![Channel { idx: 0, name: "A".into(), secret: a }, Channel { idx: 1, name: "B".into(), secret: b }];
+        let message = |id: u64| Message { id, out: false, ts: id as u32, recv: id, author: "Sam".into(), text: format!("hello {id}"), status: Status::Received,
+            txt_type: 0, snr: None, path_len: 0, ack: 0, attempt: 0, deadline: None, repeats: Vec::new() };
+        app.chats.entry(ChatKey::Channel(a)).or_default().msgs.push(message(1));
+        app.chats.entry(ChatKey::Channel(b)).or_default().msgs.push(message(2));
+        let (mut ids, mut cache) = (HashMap::new(), StateCache::default());
+        let first = state_parts(&app, &mut ids, &mut cache, None, None, None, false);
+        cache.remember(&first);
+        assert_eq!(state_parts(&app, &mut ids, &mut cache, None, None, None, false).tag, first.tag, "an unchanged state keeps its tag");
+        app.chats.get_mut(&ChatKey::Channel(b)).unwrap().msgs.push(message(3));
+        let next = state_parts(&app, &mut ids, &mut cache, None, None, None, false);
+        assert_ne!(next.tag, first.tag);
+        let known = cache.sent[0].1.clone();
+        let body: Value = serde_json::from_str(&next.body(&cache, Some(&known))).unwrap();
+        assert_eq!((&body["channels"][0]["same"], body["channels"][0].get("messages")), (&json!(true), None));
+        assert_eq!((body["channels"][1].get("same"), body["channels"][1]["messages"].as_array().unwrap().len()), (None, 2));
+        for id in 10..30 { app.chats.get_mut(&ChatKey::Channel(b)).unwrap().msgs.push(message(id)); let s = state_parts(&app, &mut ids, &mut cache, None, None, None, false); cache.remember(&s); }
+        assert_eq!(cache.sent.len(), STATES_REMEMBERED);
+    }
+
+    #[test]
+    fn answers_are_compressed_for_browsers_that_take_it() {
+        let req = |value: &str| -> Request { tiny_http::TestRequest::new().with_header(Header::from_bytes("Accept-Encoding", value).unwrap()).into() };
+        for (value, takes) in [("gzip, deflate, br", true), ("br, GZIP;q=0.5", true), ("gzip;q=0", false), ("identity", false), ("x-gzip-like", false)] {
+            assert_eq!(accepts_gzip(&req(value)), takes, "{value}");
+        }
+        let text = b"hello mesh ".repeat(500);
+        let mut back = Vec::new();
+        flate2::read::GzDecoder::new(gzip(&text, 3).as_slice()).read_to_end(&mut back).unwrap();
+        assert_eq!(back, text);
     }
 
     #[test]

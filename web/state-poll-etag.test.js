@@ -43,7 +43,7 @@ test('changed state replaces the ETag and re-renders',async()=>{
 test('state and static assets are served with validators rather than no-store',()=>{
  const stateRoute=server.slice(server.indexOf('"/api/state" => {'),server.indexOf('"/api/settings"'));
  assert.match(stateRoute,/respond_validated\(/);
- assert.match(server,/ASSETS\.iter\(\)\.find[\s\S]{0,200}respond_validated\(/);
+ assert.match(server,/ASSETS\.iter\(\)\.enumerate\(\)\.find[\s\S]{0,200}respond_validated\(/);
  assert.match(server,/"Cache-Control", "no-cache"/);
 });
 test('a radio rename alone updates the split preview for open composers',async()=>{
@@ -58,4 +58,26 @@ test('a radio rename alone updates the split preview for open composers',async()
  await context.refresh();
  assert.equal(context.byteLimits.channel,144);
  assert.deepEqual(seen,['timeline','zoom']);
+});
+
+test('conversations sent as unchanged keep the messages held, and only a real change draws again',async()=>{
+ const [a,b,c]=[[0,100,'Maya','hi',1],[1,101,'Sam','yo',2],[1,102,'Sam','again',3]];
+ const chat=(id,rest)=>({id,name:`#${id}`,...rest}),both=channels=>({...state,channels});
+ const requests=[];let renders=0;
+ const replies=[ok(both([chat(0,{messages:[a]}),chat(1,{messages:[b]})]),'W/"1"'),
+  ok(both([chat(0,{same:true}),chat(1,{messages:[b,c]})]),'W/"2"'),
+  ok({...both([chat(0,{same:true}),chat(1,{same:true})]),remembered:true},'W/"3"'),
+  ok(both([chat(0,{messages:[[...a]]}),chat(1,{messages:[[...b],[...c]]})]),'W/"4"')];
+ const {context}=harness(async(url,init)=>{requests.push(init.headers?.['Farscape-Delta']);return replies.shift();},()=>renders++);
+ await context.refresh();await context.refresh();
+ assert.deepEqual(requests,[undefined,'1']);
+ assert.equal(renders,2);assert.deepEqual([...context.data].map(m=>m[4]),[1,2,3]);
+ await context.refresh();assert.equal(renders,2,'no conversation changed');
+ await context.refresh();assert.equal(renders,2,'the same messages sent in full are not a change');
+});
+test('an unchanged conversation the page does not hold makes it ask for everything again',async()=>{
+ const requests=[];const replies=[ok(state,'W/"1"'),ok({...state,channels:[{id:7,name:'#new',same:true}]},'W/"2"'),ok(state,'W/"3"')];
+ const {context}=harness(async(url,init)=>{requests.push(init.headers?.['If-None-Match']);return replies.shift();},()=>{});
+ await context.refresh();await context.refresh();await context.refresh();
+ assert.deepEqual(requests,[undefined,'W/"1"',undefined]);assert.equal(context.data.length,1);
 });

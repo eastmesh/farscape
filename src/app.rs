@@ -62,7 +62,7 @@ pub struct Chat {
     pub unread: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Channel {
     pub idx: u8,
     pub name: String,
@@ -164,6 +164,12 @@ enum Purpose {
 /// How many times a direct message is sent before it is given up.
 const MAX_ATTEMPTS: u8 = 3;
 
+/// How often the contact list may be written to its cache.
+const CONTACTS_SAVE_EVERY: Duration = Duration::from_secs(5);
+
+/// How many confirmations that didn't come in time are remembered, in case they still do.
+const OVERDUE_ACKS: usize = 32;
+
 pub struct App {
     pub(crate) diagnostics: diagnostics::Diagnostics,
     session: Session<Purpose>,
@@ -184,6 +190,8 @@ pub struct App {
     pub contacts: Vec<Contact>,
     /// The contact list changed since it was last written to the radio's contact cache.
     contacts_dirty: bool,
+    /// When the contact list was last written to its cache.
+    contacts_saved: Option<Instant>,
     pub channels: Vec<Channel>,
     pub library: Library,
     library_unreadable: bool,
@@ -201,6 +209,8 @@ pub struct App {
     store: Option<Store>,
     next_id: u64,
     awaiting_ack: Vec<(ChatKey, u64)>,
+    /// The codes of sends whose confirmation didn't come in time, newest last: it may still.
+    overdue_acks: VecDeque<(u32, ChatKey, u64)>,
 
     // optional device settings (None = not reported by this firmware)
     pub autoadd: Option<(u8, u8)>,
@@ -300,6 +310,7 @@ impl App {
             batt: None,
             contacts: Vec::new(),
             contacts_dirty: false,
+            contacts_saved: None,
             channels: Vec::new(),
             library: Library::default(),
             library_unreadable: false,
@@ -314,6 +325,7 @@ impl App {
             store: None,
             next_id: 1,
             awaiting_ack: Vec::new(),
+            overdue_acks: VecDeque::new(),
             autoadd: None,
             tuning: None,
             default_scope: None,
@@ -670,7 +682,8 @@ impl App {
                 self.diagnostics.accepted += 1;
                 let wait = Duration::from_millis(u64::from(timeout_ms).max(4000) * 3 / 2);
                 let mut track = false;
-                if let Some(m) = self.msg_mut(key, id) {
+                // One confirmed late, while this retry of it was on its way to the radio, stays delivered.
+                if let Some(m) = self.msg_mut(key, id).filter(|m| !matches!(m.status, Status::Delivered(_))) {
                     m.ack = ack;
                     m.status = Status::Sent;
                     if ack != 0 {
@@ -832,6 +845,7 @@ impl App {
         if self.me.as_ref().map(|m| m.pubkey) != Some(me.pubkey) {
             // Another radio (or the first since starting): list the contacts it had last time until its own list
             // arrives.
+            self.write_contact_cache();
             self.contacts = crate::store::load_contacts(&me.pubkey);
             self.contacts_dirty = false;
             self.known = crate::store::load_known_contacts(&me.pubkey);
@@ -886,12 +900,19 @@ impl App {
 
     fn on_channel(&mut self, index: u8, name: String, secret: [u8; 16]) {
         self.confirmed_channels.insert(index);
-        self.channels.retain(|c| c.idx != index);
-        if !name.is_empty() || secret != [0; 16] {
-            self.channels.push(Channel { idx: index, name, secret });
+        let now = (!name.is_empty() || secret != [0; 16]).then_some(Channel { idx: index, name, secret });
+        // Each slot is read on every connection, nearly always as it was: only a change is worth writing to disk.
+        let mut slot = self.channels.iter().filter(|c| c.idx == index);
+        let changed = slot.next() != now.as_ref() || slot.next().is_some();
+        if changed {
+            self.channels.retain(|c| c.idx != index);
+            self.channels.extend(now);
             self.channels.sort_by_key(|c| c.idx);
         }
         self.reconcile_placement(index);
+        if !changed {
+            return;
+        }
         if let Some(identity) = self.channel_cache_identity {
             if let Err(err) = crate::store::save_channels(&identity, &self.channels) {
                 self.note(format!("Could not save channel cache: {err}"));
@@ -906,6 +927,14 @@ impl App {
                 if let Some(pos) = self.awaiting_ack.iter().position(|(k, id)| self.msg_ref(*k, *id).is_some_and(|m| m.ack == ack)) {
                     let (key, id) = self.awaiting_ack.remove(pos);
                     self.set_status(key, id, Status::Delivered(round_trip_ms));
+                } else if let Some(pos) = self.overdue_acks.iter().position(|(a, ..)| *a == ack) {
+                    // Late, but it did arrive: whatever became of the message since, it needs no more sending.
+                    let Some((_, key, id)) = self.overdue_acks.remove(pos) else { return };
+                    self.awaiting_ack.retain(|waiting| *waiting != (key, id));
+                    self.session.drop_queued(|purpose| matches!(purpose, Purpose::Send(k, i) if (*k, *i) == (key, id)));
+                    if self.msg_ref(key, id).is_some_and(|m| !matches!(m.status, Status::Delivered(_))) {
+                        self.set_status(key, id, Status::Delivered(round_trip_ms));
+                    }
                 }
             }
             // An advert from a node new to the radio. The radio sends this both when it has just saved the node as a
@@ -1143,7 +1172,11 @@ impl App {
                 i += 1;
                 continue;
             }
-            let (attempt, ts, kind, text) = (m.attempt + 1, m.ts, m.txt_type, m.text.clone());
+            let (attempt, ts, kind, text, ack) = (m.attempt + 1, m.ts, m.txt_type, m.text.clone(), m.ack);
+            if self.overdue_acks.len() == OVERDUE_ACKS {
+                self.overdue_acks.pop_front();
+            }
+            self.overdue_acks.push_back((ack, key, id));
             self.diagnostics.timeouts += 1;
             self.awaiting_ack.remove(i);
             let ChatKey::Contact(pk) = key else { continue };
@@ -2122,11 +2155,19 @@ impl App {
                 }
             }
         }
+        // The radio reports a contact each time it is heard, so its list is written at most every few seconds.
+        if self.contacts_saved.is_none_or(|at| at.elapsed() >= CONTACTS_SAVE_EVERY) {
+            self.write_contact_cache();
+        }
+    }
+
+    fn write_contact_cache(&mut self) {
         if !self.contacts_dirty || self.store.is_none() {
             return;
         }
         let Some(pubkey) = self.me.as_ref().map(|m| m.pubkey) else { return };
         self.contacts_dirty = false;
+        self.contacts_saved = Some(Instant::now());
         if let Err(e) = crate::store::save_contacts(&pubkey, &self.contacts) {
             self.note(format!("Could not save the contact list: {e}"));
         }
@@ -3294,6 +3335,34 @@ pub(crate) mod tests {
         assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Sent);
         app.receive(&[0x82, 0xEF, 0xBE, 0xAD, 0xDE, 200, 0, 0, 0]);
         assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Delivered(200));
+    }
+
+    #[test]
+    fn a_confirmation_that_comes_late_still_delivers_the_message() {
+        let (mut app, _sent) = connected_app();
+        let key = ChatKey::Contact([0x42; 32]);
+        let overdue = |app: &mut App, id| app.msg_mut(key, id).unwrap().deadline = Some(Instant::now() - Duration::from_secs(1));
+        let late = [0x82, 0xEF, 0xBE, 0xAD, 0xDE, 200, 0, 0, 0];
+        for retry_sent in [false, true] {
+            app.send_text(key, "hello");
+            let id = app.chats[&key].msgs.last().unwrap().id;
+            app.send_queued(|r| matches!(r, Request::SendText { .. }));
+            app.receive(&[6, 0, 0xEF, 0xBE, 0xAD, 0xDE, 0x88, 0x13, 0, 0]);
+            overdue(&mut app, id);
+            app.check_acks();
+            assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Pending);
+            if retry_sent {
+                app.send_queued(|r| matches!(r, Request::SendText { attempt: 1, .. }));
+            }
+            app.receive(&late);
+            assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Delivered(200));
+            assert!(!queued_commands(&app).iter().any(|r| matches!(r, Request::SendText { .. })), "nothing left to send again");
+            if retry_sent {
+                app.receive(&[6, 0, 1, 2, 3, 4, 0x88, 0x13, 0, 0]);
+                assert_eq!(app.msg_ref(key, id).unwrap().status, Status::Delivered(200));
+            }
+            assert!(app.awaiting_ack.is_empty() && app.overdue_acks.is_empty());
+        }
     }
 
     #[test]

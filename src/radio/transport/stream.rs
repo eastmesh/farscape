@@ -21,6 +21,9 @@ const MAX_FRAME: usize = 512;
 /// bytes come together, apart from a delayed TCP segment.
 const QUIET: Duration = Duration::from_millis(500);
 
+/// How long to wait for the next request once the radio has answered one.
+const REPLY_WAIT: Duration = Duration::from_millis(3);
+
 /// A frame marked for sending to the radio.
 pub fn wrap(frame: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(frame.len() + 3);
@@ -141,13 +144,22 @@ pub trait Stream {
 /// Carry frames over `stream` until the link is closed or the stream fails.
 pub fn carry(stream: &mut impl Stream, side: &Side) -> Result<(), String> {
     let mut unwrapper = Unwrapper::default();
-    let mut buf = [0u8; 1024];
+    let mut buf = [0u8; 4096];
+    let mut next = None;
     while !side.stopping() {
-        for frame in side.outgoing() {
+        for frame in next.take().into_iter().chain(side.outgoing()) {
             stream.write_all(&wrap(&frame)).map_err(|e| format!("write: {e}"))?;
         }
         let n = stream.read(&mut buf, 30).map_err(|e| format!("read: {e}"))?;
-        unwrapper.feed(&buf[..n], Instant::now(), |f| side.received(f));
+        let mut answered = false;
+        unwrapper.feed(&buf[..n], Instant::now(), |f| {
+            answered = true;
+            side.received(f)
+        });
+        // An answer usually brings the next request straight away: send that now rather than after the next read.
+        if answered {
+            next = side.outgoing_within(REPLY_WAIT);
+        }
     }
     Ok(())
 }

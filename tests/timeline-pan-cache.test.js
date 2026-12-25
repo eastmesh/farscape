@@ -12,7 +12,7 @@ test('panning reuses each row until its visible messages change',()=>{
  const clip={messages:[message],style:{}};
  const lane={clientWidth:1000,style:{setProperty(name,value){this[name]=value}},querySelectorAll:()=>[clip]};
  const board={clientWidth:1000};
- const ctx={timelinePanLayout:{board,span:100,width:1000,viewportWidth:1000,lanes:[{lane,width:1000,baseStart:10,lower:0,upper:200}]},$:()=>board,window:{innerWidth:1000},liveTrack:false,followLive:false,start:20,span:100,syncRulerTicks:()=>{},updatePlaybackMarkers:()=>{},updateZoomLevel:()=>{},renderPanTrack:()=>{renders++;},document:{}};
+ const ctx={timelinePanLayout:{board,span:100,width:1000,viewportWidth:1000,lanes:[{lane,width:1000,baseStart:10,lower:0,upper:200}]},$:()=>board,window:{innerWidth:1000},liveTrack:false,followLive:false,start:20,span:100,syncRulerTicks:()=>{},updatePlaybackMarkers:()=>{},updateZoomLevel:()=>{},visibleMidpointFraction:()=>.5,renderPanTrack:()=>{renders++;},document:{}};
  runInNewContext(source.slice(startMarker,endMarker),ctx);
  assert.equal(ctx.moveCachedTimelinePan(),true);
  assert.equal(lane.style['--timeline-pan-x'],'-100px');

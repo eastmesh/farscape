@@ -192,7 +192,7 @@ html :is(#controls,.ruler-clock-slot) #playheadClock#playheadClock[data-clock-st
 #board{--live-edge-gap:min(340px,calc(100vw - 170px));flex:1;min-height:160px;overflow-x:auto;overflow-y:auto;scrollbar-gutter:stable;overscroll-behavior:contain}
 #board .row:first-child{position:sticky;top:0;z-index:3;background:#232323}
 #board :is(.lane,.clip,.track-reorder,.track-resize-edge){-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-/* Only lanes draw the grid; non-inheriting registered properties keep bubbles from restyling when the ruler moves it. */@property --timeline-grid-spacing{syntax:"*";inherits:false}@property --timeline-grid-offset{syntax:"*";inherits:false}#board>.row,#board>.row>.lane{--timeline-grid-spacing:inherit;--timeline-grid-offset:inherit}
+/* Only lanes draw the grid; non-inheriting registered properties keep bubbles from restyling when the ruler moves it. */@property --timeline-grid-spacing{syntax:"*";inherits:false}@property --timeline-grid-offset{syntax:"*";inherits:false}@property --timeline-pan-x{syntax:"*";inherits:false}#board>.row,#board>.row>.lane{--timeline-grid-spacing:inherit;--timeline-grid-offset:inherit}
 #board .lane{cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;background-image:linear-gradient(90deg,#343e43 0px,#343e43 1px,transparent 1px,transparent 100%);background-size:var(--timeline-grid-spacing,20%) 100%;background-position:var(--timeline-grid-offset,0px) 0;background-repeat:repeat-x}
 #board.dragging :is(.lane,.track-group-bar){cursor:grabbing}/* A selected track or group is outlined in its colour, whatever the theme. */#board .row.track-group-row.active .track-group-bar,#board .row[data-track-key].active .lane{box-shadow:inset 0 0 0 2px var(--track)}
 button.name{border-radius:0;text-align:left;overflow:hidden;text-overflow:ellipsis}
@@ -341,8 +341,8 @@ html[data-color-scheme^="contrast-"] #board .cue-handle{background:var(--scene-a
 }
 #showAll[aria-pressed=true]{color:#8df3a9;border-color:#54ba72;background:#193c27}
 #showAll.has-hidden-tracks,#board .track-hide[aria-pressed=true]{color:#ff8f8f;border-color:#d55757;background:#502020}
-#board :is(.row[data-track-key],.row.group-message-row) .clip{translate:var(--timeline-pan-x,0px) 0;max-height:var(--track-clip-height,142px);min-height:0;padding:3px 8px;font-size:14px;line-height:24px;overflow:clip}
-#board .timeline-pan-cache .clip{transition:none}
+#board :is(.row[data-track-key],.row.group-message-row) .clip{--timeline-pan-x:inherit;translate:var(--timeline-pan-x,0px) 0;max-height:var(--track-clip-height,142px);min-height:0;padding:3px 8px;font-size:14px;line-height:24px;overflow:clip}
+#board .timeline-pan-cache .clip,#board.timeline-rescaled .clip{transition:none}
 #board .row[data-track-key] .track-header{background:color-mix(in srgb,var(--track) 28%,#17191b)}
 #board .row[data-track-key] .track-header .name{background:color-mix(in srgb,var(--track) 24%,#17191b);color:#f8fafc;border-color:color-mix(in srgb,var(--track) 55%,#222)}
 #board .row[data-track-key].active .track-header .name{background:color-mix(in srgb,var(--track) 38%,#17191b);outline:1px solid var(--track);outline-offset:-2px}

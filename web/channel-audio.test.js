@@ -11,6 +11,15 @@ test('baseline is silent and new incoming IDs notify once per channel',()=>{
  assert.deepEqual(d.update('session',[{id:'a',messages:[msg(1),msg(2),msg(3)]}]),[]);
 });
 
+test('older messages coming back into view are not arrivals',()=>{
+ // The state holds the newest messages only: with a sender blocked or a message removed, older ones take their place.
+ const d=audio.createDetector(), c=(...ids)=>[{id:'a',messages:ids.map(id=>msg(id))}];
+ d.update('s',c(9,8,7));
+ assert.deepEqual(d.update('s',c(9,7,6)),[]);
+ assert.deepEqual(d.update('s',c(10,9,6,5)),['a']);
+ assert.deepEqual(d.update('s',c(10,9,8,7,4)),[]);
+});
+
 test('missing channels rebaseline on return; reset and identity changes suppress history',()=>{
  const d=audio.createDetector(), c=(...ms)=>[{id:'opaque',messages:ms}];
  d.update('s',c(msg(1))); d.update('s',[]);

@@ -139,6 +139,11 @@ impl Side {
         self.frames.try_iter().collect()
     }
 
+    /// The next frame to send, waiting up to `wait` for one.
+    pub fn outgoing_within(&self, wait: Duration) -> Option<Vec<u8>> {
+        self.frames.recv_timeout(wait).ok()
+    }
+
     pub fn status(&self, text: &str) {
         (self.notify)(LinkEvent::Status(text.into()));
     }

@@ -930,21 +930,25 @@ function visibleTrackKeys() {
   for(const row of board.querySelectorAll('.row.group-message-row[data-group-keys]')) for(const key of row.dataset.groupKeys.split(' ')) keys.add(key);
   return keys;
 }
-function visibleTimeMidpoint() {
+function visibleTimeMidpoint(fraction=visibleMidpointFraction()) {
+  return start+span*fraction;
+}
+// How far across the lanes the middle of the visible part is.
+function visibleMidpointFraction() {
   const board=$('board'),lane=board.querySelector('.row:first-child .lane');
-  if(!lane || !lane.clientWidth || !board.clientWidth) return start+span/2;
+  if(!lane || !lane.clientWidth || !board.clientWidth) return .5;
   const view=board.getBoundingClientRect(),area=lane.getBoundingClientRect();
   const header=lane.previousElementSibling?.getBoundingClientRect();
   const left=Math.max(area.left,view.left+board.clientLeft,header?.right ?? -Infinity);
   const right=Math.min(area.right,view.left+board.clientLeft+board.clientWidth);
-  if(right<=left) return start+span/2;
-  return start+span*((left+right)/2-area.left)/area.width;
+  if(right<=left) return .5;
+  return ((left+right)/2-area.left)/area.width;
 }
-function updateTimeReadout(now=Date.now()/1000) {
+function updateTimeReadout(now=Date.now()/1000,midpoint) {
   const box=document.querySelector('.playhead-readout');
   box.classList.toggle('live',liveTrack);
   const isMidpoint=!liveTrack && !Number.isFinite(playheadTime);
-  const displayTime=liveTrack ? now : Number.isFinite(playheadTime) ? playheadTime : visibleTimeMidpoint();
+  const displayTime=liveTrack ? now : Number.isFinite(playheadTime) ? playheadTime : visibleTimeMidpoint(midpoint);
   const clockText=playheadClockText(displayTime);
   const output=$('playheadTimeDisplay');
   output.dataset.clockStyle=playbackClockStyle;
@@ -956,9 +960,9 @@ function updateTimeReadout(now=Date.now()/1000) {
   $('playheadClock').title=`${description}, ${clockLayout}; click to change precision; press and hold (or right-click) to jump to a time`;
   $('playheadClock').setAttribute('aria-label',`${description} clock, ${clockText}, ${clockLayout}; activate to change precision; open the context menu to jump to a time`);
 }
-function updatePlaybackMarkers() {
+function updatePlaybackMarkers(midpoint) {
   const board=$('board'),hasCue=Number.isFinite(cueTime),hasPlayhead=Number.isFinite(playheadTime);
-  updateTimeReadout();
+  updateTimeReadout(undefined,midpoint);
   board.classList.toggle('has-cue',hasCue);board.classList.toggle('has-playhead',hasPlayhead);
   const rulerLane=board.querySelector(':scope > .row:first-child .lane');
   if(rulerLane && !rulerLane.querySelector('.cue-handle')) {
@@ -2053,6 +2057,7 @@ function inspect(group, message) {
 }
 function read(group, message) {
   selected = message;
+  drawTimelineRowOf(message);
   for (const b of $('board').querySelectorAll('.clip')) b.setAttribute('aria-current', String(b.messages.includes(selected)));
   updateMessageNav();
 }
@@ -2592,22 +2597,60 @@ function createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadT
   }
   return {renderTrack,nextBoundary:()=>nextPlaybackBoundary};
 }
+// Only the rows on screen, or nearly, have their bubbles drawn: with many busy tracks most of a redraw went on rows
+// scrolled out of view. The rest wait here, by lane, until they are scrolled to or one of their messages is selected.
+// Browsers without IntersectionObserver draw every row.
+const ROW_DRAW_MARGIN=240;
+const waitingTimelineRows=new Map();
+let timelineRowObserver=null;
+function timelineRowsInView(trackRows,board,top) {
+  if(typeof IntersectionObserver!=='function') return trackRows.map(()=>true);
+  // Where each row will be once the board is scrolled back to `top`.
+  const offset=board.scrollTop-top-board.getBoundingClientRect().top,height=board.clientHeight;
+  return trackRows.map(row=>{
+    if(selected && (row.trackIds?row.trackIds.includes(selected[0]):row.i===selected[0])) return true;
+    const rect=row.lane.parentElement.getBoundingClientRect();
+    return rect.top+offset<height+ROW_DRAW_MARGIN && rect.bottom+offset>-ROW_DRAW_MARGIN;
+  });
+}
+function awaitTimelineRows(board) {
+  timelineRowObserver?.disconnect();timelineRowObserver=null;
+  if(!waitingTimelineRows.size) return;
+  timelineRowObserver=new IntersectionObserver(entries=>drawWaitingTimelineRows(entries.filter(entry=>entry.isIntersecting).map(entry=>entry.target)),{root:board,rootMargin:`${ROW_DRAW_MARGIN}px 0px`});
+  for(const lane of waitingTimelineRows.keys()) timelineRowObserver.observe(lane);
+}
+function drawWaitingTimelineRows(lanes) {
+  const drawn=[];
+  for(const lane of lanes) {
+    const waiting=waitingTimelineRows.get(lane);if(!waiting) continue;
+    waitingTimelineRows.delete(lane);timelineRowObserver?.unobserve(lane);
+    if(lane.isConnected) drawn.push(waiting.draw());
+  }
+  const heights=drawn.map(row=>row.measure());
+  drawn.forEach((row,index)=>row.position(heights[index]));
+}
+function drawTimelineRowOf(message) {
+  if(!message) return;
+  drawWaitingTimelineRows([...waitingTimelineRows].filter(([,waiting])=>waiting.ids.includes(message[0])).map(([lane])=>lane));
+}
 function moveCachedTimelinePan() {
   const layout=timelinePanLayout, board=$('board');
   if(!layout || layout.board!==board || liveTrack || followLive || layout.span!==span || board.clientWidth!==layout.width || window.innerWidth!==layout.viewportWidth) return false;
   if(layout.lanes.some(({lane,width})=>lane.clientWidth!==width)) return false;
-  const changed=[];
+  // Measured before anything moves: reading it afterwards would lay the board out twice per frame.
+  const midpoint=visibleMidpointFraction(),changed=[];
   for(const track of layout.lanes) if(start<=track.lower || start>=track.upper) {const pending=track.reconcile();if(pending) changed.push(pending);}
   const heights=changed.map(track=>track.measure());
   changed.forEach((track,index)=>track.position(heights[index]));
   syncRulerTicks(layout.ruler);
-  updatePlaybackMarkers();
+  updatePlaybackMarkers(midpoint);
   timedPlaybackLayout=null;
   for(const {lane,width,baseStart} of layout.lanes) lane.style.setProperty('--timeline-pan-x',`${(baseStart-start)/span*width}px`);
   return true;
 }
-function timeline() {
-  if(arguments[0]==='pan' && moveCachedTimelinePan()) return;
+// `change` is 'pan' when only the time shown has moved or been zoomed since the last redraw.
+function timeline(change) {
+  if(change==='pan' && moveCachedTimelinePan()) return;
   timedPlaybackLayout=null; timelinePanLayout=null;
   const board = $('board'), left = board.scrollLeft, top = board.scrollTop;
   const mobileTracks=window.matchMedia('(max-width:580px)').matches;
@@ -2615,11 +2658,14 @@ function timeline() {
   const timedPlayback=playbackRunning && playbackSpeed!=='jump' && !liveTrack && !followLive;
   // Prior positions are only used for live/follow animations.
   const oldPositions=liveTrack || followLive ? new Map([...board.querySelectorAll('.clip[data-timeline-key],.tick[data-timeline-key]')].map(el=>[el.dataset.timelineKey,el.offsetLeft+(parseFloat(el.parentElement?.style.getPropertyValue('--timeline-pan-x'))||0)])) : null;
-  const previousStart=start, previousSpan=span, hadTimeline=!!board.querySelector('.row[data-track-key]');
+  // Zooming has already changed `span`, so the one last drawn is kept on the board. Bubbles glide to follow new
+  // messages; when the scale changes they move at once, with the grid.
+  const previousStart=start, previousSpan=board.drawnSpan??span, hadTimeline=!!board.querySelector('.row[data-track-key]');
   const animateFollow=followLive && !liveTrack;
   if(liveTrack) start=Date.now()/1000-span*liveMarkerFraction;
   else if(followLive){const next=followStart(channel());if(next!==null)start=next;}
   const followTargets=[];
+  board.drawnSpan=span;board.classList.toggle('timeline-rescaled',previousSpan!==span);
   const existingRuler=board.querySelector(':scope > .row:first-child');
   // Track rows stay on the board between redraws, so their bubbles keep their computed styles: styling every bubble
   // afresh cost far more than the rest of a redraw. Each kept row gets a new header; anything else is rebuilt.
@@ -2639,15 +2685,23 @@ function timeline() {
   }
   function row(label, i, kind) {
     const kept=i===undefined?null:previousRows.get(trackKey(kind,i));
-    const r=kept||element('div','','row'),lane=kept?.querySelector(':scope > .lane')||element('div','','lane'),header=element('div','','track-header');
+    const r=kept||element('div','','row'),lane=kept?.querySelector(':scope > .lane')||element('div','','lane'),keptHeader=kept?.querySelector(':scope > .track-header');
+    const about=i===undefined?'':JSON.stringify([label,trackColor(kind,i),i===channel(),hiddenTracks.has(trackKey(kind,i)),getTrackHeightLines(kind,i),showTrackHeightButtons]);
+    const keepHeader=change==='pan' && !!keptHeader && keptHeader.about===about;
     if(kept) {
-      kept.querySelector(':scope > .track-header')?.remove();
+      if(!keepHeader) keptHeader?.remove();
       // Start the kept lane as a new one would: no pan offset and no remembered stack heights.
       if(lane.style.getPropertyValue('--timeline-pan-x')) lane.style.removeProperty('--timeline-pan-x');
       // The live frame keeps the live edge's place up to date; it means nothing once Live is off.
       if(!liveTrack && lane.style.getPropertyValue('--live-marker-right')) lane.style.removeProperty('--live-marker-right');
       lane.timelineStackHeights=undefined;
     }
+    if(keepHeader) {
+      r.classList.toggle('active',i===channel()&&!selectedTrackGroup);
+      placeRow(r);
+      return lane;
+    }
+    const header=element('div','','track-header');header.about=about;
     const title=element(i===undefined?'div':'button',i===undefined?label:'','name');
     if(i!==undefined) {
       fillChannelTrackLabel(title,kind,i,label);
@@ -2790,7 +2844,7 @@ function timeline() {
     slider.addEventListener('input',()=>{
       const value=Number(slider.value)/1000;
       zoom(MIN_TIME_SPAN*Math.pow(MAX_TIME_SPAN/MIN_TIME_SPAN,1-value));
-      timeline();
+      scheduleTimeline();
     });
     const output=element('output','','zoom-level');output.id='zoomLevel';output.setAttribute('aria-label','Visible time range');
     cell.append(slider,output);
@@ -2884,12 +2938,18 @@ function timeline() {
   }
   // Group bars sit after their headers just as lanes do, so auto emoji sizing fits group emojis too.
   fitAutoTrackEmojis([...namedTrackRows,...[...board.querySelectorAll('.row[data-track-group-row] > .track-group-bar')].map(lane=>({lane}))]);
+  const laneWidths=trackRows.map(({lane})=>lane.clientWidth),inView=timelineRowsInView(trackRows,board,top);
   syncRulerTicks(ruler);
-  const laneWidths=trackRows.map(({lane})=>lane.clientWidth);
   const renderer=createTimelineTrackRenderer({laneWidths,timedPlayback,oldPositions,hadTimeline,animateFollow,previousSpan,previousStart,followTargets});
   const renderTrack=renderer.renderTrack;
-  const stackLayouts=trackRows.map(renderTrack);
-  const measuredStacks=stackLayouts.map(({stackClips})=>Array.from(stackClips,clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)));
+  waitingTimelineRows.clear();
+  const stackLayouts=trackRows.map((trackRow,index)=>{
+    if(inView[index]) return renderTrack(trackRow,index);
+    for(const clip of trackRow.lane.querySelectorAll('.clip')) clip.remove();
+    return null;
+  });
+  const measureStacks=({stackClips})=>Array.from(stackClips,clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0));
+  const measuredStacks=stackLayouts.map(layout=>layout && measureStacks(layout));
   function positionTrackStacks({stackClips,rowHeight,clipInset,stackGap,lane},stackHeights) {
     // A stack whose bubbles have all scrolled away keeps its last height, so the stacks below stay put.
     const remembered=lane?.timelineStackHeights||[];
@@ -2907,10 +2967,11 @@ function timeline() {
       stackTop+=stackHeights[stack]+stackGap;
     }
   }
-  stackLayouts.forEach((layout,index)=>positionTrackStacks(layout,measuredStacks[index]));
+  stackLayouts.forEach((layout,index)=>{if(layout) positionTrackStacks(layout,measuredStacks[index]);});
+  let panRow=null,panLayout=null;
   if(!liveTrack && !followLive && trackRows.every((_,i)=>laneWidths[i]>0)) {
     const bubbleWidth=Math.min(340,Math.max(0,window.innerWidth-170));
-    const lanes=trackRows.map((trackRow,index)=>{
+    panRow=(trackRow,index)=>{
       const {lane}=trackRow,width=laneWidths[index]; let lower=-Infinity,upper=Infinity;
       for(const message of timelineRowMessages(trackRow)) for(const boundary of [message[1]-span,message[1]+bubbleWidth/width*span]) {
         if(boundary<=start) lower=Math.max(lower,boundary);
@@ -2926,13 +2987,27 @@ function timeline() {
           if(boundary<=start) cached.lower=Math.max(cached.lower,boundary);
           if(boundary>=start) cached.upper=Math.min(cached.upper,boundary);
         }
-        return {measure:()=>Array.from(layout.stackClips,clips=>(clips||[]).reduce((height,clip)=>Math.max(height,clip.offsetHeight),0)),position:heights=>positionTrackStacks(layout,heights)};
+        return {measure:()=>measureStacks(layout),position:heights=>positionTrackStacks(layout,heights)};
       };
       return cached;
-    });
-    timelinePanLayout={board,ruler,span,width:board.clientWidth,viewportWidth:window.innerWidth,lanes};
+    };
+    const lanes=[];
+    trackRows.forEach((trackRow,index)=>{if(inView[index]) lanes.push(panRow(trackRow,index));});
+    timelinePanLayout=panLayout={board,ruler,span,width:board.clientWidth,viewportWidth:window.innerWidth,lanes};
   } else for(const {lane} of trackRows) lane.classList.remove('timeline-pan-cache'); // kept lanes may still have it
   if(timedPlayback && trackRows.every((_,i)=>laneWidths[i]>0)) timedPlaybackLayout={board,start,span,nextBoundary:renderer.nextBoundary(),width:board.clientWidth,viewportWidth:window.innerWidth,lanes:trackRows.map(({lane},i)=>({lane,width:laneWidths[i]}))};
+  trackRows.forEach((trackRow,index)=>{
+    if(inView[index]) return;
+    waitingTimelineRows.set(trackRow.lane,{ids:trackRow.trackIds||[trackRow.i],draw:()=>{
+      laneWidths[index]=trackRow.lane.clientWidth;
+      const layout=createTimelineTrackRenderer({laneWidths,timedPlayback:false,oldPositions:null,hadTimeline:false,animateFollow:false,previousSpan:span,previousStart:start,followTargets:[]}).renderTrack(trackRow,index);
+      // It joins the pan now under way, from where the view is; timed playback works out its next change again.
+      if(panLayout && timelinePanLayout===panLayout) panLayout.lanes.push(panRow(trackRow,index));
+      timedPlaybackLayout=null;
+      return {measure:()=>measureStacks(layout),position:heights=>positionTrackStacks(layout,heights)};
+    }});
+  });
+  awaitTimelineRows(board);
   // An incoming message can redraw the timeline mid-drag, replacing group rows and headers.
   if(trackResize){
     const row=trackResize.kind==='group'
@@ -3439,6 +3514,11 @@ board.addEventListener('scroll',()=>{if(!liveTrack && !Number.isFinite(playheadT
 board.addEventListener('scroll',scheduleTimelineLogo,{passive:true});
 window.addEventListener('resize',scheduleTimelineLogo);
 let wheelPanFrame=0, wheelPanStart, wheelPanSpan;
+// Zooming redraws once per frame however many wheel or slider events the frame brings.
+let timelineFrame=0;
+function scheduleTimeline() {
+  if(!timelineFrame) timelineFrame=requestAnimationFrame(()=>{timelineFrame=0;if(mode==='timeline') timeline('pan');});
+}
 function panTimelinePixels(deltaPixels,width) {
   if(!Number.isFinite(deltaPixels) || !Number.isFinite(width) || width<=0 || !deltaPixels) return;
   if(followLive || liveTrack) {followLive=false;liveTrack=false;liveLastSecond=-1;syncTrackingControls();}
@@ -3470,7 +3550,7 @@ board.addEventListener('wheel', e => {
     // smoothly, while a mouse wheel notch still steps by 25%.
     const pixels=delta*(e.deltaMode===1?40:e.deltaMode===2?800:1);
     zoom(span*Math.max(1/1.25,Math.min(1.25,Math.exp(pixels*.01))),(e.clientX-r.left)/r.width,selectedAnchor);
-    timeline();return;
+    scheduleTimeline();return;
   }
   if(e.ctrlKey || e.metaKey) return;
   const delta=e.shiftKey && e.deltaY ? e.deltaY : e.deltaX;
@@ -4068,6 +4148,7 @@ function navigateMessageZoom(direction,animate=true){
   const next=readerAdjacentMessage(data,zoomMessage,direction);
   if(!next)return;
   zoomMessage=next;selected=next;
+  drawTimelineRowOf(next);
   for(const clip of $('board').querySelectorAll('.clip'))clip.setAttribute('aria-current',String(clip.messages.includes(next)));
   updateMessageNav();
   renderMessageZoom(animate?direction:0);
@@ -4814,7 +4895,7 @@ board.addEventListener('pointermove',e=>{
   else {span=next.span;start=next.start;}
   if(!timelinePinch.frame) {
     const state=timelinePinch;
-    state.frame=requestAnimationFrame(()=>{state.frame=0;timeline();});
+    state.frame=requestAnimationFrame(()=>{state.frame=0;timeline('pan');});
   }
 },true);
 function endTimelineTouch(e) {
@@ -5252,6 +5333,36 @@ let stateETag = null, lastState = null, lastStateSignature = '';
 // by laptop sleep or a Wi-Fi change. Because only one refresh runs at a time, one stalled
 // request would stop every later poll and leave the page in demo mode, so give up and retry.
 const STATE_REQUEST_TIMEOUT_MS = 8000;
+// Tells message lists apart in the state's signature without writing them out: a list that has not changed is kept as the
+// same array (see adoptMessages).
+const messageListNumbers=new WeakMap();let messageListCount=0;
+function messageListNumber(list) {
+  let number=messageListNumbers.get(list);
+  if(!number) messageListNumbers.set(list,number=++messageListCount);
+  return number;
+}
+const stateSignature=state=>JSON.stringify([state.channels,state.contacts],(key,value)=>key==='messages' && Array.isArray(value)?messageListNumber(value):value);
+// The server leaves out the messages of conversations unchanged since the state this page has (`same`), so a new
+// message costs its own conversation rather than every one. An equal list sent anyway is replaced by the one held.
+function adoptMessages(state,previous) {
+  const held=new Map([...(previous?.channels||[]),...(previous?.contacts||[])].map(chat=>[chat.id,chat.messages]));
+  for(const chat of [...state.channels,...(state.contacts||[])]) {
+    const messages=held.get(chat.id);
+    if(chat.same) {
+      // Without the state it is relative to, ask for everything next time.
+      if(!messages) {stateETag=null;throw Error('Farscape isn’t answering; trying again');}
+      chat.messages=messages;delete chat.same;
+    } else if(messages?.length===chat.messages.length && JSON.stringify(messages)===JSON.stringify(chat.messages)) chat.messages=messages;
+  }
+  return state;
+}
+// Rows ready to show, kept for each list of messages: only conversations that changed are stitched again.
+const stitchedLists=new WeakMap();
+function stitchedMessages(list) {
+  let rows=stitchedLists.get(list);
+  if(!rows) stitchedLists.set(list,rows=stitchMessages(list));
+  return rows;
+}
 async function refresh() {
   if (refreshing) return;
   refreshing = true;
@@ -5259,13 +5370,13 @@ async function refresh() {
   try {
     let state, next, hostTime;
     try {
-      const response = await fetch('/api/state',{cache:'no-store',signal:abort.signal,...(stateETag && lastState ? {headers:{'If-None-Match':stateETag}} : {})});
+      const response = await fetch('/api/state',{cache:'no-store',signal:abort.signal,...(stateETag && lastState ? {headers:{'If-None-Match':stateETag,'Farscape-Delta':'1'}} : {})});
       hostTime=Math.floor((Date.parse(response.headers?.get?.('Date')) || Date.now())/1000);
       if (response.status===304 && lastState) { state=lastState; next=lastStateSignature; }
       else {
         if (!response.ok) throw Error('Farscape isn’t answering');
-        state = await response.json();
-        next=JSON.stringify([state.channels,state.contacts]);
+        state = adoptMessages(await response.json(),lastState);
+        next=stateSignature(state);
         lastState=state; lastStateSignature=next; stateETag=response.headers?.get?.('ETag') || null;
       }
     } catch(err) { throw abort.signal.aborted ? Error('Farscape isn’t answering; trying again') : err; }
@@ -5304,7 +5415,7 @@ async function refresh() {
       channelPreferenceIds.clear();channelSlots.clear();channelRegions.clear();
       state.channels.forEach(ch=>{if(Number.isInteger(ch.slot))channelSlots.set(ch.id,ch.slot);if(typeof ch.region==='string')channelRegions.set(ch.id,ch.region);channels[ch.id]=ch.confirmed===false?`${ch.name} (cached; unverified)`:ch.name;if(ch.confirmed!==false && ch.preferenceId)channelPreferenceIds.set(ch.id,ch.preferenceId);});
       resetDefaultTrackColors();contacts.clear();contactPreferenceIds.clear(); (state.contacts||[]).forEach(c=>{contacts.set(c.id,c);if(c.preferenceId)contactPreferenceIds.set(c.id,c.preferenceId);});
-      data=[...state.channels,...contacts.values()].flatMap(ch=>stitchMessages(ch.messages)).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
+      data=[...state.channels,...contacts.values()].flatMap(ch=>stitchedMessages(ch.messages)).sort((a,b)=>a[1]-b[1] || a[4]-b[4]);
       if (prior) selected=data.find(m=>m[0]===prior[0] && m[4]===prior[4]) || null;
       // The enlarged message follows its refreshed copy; a reply being typed is left alone.
       if (priorZoom) {
