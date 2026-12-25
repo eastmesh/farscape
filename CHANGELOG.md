@@ -7,6 +7,11 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-25 · 0.13.0
+
+- Open a track’s palette to play a Strudel pattern one cycle at a time as messages arrive or the timeline replays them.
+- Settings → Sounds now has a separate Strudel backing loop and a Stop all Strudel button. Load trusted code online and save a copy before reloading the tab.
+
 ## 2026-12-25 · 0.12.0
 
 - Musical message alerts now play short track notes. To hear looping accompaniment, enable “Loop ambient backing after messages” in Settings → Sounds. Stop music pauses automatic music until you resume or reload. Timed replay now includes simultaneous messages.
