@@ -21,9 +21,10 @@ with sync_playwright() as playwright:
     source = script.read_text()
     external, loads = [], []
     def serve(route):
-        if route.request.url.endswith('/vendor/strudel/web-1.4.0.js'):
+        name = route.request.url.split('/')[-1]
+        if '/vendor/strudel/' in route.request.url:
             loads.append(route.request.url)
-            route.fulfill(path=script.parent / 'vendor/strudel/web-1.4.0.js', content_type='text/javascript')
+            route.fulfill(path=script.parent / 'vendor/strudel' / name, content_type='text/javascript')
         else:
             external.append(route.request.url[:150])
             route.abort()
@@ -75,7 +76,7 @@ with sync_playwright() as playwright:
             frame.wait_for_function('window.peak > 0', polling=40)
         panel.locator('button').last.click()
         assert frame.is_detached()
-    assert len(loads) == 1, loads
+    assert len(loads) == 2, loads
 
     # Every preset must sound on plain LAN HTTP, where browsers withhold AudioWorklet. Batches keep this quick.
     def play(source, loop):

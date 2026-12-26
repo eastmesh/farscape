@@ -7,6 +7,11 @@ they are: a reworded line shows up as new.
 Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a version was released. Each change is one
 `- ` line.
 
+## 2026-12-26
+
+- Strudel can now load the full strudel.cc sound library: the standard drum kit, all Dirt-Samples, drum machines and their short names, piano, orchestral sounds, mridangam, wavetables and 125 General MIDI instruments. Tick **Load the full Strudel sample library (online)** beside the code.
+- Strudel sounds download before the pattern starts, so the first notes are no longer skipped. If a sound cannot be downloaded, Farscape names it and plays the rest.
+
 ## 2026-12-25
 
 - Day Mix keeps your settings when you change the day, close it or reload: each conversation's level, mute, instrument, octave and Strudel code, plus the timing and mood. Reset returns them all to the defaults, except your Strudel code.

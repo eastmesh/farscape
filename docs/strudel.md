@@ -69,14 +69,23 @@ Copy plain JavaScript between the editor and [strudel.cc](https://strudel.cc/). 
 
 The player uses [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0). A backing loop uses the Strudel scheduler. A track queries up to 32 event starts from one cycle per trigger, with at most eight triggers per delivery batch. Cycles slower than two seconds are compressed. Releases and effects can last longer, and separate arrivals can overlap. A trigger carries no sender, message text or radio identifier.
 
-The website may offer newer functions, visual tools, MIDI devices and sample libraries unavailable here. For common drum and piano sounds, check **Load common Strudel sample maps from GitHub** before loading the code. Remote sample hosts outside the player's allowed origins may be blocked.
+For sampled sounds, check **Load the full Strudel sample library (online)** before loading the code. It has the same sounds as strudel.cc, plus the whole Dirt-Samples folder:
+
+- Drums: `s("bd hh sd")`, and drum machines by full or short name, such as `.bank("RolandTR909")` or `.bank("tr909")`
+- Instruments: `piano`, orchestral and percussion sounds (VCSL), `mridangam_*` and 125 General MIDI instruments (`gm_*`)
+- Wavetables: `wt_digital` and `wt_vgame`. These need HTTPS or localhost.
+
+Loading the library fetches only lists of sounds. Each sound downloads when a pattern first uses it. The player downloads what the first 16 cycles need before it starts, waiting up to 20 seconds. A sound first needed later, or at a pitch that uses another recording, can miss its first note.
+
+The website may offer newer functions, visual tools and MIDI devices unavailable here. Remote sample hosts outside the player's allowed origins may be blocked.
 
 ## If you hear nothing
 
-- **No playback button** — Refresh the page and check that the local Farscape host is reachable. Retry without sample maps. See the [network requirements](../INSTALL.md#optional-strudel-audio).
+- **No playback button** — Refresh the page and check that the local Farscape host is reachable. Retry without the sample library. See the [network requirements](../INSTALL.md#optional-strudel-audio).
 - **Preview works but arrivals are silent** — Check the saved sound mode, the track's mute and visibility, and whether music is paused. Test with a new incoming message.
 - **A pattern works online but fails here** — Try the single-note test, then add your functions and samples one at a time. Check the error beside the editor.
-- **A message about HTTPS** — `shape`, `crush`, `distort`, `supersaw` and similar effects need an AudioWorklet, which browsers allow only over HTTPS or on localhost. Remove the effect or set up HTTPS.
-- **No internet** — Choose a built-in Strudel preset or use synthesized voices without remote sample maps. The radio does not require the Strudel service.
+- **A sound was not found or could not be downloaded** — Check the sample library option and your connection, then load the code again.
+- **A message about HTTPS** — `shape`, `crush`, `distort`, `supersaw`, wavetables and similar effects need an AudioWorklet, which browsers allow only over HTTPS or on localhost. Remove the effect or set up HTTPS.
+- **No internet** — Choose a built-in Strudel preset or use synthesized voices without the online sample library. The radio does not require the Strudel service.
 
 Only run code you trust. The browser isolates the player from Farscape's page, but a program can use processor time, produce loud sounds and make network requests. Review code before running it.

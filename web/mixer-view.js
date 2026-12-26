@@ -89,7 +89,7 @@
           <div class="mx-line"><button data-mx="preview">Preview 3s</button><button class="mx-primary" data-mx="load">Load code</button><button data-mx="stopProgram">Stop</button><button data-mx="revert" hidden>Restore last working code</button></div>
           <div data-mx="frames"></div>
           <p data-mx="error" role="alert"></p>
-          <label><input data-mx="samples" type="checkbox"> Load sample maps from GitHub</label>
+          <label><input data-mx="samples" type="checkbox"> Load the full Strudel sample library (online)</label>
           <p>Run only trusted code. Built-in presets run offline. Click inside it to start. Editing a draft leaves the current sound unchanged.</p>
           <div class="mx-line"><button data-mx="save">Save as…</button><button data-mx="copy">Copy</button><button data-mx="import">Import</button><button data-mx="export">Export</button></div>
           <input hidden type="file" accept=".json,.js,.txt" data-mx="file">

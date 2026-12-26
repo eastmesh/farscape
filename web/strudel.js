@@ -47,17 +47,23 @@ window.TrackStudio=(()=>{
   // Only the sandbox evaluates the runtime. Share one verified download per tab.
   let runtime;
   function localPlayer(){
-    if(!runtime)runtime=fetch('/vendor/strudel/web-1.4.0.js',{integrity}).then(async response=>{
-      if(!response.ok)throw Error('Missing runtime');
-      const blob=await response.blob();
-      return new Promise((resolve,reject)=>{
-        const reader=new FileReader();
-        reader.onerror=()=>reject(reader.error);
-        reader.onload=()=>resolve(page.replace('LOCAL_RUNTIME',()=>reader.result));
-        reader.readAsDataURL(blob);
-      });
-    }).catch(error=>{runtime=null;throw error;});
+    if(!runtime)runtime=Promise.all([
+      dataUrl('/vendor/strudel/web-1.4.0.js',integrity),
+      dataUrl('/vendor/strudel/soundfonts-1.4.0.js',fontIntegrity)
+    ]).then(([main,fonts])=>page.replace('LOCAL_RUNTIME',()=>main).replace('LOCAL_SOUNDFONTS',()=>fonts))
+      .catch(error=>{runtime=null;throw error;});
     return runtime;
+  }
+  async function dataUrl(path,integrity){
+    const response=await fetch(path,{integrity});
+    if(!response.ok)throw Error('Missing runtime');
+    const blob=await response.blob();
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>reject(reader.error);
+      reader.onload=()=>resolve(reader.result);
+      reader.readAsDataURL(blob);
+    });
   }
   function runner(){
     const button=document.querySelector('button');
@@ -84,19 +90,88 @@ window.TrackStudio=(()=>{
       else gain.setTargetAtTime(level,ctx.currentTime,.005);
     }
     // The scheduler swallows output errors, which left a silent loop marked as playing.
-    let warned='',ready=false;
+    const unavailable='A sound could not be downloaded.';
+    let warned='',ready=false,library=false;
     function explain(error){
       const text=String(error?.message||error).slice(0,300);
-      return /AudioWorklet/i.test(text)?'This pattern uses an effect that needs HTTPS (such as shape, crush, distort or supersaw). Open Farscape over HTTPS or remove the effect.':text;
+      if(/failed to fetch|load failed|networkerror|decod/i.test(text))return unavailable;
+      return /AudioWorklet/i.test(text)?'This pattern uses an effect that needs HTTPS (such as shape, crush, distort or supersaw). Open Farscape over HTTPS or remove the effect.':
+        !library && /Is it loaded\?/.test(text)?text+' Tick the sample library option and load the code again.':text;
     }
-    function loadSamples(){
-      const maps=['tidal-drum-machines','piano','Dirt-Samples','vcsl','mridangam'];
-      return Promise.all(maps.map(name=>strudel.samples(
-        'https://raw.githubusercontent.com/felixroos/dough-samples/main/'+name+'.json')));
+    // The same sounds as strudel.cc. Only the lists load here. Each sound downloads when a pattern uses it.
+    async function loadSamples(){
+      library=true;
+      const github='https://raw.githubusercontent.com/',dough=github+'felixroos/dough-samples/main/';
+      // Later lists replace sounds of the same name, so the full Dirt-Samples folder comes before the standard kit.
+      const lists=[
+        ['Dirt-Samples',github+'tidalcycles/Dirt-Samples/master/strudel.json'],
+        ['drum machines',dough+'tidal-drum-machines.json'],
+        ['piano',dough+'piano.json'],
+        ['orchestral (VCSL)',dough+'vcsl.json'],
+        ['mridangam',dough+'mridangam.json'],
+        ['drum kit',github+'tidalcycles/uzu-drumkit/main/strudel.json'],
+        ['wavetables',github+'tidalcycles/uzu-wavetables/main/strudel.json'],
+        ['drum machine short names',github+'todepond/samples/main/tidal-drum-machines-alias.json']
+      ];
+      const maps=await Promise.all(lists.map(async([,url])=>{
+        try{
+          const response=await fetch(url);
+          return response.ok?await response.json():null;
+        }catch{return null;}
+      }));
+      const aliases=maps.pop(),waves=maps[maps.length-1],vcsl=maps[3];
+      if(vcsl){
+        // Browsers reject GitHub's reply for paths with a comma, so take these from the host strudel.cc uses.
+        vcsl._base='https://strudel.b-cdn.net/VCSL/';
+        // Upstream left the first folder out of these paths.
+        if(Array.isArray(vcsl.tom_mallet))vcsl.tom_mallet=vcsl.tom_mallet.map(file=>file.replace(/^Struck/,'Membranophones/Struck'));
+      }
+      // strudel.cc also names each digital wavetable on its own, such as wt_digital_echoes.
+      for(const file of waves?.wt_digital||[])waves[file.replace(/^.*\/wt_(.*)\.wav$/,'wt_digital_$1')]=[file];
+      // It writes mridangam_ta where this list has ta. Keep both.
+      const drum=maps[4];
+      for(const [name,files] of Object.entries(drum||{}))if(name!=='_base')drum['mridangam_'+name]=files;
+      for(const map of maps)if(map)await strudel.samples(map);
+      if(aliases)await strudel.aliasBank(aliases);
+      strudelSoundfonts.registerSoundfonts();
+      const missing=lists.filter((_,i)=>!(i<maps.length?maps[i]:aliases)).map(([name])=>name);
+      if(missing.length)warn('Some sample lists could not be downloaded: '+missing.join(', ')+'. Check your connection and load the code again.');
+    }
+    // The runtime skips a sound that is still downloading when its turn comes. Fetch what the first cycles use beforehand.
+    async function preload(pattern,cycles,pitch=0){
+      const jobs=new Map();
+      try{
+        for(const hap of pattern.queryArc(0,cycles).filter(h=>h.hasOnset()).slice(0,1024)){
+          hap.ensureObjectValue();
+          const value={...hap.value};
+          if(pitch)bend(value,pitch);
+          if(typeof value.s!=='string')continue;
+          if(value.bank)value.s=value.bank+'_'+value.s;
+          const {type,samples,tables,fonts}=strudel.getSound(value.s)?.data||{};
+          if(type==='sample'||type==='wavetable'){
+            const {url}=strudel.getSampleInfo(value,samples||tables);
+            // Wavetables have a private cache, so fill the browser's.
+            if(url)jobs.set(url,[value.s,()=>samples?strudel.getSampleBuffer(value,samples)
+              :fetch(url).then(response=>{if(!response.ok)throw Error();return response.arrayBuffer();})]);
+          }else if(type==='soundfont'){
+            const font=fonts[strudel.getSoundIndex(value.n,fonts.length)],midi=strudel.valueToMidi(value,48);
+            jobs.set(font+midi,[value.s,()=>strudelSoundfonts.getFontPitch(font,midi,strudel.getAudioContext())]);
+          }
+        }
+      }catch{return;} // Playing the pattern reports its own errors.
+      if(!jobs.size)return;
+      button.textContent='Loading sounds…';
+      report('busy','');
+      const failed=new Set();
+      const downloads=Promise.all([...jobs.values()].map(([name,start])=>start().catch(()=>failed.add(name))));
+      // Start anyway on a slow link. The rest join in as they arrive.
+      await Promise.race([downloads,new Promise(resolve=>setTimeout(resolve,20000))]);
+      if(failed.size)warn('Could not download: '+[...failed].join(', ')+'.');
     }
     function warn(error){
       const text=explain(error);
-      if(text===warned)return;
+      // An earlier message may name the sound, so a general one must not replace it.
+      if(text===warned||(warned&&text===unavailable))return;
       warned=text;
       if(ready)report('warning',text);
     }
@@ -124,6 +199,7 @@ window.TrackStudio=(()=>{
     async function offline({program,samples,cycles,cps:tempo,pitch=0,duration=1,rate}){
       const wrap=tempo>0;
       const repl=await initStrudel({audioContext:new OfflineAudioContext(2,128,rate)});
+      strudel.registerZZFXSounds();
       if(samples)await loadSamples();
       const pattern=await repl.evaluate(program,false);
       if(!pattern)throw repl.state.evalError||Error('No pattern returned.');
@@ -133,6 +209,7 @@ window.TrackStudio=(()=>{
       strudel.setAudioContext(out);
       strudel.setSuperdoughAudioController(null);
       await strudel.initAudio();
+      await preload(pattern,cycles,pitch);
       let problem='',count=0;
       for(let cycle=0;cycle<cycles;cycle++){
         for(const hap of pattern.queryArc(cycle,cycle+1).filter(h=>h.hasOnset()).slice(0,wrap?128:32)){
@@ -214,6 +291,7 @@ window.TrackStudio=(()=>{
       if(!window.initStrudel)return fail('Could not start the local Strudel runtime.');
       ctx=new AudioContext({latencyHint:'playback'});
       repl=await initStrudel({audioContext:ctx,onSchedule:output});
+      strudel.registerZZFXSounds();
       if(data.samples)await loadSamples();
       button.textContent=loop?'Play loop':'Enable track and preview';
       button.disabled=false;
@@ -224,9 +302,13 @@ window.TrackStudio=(()=>{
         await strudel.initAudioOnFirstClick();
         await strudel.getAudioContext().resume();
         updateLevel(true);
-        pattern=await repl.evaluate(program,loop);
-        if(!pattern)throw repl.state.evalError||Error('No pattern returned.');
-        if(!loop)hit({preview:true});
+        const evaluated=await repl.evaluate(program,false);
+        if(!evaluated)throw repl.state.evalError||Error('No pattern returned.');
+        await preload(evaluated,16);
+        pattern=evaluated;
+        updateLevel(true);
+        if(loop)repl.start();
+        else hit({preview:true});
         report('ready',loop?'Playing':'Enabled');
         ready=true;
         if(warned)report('warning',warned);
@@ -235,11 +317,13 @@ window.TrackStudio=(()=>{
     report('loaded','');
   }
   const integrity='sha384-r7G7LY2jBxNYD8w66e+mddohGtN2TUPDfHE6YyuuEjQuf6tXzQ1W2h+RNRJBobFr';
+  const fontIntegrity='sha384-CATwD09ZxuzkBWPe5iavlQCENUh6v1jtEuAMoroQK4OcIPaVdq9WSMXvDXKudd/i';
   const page=`<!doctype html><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src https://raw.githubusercontent.com https://cdn.jsdelivr.net; worker-src data: blob:; style-src 'unsafe-inline'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' data: blob:; connect-src https://raw.githubusercontent.com https://cdn.jsdelivr.net https://felixroos.github.io https://strudel.b-cdn.net; worker-src data: blob:; style-src 'unsafe-inline'">
     <style>body{margin:0}button{padding:6px 12px}</style>
     <button disabled>Loading Strudel…</button>
     <script src="LOCAL_RUNTIME" integrity="${integrity}"></script>
+    <script src="LOCAL_SOUNDFONTS" integrity="${fontIntegrity}"></script>
     <script>(${runner.toString()})()</script>`;
   const pending=new Map(),previews=new Map(),errors=new Map();
   const router=()=>window.MixerRouter;
@@ -283,6 +367,10 @@ window.TrackStudio=(()=>{
     if(active)return active.preview?'preview':active.loop?'playing':'ready';
     return errors.has(key)?'failed':'stopped';
   }
+  function expire(session){
+    clearTimeout(session.timeout);
+    session.timeout=setTimeout(()=>fail(session,'Strudel timed out. Check your connection and reload the pattern.'),60000);
+  }
   function load(key,program,container,{samples=false,preview=false}={}){
     const reject=message=>{errors.set(key,message);refresh();return false;};
     if(router()?.stopped||!settings.enabled||!settings.messages||!settings.volume||window.MessageMusic?.paused)
@@ -305,7 +393,7 @@ window.TrackStudio=(()=>{
     });
     const session={key,frame,program,samples,preview,loop:key===null};
     pending.set(key,session);
-    session.timeout=setTimeout(()=>fail(session,'Strudel timed out. Check your connection and reload the pattern.'),60000);
+    expire(session);
     container.append(frame);
     refresh();
     return true;
@@ -353,6 +441,8 @@ window.TrackStudio=(()=>{
         session.sent=true;
         post(session,'setup');
       }
+      // Downloading sounds takes a while. Count from here, not from when the player appeared.
+      if(kind==='busy' && map===pending && session.sent)expire(session);
       if(kind==='ready' && map===pending && session.sent){
         clearTimeout(session.timeout);
         pending.delete(key);
@@ -382,7 +472,7 @@ window.TrackStudio=(()=>{
       '<p>Run only code you trust. Strudel runs locally. Code stays in this tab. '+(loop?'Loops until stopped.':'Each message advances one cycle, up to two seconds.')+'</p>'+
       '<select aria-label="Built-in Strudel presets"><option value="">Try a local preset…</option></select>'+
       '<textarea rows="5" style="width:100%;box-sizing:border-box;font-family:monospace" spellcheck="false" aria-label="Strudel code"></textarea>'+
-      '<label><input type="checkbox"> Load common Strudel sample maps from GitHub</label><br>'+
+      '<label><input type="checkbox"> Load the full Strudel sample library (online)</label><br>'+
       '<button type="button">Load code</button> <button type="button">Stop</button> <output role="status"></output>';
     anchor.after(panel);
     const input=panel.querySelector('textarea'),status=panel.querySelector('output');

@@ -141,7 +141,7 @@
   function codeEditor(host,kind,draftKey,liveKey,options){
     host.innerHTML='<label>Preset <select><option value="">Open preset…</option></select></label>'+
       '<textarea rows="5" spellcheck="false" autocapitalize="none" autocorrect="off" aria-label="Strudel code"></textarea>'+
-      '<label><input type="checkbox"> Load sample maps from GitHub</label>'+
+      '<label><input type="checkbox"> Load the full Strudel sample library (online)</label>'+
       '<button type="button">Try sound</button><button type="button">Copy from live track</button><span role="status"></span>';
     const [picker,input,samples,say]=[host.querySelector('select'),host.querySelector('textarea'),host.querySelector('input'),host.querySelector('span')];
     const [tryIt,copy]=host.querySelectorAll('button');

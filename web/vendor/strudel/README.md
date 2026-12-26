@@ -10,4 +10,12 @@ tar xOf "/tmp/$archive" package/dist/index.js | cmp - web-1.4.0.js
 openssl dgst -sha384 -binary web-1.4.0.js | openssl base64 -A
 ```
 
-The digest must match the integrity pin in `web/strudel.js`. When upgrading, check the versioned route, service worker, docs, notices generator, license, audio controller API and offline browser tests. No sample libraries are redistributed.
+`soundfonts-1.4.0.js` holds the General MIDI instrument list and loader from `@strudel/soundfonts@1.4.0`, under the same license and from the same source. Only its module imports and exports are changed. To rebuild it from the repository root:
+
+```sh
+archive=$(npm pack --silent --ignore-scripts @strudel/soundfonts@1.4.0 --pack-destination /tmp)
+mkdir -p /tmp/soundfonts && tar xf "/tmp/$archive" -C /tmp/soundfonts
+node tools/vendor_soundfonts.mjs /tmp/soundfonts/package | cmp - web/vendor/strudel/soundfonts-1.4.0.js
+```
+
+Each digest must match its integrity pin in `web/strudel.js`. When upgrading, check the versioned route, service worker, docs, notices generator, license, audio controller API and offline browser tests. No sample libraries are redistributed.
