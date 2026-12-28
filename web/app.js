@@ -436,7 +436,7 @@ let soundSettings=sanitizeSoundSettings(null);
 try{soundSettings=sanitizeSoundSettings(JSON.parse(localStorage.getItem(SOUND_SETTINGS_STORAGE)||'null'));}catch{}
 // A conversation left on the default sound plays the one chosen in Settings → Sounds.
 function messageSoundFor(mode){
-  return window.ChannelAudio.builtInSound(mode==='default'?soundSettings.defaultSound:mode)||window.ChannelAudio.defaultSound();
+  return window.ChannelAudio.builtInSound(mode==='default'||mode==='strudel'?soundSettings.defaultSound:mode)||window.ChannelAudio.defaultSound();
 }
 // Arrival keys are a channel's preference id, or `dm:`/`room:` and the contact's; mutes are keyed by the bare id. A channel
 // hidden from the timeline counts as muted; `state` (the snapshot the arrival came in) finds which channel the key is.
@@ -3623,6 +3623,8 @@ let channelSettingsTarget=null,channelSoundRemovePending=false;
 const conversationRecords=new Map();let conversationRefreshGeneration=0;
 function applyConversationRecord(key,record){
   if(!record || (conversationRecords.get(key)?.revision||0)>record.revision)return;
+  // Choosing another sound also ends the Strudel code that was playing for it.
+  if(channelSoundModes[key]==='strudel' && record.mode!=='strudel')globalThis.TrackStudio?.stop(key);
   conversationRecords.set(key,record);channelEmojis[key]=record.emoji;channelSoundModes[key]=record.mode;channelSoundKeys[key]=!!record.blob;
 }
 async function refreshAtomicConversationPreferences(){
@@ -6680,7 +6682,7 @@ function sanitizeTrackLayoutEmojis(value){
 }
 // A conversation's emoji and sound: {emoji, mode, sound:{type,data}} with the custom sound file in base64. Only
 // conversations that differ from the default are kept; a custom sound without its file falls back to the default.
-const PROFILE_SOUND_MODES=['default','ping','double','bell','pluck','flute','glass','marimba','organ','chip','bass','chime','custom','silent'];
+const PROFILE_SOUND_MODES=['default','ping','double','bell','pluck','flute','glass','marimba','organ','chip','bass','chime','strudel','custom','silent'];
 function sanitizeProfileConversations(value){
   const conversations={};
   if(!value || typeof value!=='object' || Array.isArray(value))return conversations;

@@ -207,8 +207,6 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
         page.locator('[data-control=edit]').first.click()
         page.select_option('[data-mx=preset]', value='builtin:0')
         page.click('[data-mx=load]')
-        player = page.frame_locator('#mixerView iframe')
-        player.locator('button:enabled').click(timeout=12000)
         page.wait_for_selector('#mixerView iframe[hidden]', state='attached', timeout=12000)
         page.click('[data-mx=stopAll]')
         assert not page.locator('#mixerView iframe').count()

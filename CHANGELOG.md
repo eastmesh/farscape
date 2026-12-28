@@ -10,6 +10,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 ## 2026-12-26
 
 - Mixer, Strudel and Day Mix settings, code and presets are now kept on the Farscape host instead of in each browser, so every device shares them. What a browser already has moves over the first time it opens this version.
+- **Strudel code…** is now one of the sounds for a channel, direct message or room, in Mixer and in its appearance and sound settings. **Load code** starts it without a second button in most browsers. After reloading the page, **Start Strudel channels** in Mixer starts them all.
 - Split a Strudel song across tracks: paste a whole song in Mixer and choose which channel plays each part, such as the sub-bass on Public.
 - Strudel can now load the full strudel.cc sound library: the standard drum kit, all Dirt-Samples, drum machines and their short names, piano, orchestral sounds, mridangam, wavetables and 125 General MIDI instruments. Tick **Load the full Strudel sample library (online)** beside the code.
 - Strudel sounds download before the pattern starts, so the first notes are no longer skipped. If a sound cannot be downloaded, Farscape names it and plays the rest.

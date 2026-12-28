@@ -559,12 +559,25 @@ window.TrackStudio=(()=>{
       library.checked=state.library(at);
       if(!input.value)state.draft(at).then(source=>{if(at===key()&&!input.value&&source)input.value=source;}).catch(()=>{});
     });
-    loadButton.onclick=()=>load(key(),input.value,panel,{samples:library.checked});
+    loadButton.onclick=()=>{
+      if(load(key(),input.value,panel,{samples:library.checked,auto:true})&&!loop)soundMode.value='strudel';
+    };
+    if(!loop)soundMode.addEventListener('change',async()=>{
+      if(soundMode.value!=='strudel')return;
+      const at=key();
+      panel.open=true;
+      if(!input.value)input.value=await window.MixerState?.draft(at).catch(()=>'')||'';
+      if(at!==key()||soundMode.value!=='strudel')return;
+      library.checked=!!window.MixerState?.library(at);
+      if(!input.value.trim())status.textContent='Choose a preset or paste code, then press Load code.';
+      else if(state(at)==='stopped'||state(at)==='failed')loadButton.onclick();
+    });
     end.onclick=()=>stop(key());
     return ui;
   }
+  const soundMode=document.getElementById('channelSettingsSoundMode');
   const backing=editor(document.getElementById('messageSoundStatus'),true);
-  const track=editor(document.getElementById('channelSettingsSoundMode').closest('label'),false);
+  const track=editor(soundMode.closest('label'),false);
   const kill=document.createElement('button');
   kill.type='button';
   kill.onclick=stopAll;
@@ -573,7 +586,7 @@ window.TrackStudio=(()=>{
     for(const ui of [backing,track]){
       const session=sessions.get(ui.key());
       ui.end.disabled=!session && !pending.has(ui.key()) && !previews.has(ui.key());
-      ui.status.textContent=errors.get(ui.key())||(pending.has(ui.key())?'Load the program using the button below.':session?(session.loop?'Playing':'Enabled'):'');
+      ui.status.textContent=errors.get(ui.key())||(pending.has(ui.key())?'Loading. If a button appears below, press it to start.':session?(session.loop?'Playing':'Enabled'):'');
     }
     kill.hidden=!sessions.size&&!pending.size&&!previews.size;
     kill.textContent='Stop all Strudel ('+(sessions.size+pending.size+previews.size)+')';

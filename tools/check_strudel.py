@@ -31,7 +31,7 @@ with sync_playwright() as playwright:
     page.route('**/*', serve)
     page.on('requestfailed', lambda request: print(request.url, request.failure))
     page.set_default_timeout(15000)
-    BODY = ('<label><select id="channelSettingsSoundMode"></select></label><div id="messageSoundStatus"></div>')
+    BODY = ('<label><select id="channelSettingsSoundMode"><option>default</option><option>strudel</option></select></label><div id="messageSoundStatus"></div>')
     page.route('http://localhost/studio', lambda route: route.fulfill(content_type='text/html', body=BODY))
     page.goto('http://localhost/studio')
     page.add_script_tag(path=script.parent / 'channel-audio.js')
@@ -51,7 +51,12 @@ with sync_playwright() as playwright:
         assert not panel.locator('input').is_checked()
         assert panel.locator('textarea').input_value() == preset['source']
         assert not page.locator('iframe').count()
+        # Load code starts by itself after the click. The rest of this check needs a player whose button waits.
         panel.locator('button').first.click()
+        page.wait_for_function('k=>["ready","playing"].includes(TrackStudio.state(k))', arg=None if index else 'a')
+        if not index:
+            assert page.locator('#channelSettingsSoundMode').input_value() == 'strudel'
+        panel.evaluate('(box,[k,code])=>TrackStudio.load(k,code,box)', [None if index else 'a', preset['source']])
         frame = page.frames[-1]
         frame.locator('button:enabled').wait_for()
         frame.evaluate(METER)

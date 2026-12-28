@@ -5,7 +5,7 @@ Use this guide with Farscape 0.13.0 or later in the main web client. Start with 
 ## Mixer in v0.14.0 and later
 
 1. Open Mixer from the header and select a track or the backing loop. Enable message sounds and raise the master and strip levels. Use **Try sound** to check the selected voice.
-2. Paste trusted code. **Preview 3s** plays the first three seconds of the code at once and leaves the current sound in place. **Load code** opens a player with a replacement. Press the button inside the player to start it. Stop that player from its inspector or use **Stop audio** to silence everything.
+2. Paste trusted code. **Preview 3s** plays the first three seconds of the code at once and leaves the current sound in place. **Load code** starts it, replacing what was playing, and sets the track's Sound to **Strudel code…**. If your browser shows a button in the player, press it. Stop that player from its inspector or use **Stop audio** to silence everything.
 3. Farscape stores drafts, named presets and Mixer settings on its host for the selected radio, so every browser that opens it has them. Save a named preset before experimenting. Export JSON for a backup or copy the source for strudel.cc. Import and reload leave code inactive. Review the source before loading it.
 4. Leave timing on Immediate for notifications. For rhythmic triggers choose a sixteenth, eighth, quarter or bar at 40–240 BPM. The grid controls trigger timing. Free-running Strudel loops keep their own tempo. **Sender changes the Strudel note**, **Message length sets note length** and **Sender notes** leave the source unchanged. Length stretches each note with its decay and release. A sender's chosen note moves the program by its distance from C4.
 5. Enable replay notes and choose whether live arrivals should sound during replay. Stopping replay can cut short an overlapping live note on the same Strudel track. For a downloadable recording, use Day Mix, where any conversation or the backing can also be Strudel code.
@@ -45,21 +45,21 @@ Strudel and the bundled Walzer accompaniment can play together. Leave the ambien
 ## Try a track first
 
 1. In **Settings → Sounds**, enable **Play sounds** and **Play a sound when a message arrives**. Set Volume above zero.
-2. On the timeline, open the palette for one conversation. Set **Sound mode** to **Default** or a musical instrument. If you changed the mode, save it and reopen the palette. Silent, custom files and classic sound overrides take precedence over Strudel.
-3. Expand **Strudel track instrument**. Paste the following single-note test. It uses a synthesizer, so leave the sample maps unchecked.
+2. On the timeline, open the palette for one conversation and set **Sound mode** to **Strudel code…**. In Mixer the same choice is **Sound**. Until its code is started, the conversation plays the default sound.
+3. **Strudel track instrument** opens. Paste the following single-note test. It uses a synthesizer, so leave the sample maps unchecked.
 
 ```js
 note("60").s("sine").gain(0.1).release(0.05)
 ```
 
-4. Click **Load code**. When the runtime is ready, click **Enable track and preview** inside the player. Expect one short sound and an **Enabled** status. Close the palette.
+4. Click **Load code**. If your browser shows **Enable track and preview**, press it. Expect one short sound and an **Enabled** status. Save the palette.
 5. Wait for a new incoming message on that track. The first arrival plays the same cycle as the preview. Each later arrival advances one cycle. A pattern that repeats every cycle will sound identical each time. Use a multi-cycle pattern for variation.
 
 For historical messages, enable **Play musical notes during timeline playback** in Sounds and play across an incoming message. Replay uses the track instrument with cycle positions derived from the replay cues. Muted or hidden tracks normally stay quiet. A message sent by you does not trigger a note.
 
 ## Try a backing loop
 
-Open **Settings → Sounds → Strudel backing loop**. Paste trusted code and click **Load code**, then **Play loop**. The same test above now repeats even without traffic. Click **Stop** after a few seconds. The timeline transport controls recorded messages and does not stop this loop.
+Open **Settings → Sounds → Strudel backing loop**. Paste trusted code and click **Load code**, then **Play loop** if that button appears. The same test above now repeats even without traffic. Click **Stop** after a few seconds. The timeline transport controls recorded messages and does not stop this loop.
 
 Each editor has its own player. They do not share a beat clock. To change a running program, edit the text and load it again. Loading replaces the current player. Use **Stop all Strudel** in Sounds to remove all Strudel players in this tab. **Stop music** also pauses automatic musical alerts. **Resume music** allows alerts again, but you must load the Strudel programs again.
 
@@ -73,7 +73,7 @@ In Mixer, open **Split a Strudel song across tracks** and paste a whole song. Fa
 
 A comment just above a part without a name becomes its name. Press **Preview** to hear a part, choose a track for each and press **Assign parts**. With `sub` on Public, each message on Public plays the next cycle of the sub-bass. Name the parts you want to keep, since a part without a name loses its track when its comment or first sound changes. Parts written with `.p("name")` or `.d1` are not recognised. Several parts can share a track, and any part can go to the backing loop instead. Some browsers show a button for each track, which you press once to start it.
 
-Each track receives the whole song with the other parts muted, so tempo, samples and helper code still apply. You can edit that code like any other draft. Up to nine players can run at once, and as with any Strudel instrument you assign the parts again after reloading the page.
+Each track receives the whole song with the other parts muted, so tempo, samples and helper code still apply. You can edit that code like any other draft. Up to nine players can run at once, and as with any Strudel instrument it waits after a reload: press **Start Strudel channels** in Mixer. Assign the parts again to restart a backing loop.
 
 ## Move code between Farscape and strudel.cc
 

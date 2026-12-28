@@ -2,16 +2,16 @@
 (function(root){
   'use strict';
   const PREVIEW='song:preview';
-  function mount(host,{studio,state,playable,assigned}){
+  function mount(host,{studio,state,use,assigned}){
     const Song=root.StrudelSong;
-    host.innerHTML=`<details><summary>Split a Strudel song across tracks</summary>
+    host.innerHTML=`<div class="mx-line"><button type="button" class="mx-start" hidden></button><span class="mx-startnote" role="status"></span></div><details><summary>Split a Strudel song across tracks</summary>
       <p>Paste a whole song, then choose the track that plays each part. A part named <code>sub:</code> can play on Public while <code>drums:</code> plays on another channel. Each message on a track plays the next cycle of its part. Parts given to the backing loop repeat until stopped. Run only code you trust.</p>
       <textarea rows="7" spellcheck="false" autocapitalize="none" autocorrect="off" aria-label="Strudel song" placeholder="sub: note(&quot;<36 34>&quot;).s(&quot;sine&quot;)&#10;drums: s(&quot;bd hh sd hh&quot;)"></textarea>
       <label><input type="checkbox"> Load the full Strudel sample library (online)</label>
       <div class="mx-parts"></div>
       <div class="mx-line"><button type="button" class="mx-primary">Assign parts</button><span role="status"></span></div>
-      <div class="mx-players"></div></details>`;
-    const [panel,input,library,list,assign,say,players]=['details','textarea','input','.mx-parts','button.mx-primary','[role=status]','.mx-players'].map(at=>host.querySelector(at));
+      </details><div class="mx-players"></div>`;
+    const [panel,input,library,list,assign,say,players,start,startNote]=['details','textarea','input','.mx-parts','button.mx-primary','details [role=status]','.mx-players','.mx-start','.mx-startnote'].map(at=>host.querySelector(at));
     let tracks=[],scope,parts=[],bound={},drawn='',saving=0;
     const applied=new Map();
     const keyOf=value=>value==='backing'?null:value;
@@ -65,12 +65,37 @@
       assign.disabled=!parts.some(part=>bound[part.id]);
       if(input.value.trim()&&!parts.length)say.textContent='No parts found. Name them like sub: note("36") or use stack(…).';
     }
+    // Code never starts by itself, so after a reload one press starts every channel set to Strudel code.
+    const waiting=()=>tracks.filter(t=>t.mode==='strudel'&&['stopped','failed'].includes(studio.state(t.key)));
+    start.onclick=async()=>{
+      const radio=scope,empty=[];
+      startNote.textContent='';
+      for(const track of waiting()){
+        const code=await state.draft(track.key).catch(()=>'');
+        if(radio!==scope)return;
+        if(code)run(track.key,code,state.library(track.key));else empty.push(track.name);
+      }
+      if(empty.length)startNote.textContent='No code yet for '+empty.join(', ')+'.';
+    };
+    function run(key,code,samples){
+      const row=document.createElement('div'),label=document.createElement('b'),note=document.createElement('span');
+      for(const other of players.children)if(other.track===key)other.old=true;
+      label.textContent=nameOf(key??'backing');row.track=key;row.className='mx-player';
+      row.append(label);players.append(row);
+      // The running player keeps sounding until its replacement starts.
+      studio.load(key,code,row,{samples,auto:true});
+      row.append(note);
+      status();
+    }
     // Players stay here while their track is live, so a new list never removes one.
     function status(){
+      const count=waiting().length;
+      start.hidden=!count;start.textContent='Start Strudel channels ('+count+')';
       for(const row of [...players.children]){
-        const at=studio.state(row.track);
-        row.lastChild.textContent=at==='loading'?'Loading. If a button appears, press it to start.':at==='failed'?studio.error(row.track):at==='playing'?'Playing':'Ready for messages';
-        if(at==='stopped'||(at==='failed'&&row.old))row.remove();
+        // The frame is the player. A row without one has ended, or says why it could not start.
+        const at=studio.state(row.track),error=studio.error(row.track),live=!!row.querySelector('iframe');
+        if(!live&&(row.old||!error)){row.remove();continue;}
+        row.lastChild.textContent=error||(at==='loading'?'Loading. If a button appears, press it to start.':at==='playing'?'Playing':'Ready for messages');
       }
       const at=studio.state(PREVIEW);
       if(at==='failed')say.textContent=studio.error(PREVIEW);
@@ -96,24 +121,16 @@
       }
       if(radio!==scope||(taken.length&&!root.confirm('Replace the Strudel code on '+taken.join(', ')+'?')))return;
       studio.stop(PREVIEW);
-      const quiet=[];
-      for(const row of players.children)row.old=true;
       for(const [target,text] of code){
-        const key=keyOf(target),track=tracks.find(t=>t.key===target);
+        const key=keyOf(target);
         applied.set(target,text);
         state.setLibrary(key,library.checked);
         state.saveDraft(key,text).catch(error=>{say.textContent=error.message;});
         assigned(target,text);
-        const row=document.createElement('div'),label=document.createElement('b'),note=document.createElement('span');
-        label.textContent=nameOf(target);row.track=key;row.className='mx-player';
-        row.append(label,note);players.append(row);
-        // The running player keeps sounding until its replacement starts.
-        studio.load(key,text,row,{samples:library.checked,auto:true});
-        row.append(note);
-        if(track&&!playable(track))quiet.push(track.name);
+        run(key,text,library.checked);
+        if(key!==null)use(key);
       }
-      say.textContent=quiet.length?'Set Sound to Default or a musical voice to hear Strudel on '+quiet.join(', ')+'.':'';
-      status();
+      say.textContent='';
     };
     input.oninput=()=>{say.textContent='';read();clearTimeout(saving);saving=setTimeout(save,500);};
     library.onchange=save;

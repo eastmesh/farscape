@@ -122,6 +122,44 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
             page.click('[data-mx=stopAll]')
             assert not page.locator('.mx-player').count()
             page.click('[data-mx=resume]')
+        # Strudel code is one of a channel's sounds. After a reload one press starts every channel that uses it.
+        first.reload()
+        first.wait_for_function('channelPreferenceIds.size>0 && data.length>2 && MixerStore.loaded')
+        first.evaluate("document.querySelectorAll('dialog[open]').forEach(d=>d.close())")
+        state = "name=>TrackStudio.state([...channelPreferenceIds].find(([id])=>trackNameOf('channel',id)===name)[1])"
+        first.wait_for_selector('.mx-start:not([hidden])')
+        assert first.inner_text('.mx-start') == 'Start Strudel channels (2)'
+        assert first.evaluate(state, 'Public') == 'stopped'
+        first.click('.mx-start')
+        first.wait_for_function(f"['Public','#test'].every(name=>({state})(name)==='ready')")
+        first.wait_for_selector('.mx-start', state='hidden')
+        first.get_by_role('button', name='Edit Public', exact=True).click()
+        assert first.input_value('[data-mx=mode]') == 'strudel'
+        # Another sound ends it, and choosing Strudel code again starts the saved code.
+        first.select_option('[data-mx=mode]', 'pluck')
+        first.wait_for_function(f"({state})('Public')==='stopped'")
+        first.select_option('[data-mx=mode]', 'strudel')
+        first.wait_for_function(f"({state})('Public')==='ready'")
+        # A channel with no code yet asks for some, then Load code is the only press.
+        first.get_by_role('button', name='Edit #hiking', exact=True).click()
+        first.select_option('[data-mx=mode]', 'strudel')
+        assert 'Load code' in first.inner_text('[data-mx=notice]')
+        first.select_option('[data-mx=preset]', 'builtin:0')
+        first.click('[data-mx=load]')
+        first.wait_for_function(f"({state})('#hiking')==='ready'")
+        assert not first.inner_text('[data-mx=error]')
+        first.screenshot(path=os.environ.get('SHOT', home) + '/channel.png')
+        # The channel's own palette offers it too.
+        first.evaluate("()=>{const [id]=[...channelPreferenceIds].find(([id])=>trackNameOf('channel',id)==='#weather');openChannelSettings(id,'#weather')}")
+        first.wait_for_selector('#channelSettingsSoundMode:enabled')
+        first.select_option('#channelSettingsSoundMode', 'strudel')
+        palette = first.locator('#channelSettingsDialog details', has=first.locator('textarea'))
+        palette.locator('textarea').fill('note("60").s("sine")')
+        palette.get_by_role('button', name='Load code').click()
+        first.wait_for_function(f"({state})('#weather')==='ready'")
+        first.click('#channelSettingsSave')
+        first.wait_for_selector('#channelSettingsDialog', state='hidden')
+        assert first.evaluate(state, '#weather') == 'ready'
         phone = visit(touch=True, size=(375, 740))
         assert phone.locator('.mx-part').count() == 3
         assert phone.evaluate('document.documentElement.scrollWidth<=innerWidth')

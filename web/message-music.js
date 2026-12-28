@@ -158,6 +158,8 @@ window.MessageMusic = (() => {
   }
 
   function play(settings,key,messages,options={}){
+    // Until its code is started, a Strudel track sounds like one left on the default.
+    if(options.mode==='strudel')options={...options,mode:'default'};
     const {preview=false,replay=false,mode='default'}=options;
     const router=window.MixerRouter;
     const source=preview?'preview':replay?'replay':'live';

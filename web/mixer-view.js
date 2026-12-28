@@ -2,7 +2,7 @@
 (function(root){
   'use strict';
   const instruments={pluck:'Pluck',flute:'Flute',glass:'Glass',marimba:'Marimba',organ:'Organ',chip:'Chip',bass:'Bass',chime:'Chime'};
-  const voices={default:'Default',...instruments,ping:'Ping',double:'Two-tone',bell:'Bell',custom:'Custom file',silent:'Silent'};
+  const voices={default:'Default',strudel:'Strudel code…',...instruments,ping:'Ping',double:'Two-tone',bell:'Bell',custom:'Custom file',silent:'Silent'};
   const kinds={channel:'Channel',dm:'Direct',room:'Room'};
   function matches(tracks,query,group){
     const needle=query.trim().toLowerCase();
@@ -91,7 +91,7 @@
           <div data-mx="frames"></div>
           <p data-mx="error" role="alert"></p>
           <label><input data-mx="samples" type="checkbox"> Load the full Strudel sample library (online)</label>
-          <p>Run only trusted code. Built-in presets run offline. Preview 3s plays once. Load code opens a player here: press its button to start. Editing a draft leaves the current sound unchanged.</p>
+          <p>Run only trusted code. Built-in presets run offline. Preview 3s plays once. Load code starts it for this track. If your browser shows a button here, press it. Editing a draft leaves the current sound unchanged.</p>
           <div class="mx-line"><button data-mx="save">Save as…</button><button data-mx="copy">Copy</button><button data-mx="import">Import</button><button data-mx="export">Export</button></div>
           <input hidden type="file" accept=".json,.js,.txt" data-mx="file">
           <div class="mx-line" data-mx="presetTools"><button data-mx="rename">Rename</button><button data-mx="duplicate">Duplicate</button><button data-mx="delete">Delete</button></div>
@@ -168,7 +168,7 @@
         ctl.edit.textContent=[t.emoji,t.name].filter(Boolean).join(' ');
         ctl.edit.title='Edit '+t.name;ctl.edit.setAttribute('aria-label',ctl.edit.title);
         const status=studio?.state(t.key);
-        row.querySelector('.mx-mode').textContent=reason(t,state) || (status && status!=='stopped'?'Strudel · '+status:voices[t.mode] || 'Default');
+        row.querySelector('.mx-mode').textContent=reason(t,state) || (status && status!=='stopped'?'Strudel · '+status:t.mode==='strudel'?'Strudel · not started':voices[t.mode] || 'Default');
         ctl.level.value=t.level??100;
         ctl.level.setAttribute('aria-valuetext',ctl.level.value+'%');
         row.querySelector('output').textContent=ctl.level.value+'%';
@@ -252,7 +252,8 @@
         }
         drawSenders(track);
         const muted=reason(track,state);
-        ui.policy.textContent=(muted?muted+'. ':'')+(track.mode && track.mode!=='default' && !instruments[track.mode]?'Choose Default or a musical voice to use Strudel.':'One cycle per arrival. '+(state.replayEnabled?'Replay notes on.':'Replay notes off.'));
+        ui.policy.textContent=(muted?muted+'. ':'')+(track.mode==='strudel' && ['stopped','failed'].includes(status)?'The code below is not running, so the default sound plays. Press Load code to start it.':
+          track.mode!=='strudel' && status==='stopped'?'To play Strudel code here, set Sound to Strudel code… or press Load code.':'One cycle per arrival. '+(state.replayEnabled?'Replay notes on.':'Replay notes off.'));
       }else ui.policy.textContent='Starts manually and repeats until stopped. The loop keeps its own tempo.';
       ui.previewTone.disabled=!!state.stopped;
       ui.load.disabled=ui.preview.disabled=!!state.stopped || !ui.code.value.trim();
@@ -263,6 +264,7 @@
       if(error || status==='stopped')candidate.delete(selected);
       if(['ready','playing'].includes(status) && candidate.has(selected)){
         lastGood.set(selected,candidate.get(selected));candidate.delete(selected);
+        if(/^Starting/.test(ui.notice.textContent))say('');
       }
       ui.revert.hidden=!lastGood.has(selected) || lastGood.get(selected)===ui.code.value;
       options(ui.preset,[['','Open preset…'],...(studio?.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,p.name,'Built-in · '+p.group]),...(state.presets||[]).filter(p=>p.kind===kind).map(p=>[p.id,p.name,'Saved'])]);
@@ -306,8 +308,9 @@
       inspector();
       say('Backing track copied into the Strudel editor. Press Load code to play it.');
     });
+    const useStrudel=track=>send('track',{key:track,patch:{mode:'strudel'}});
     const song=root.SongView?.mount(ui.song,{studio,state:root.MixerState,
-      playable:track=>!track.mode||track.mode==='default'||!!instruments[track.mode],
+      use:useStrudel,
       assigned(target,code){
         drafts.set(target,code);
         if(target===selected){ui.code.value=code;inspector();}
@@ -322,7 +325,14 @@
     for(const id of ['dayMix','playReplay','pauseReplay','stopReplay','stopAll','resume','settings'])ui[id].onclick=()=>send(id);
     for(const id of ['master','backing'])ui[id].oninput=()=>{ui[id+'Value'].textContent=ui[id].value+'%';send(id,{level:+ui[id].value});};
     for(const id of ['liveDuringReplay','replayEnabled'])ui[id].onchange=()=>send(id,{enabled:ui[id].checked});
-    for(const id of ['pitchBySender','durationByLength','mode'])ui[id].onchange=()=>send('track',{key:selected,patch:{[id]:id==='mode'?ui.mode.value:ui[id].checked}});
+    for(const id of ['pitchBySender','durationByLength'])ui[id].onchange=()=>send('track',{key:selected,patch:{[id]:ui[id].checked}});
+    ui.mode.onchange=()=>{
+      if(ui.mode.value!=='strudel')return send('track',{key:selected,patch:{mode:ui.mode.value}});
+      if(ui.code.value.trim()&&!ui.load.disabled)return ui.load.click();
+      useStrudel(selected);
+      ui.code.focus();
+      say('Open a preset or paste Strudel code, then press Load code.');
+    };
     ui.bpm.onchange=ui.grid.onchange=()=>Promise.resolve(send('clock',{bpm:+ui.bpm.value,grid:ui.grid.value})).then(()=>root.BackingTrack?.changed());
     for(const id of ['shortNote','longNote']){
       ui[id].oninput=()=>{ui[id].nextElementSibling.textContent=ui[id].value+'%';};
@@ -331,7 +341,7 @@
     ui.tryShort.onclick=()=>send('previewTone',{key:selected,length:1});
     ui.tryLong.onclick=()=>send('previewTone',{key:selected,length:130});
     ui.senderPanel.addEventListener('toggle',()=>drawSenders(target()));
-    ui.previewTone.onclick=()=>send('previewTone',{key:selected});
+    ui.previewTone.onclick=()=>target()?.mode==='strudel'&&!ui.preview.disabled?ui.preview.click():send('previewTone',{key:selected});
     ui.code.oninput=()=>{
       drafts.set(selected,ui.code.value);
       send('draft',{key:selected,source:ui.code.value});
@@ -342,9 +352,10 @@
       ui.error.textContent='';
       try{
         const preview=event.currentTarget===ui.preview;
-        if(studio.load(key(),ui.code.value,ui.frames,{samples:ui.samples.checked,preview}) && !preview){
+        if(studio.load(key(),ui.code.value,ui.frames,{samples:ui.samples.checked,preview,auto:true}) && !preview){
+          if(target()&&target().mode!=='strudel')useStrudel(selected);
           candidate.set(selected,ui.code.value);
-          say('Press the button in the player to start it.');
+          say('Starting. If a button appears under the code, press it.');
         }
         inspector();
       }
