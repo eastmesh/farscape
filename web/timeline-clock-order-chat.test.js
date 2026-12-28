@@ -12,7 +12,7 @@ test('track ordering retains temporarily missing keys',()=>{
 });
 test('new timeline chats retain explicitly added empty destinations',()=>{
  assert.match(app,/addedTimelineTracks\.add\(trackKey\(/);
- assert.match(app,/addedTimelineTracks\.has\(trackKey\(t\.kind,t\.id\)\)/);
+ assert.match(app,/addedTimelineTracks\.has\(trackKey\(kind,id\)\)/);
  assert.match(app,/meshcore\.timeline\.added-tracks\.v1/);
 });
 test('clock cycles accessible layouts and live milliseconds refresh independently',()=>{

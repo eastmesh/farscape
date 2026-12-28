@@ -1,5 +1,6 @@
 // Farscape's own backing track: an eight-bar loop rendered by a worker and looped on the shared audio context.
 // It needs no AudioWorklet, so it also works on plain LAN HTTP. Day Mix renders the same recipe into a WAV.
+// It can play the Strudel backing loop's code instead, through the same button and automatic options.
 (function(root){
   'use strict';
   // LOUDNESS sits the loop under message notes at equal fader settings.
@@ -8,12 +9,17 @@
     const reasons=new Set(),listeners=new Set();
     let settings={enabled:true,messages:true,volume:100},bus,unbind,current,job,wanted='',playing='',debounce,quiet,ticker;
     let held=false,replaying=false,message='';
+    // code: a Strudel loop is this backing. approved: the program last started here by a press. Farscape's host may hold
+    // code written elsewhere, so the automatic options only repeat what was already started on this page.
+    let code=false,approved='',opening=null,host;
     const ENGINE=env.MixEngine,later=env.setTimeout.bind(env),clear=env.clearTimeout.bind(env);
     const context=()=>env.ChannelAudio.getAudioContext(env);
     const config=()=>{const values=env.MixerState.settings();return {recipe:values.track,bpm:values.bpm};};
     const allowed=()=>!env.MixerRouter?.stopped && settings.enabled && settings.messages && settings.volume>0 && !env.MessageMusic?.paused;
     const notify=()=>{for(const fn of listeners)fn();env.MixerRouter?.notify();};
-    const status=()=>message|| (current?'Playing':reasons.size?'Rendering…':'Stopped');
+    const usesCode=()=>env.MixerState.settings().strudelBacking===true;
+    const codeRuns=()=>!!env.TrackStudio?.hasBacking||env.TrackStudio?.state?.(null)==='loading';
+    const status=()=>message|| (code?(env.TrackStudio.state(null)==='loading'?'Loading. If a button appears in Mixer, press it to start.':'Playing'):current?'Playing':reasons.size?'Rendering…':'Stopped');
     // Only what is heard matters here: switching the automatic options must not restart the loop.
     function signature({recipe,bpm}){
       const {withPlayback,withLive,fitNotes,...sound}=recipe;
@@ -33,9 +39,15 @@
       }catch{node.source.disconnect();}
     }
     function halt(quickly){
-      stopJob();
       reasons.clear();
       clear(quiet);
+      const ours=code;
+      code=false;
+      if(ours&&codeRuns())env.TrackStudio.stop(null);
+      silenceLoop(quickly);
+    }
+    function silenceLoop(quickly){
+      stopJob();
       env.clearInterval(ticker);
       playing='';
       const old=current,output=bus,release=unbind;
@@ -120,8 +132,36 @@
       };
       mine.postMessage({loop:{...next,rate:ctx.sampleRate}});
     }
-    async function begin(reason){
+    async function openCode(reason,pressed){
+      reasons.add(reason);
+      if(code&&codeRuns()){notify();return true;}
+      const source=await Promise.resolve(env.MixerState.draft(null)).catch(()=>'');
+      if(!reasons.has(reason))return false;
+      const refuse=text=>{
+        reasons.delete(reason);
+        message=text;
+        notify();
+        return false;
+      };
+      if(!source?.trim())return refuse(pressed?'Choose a preset or paste code for the Strudel loop first.':'');
+      if(!pressed&&source!==approved)return refuse('Press play once to let this code start by itself.');
+      env.MixerController?.mount?.();
+      if(!host||!env.TrackStudio.load(null,source,host,{samples:env.MixerState.library(null),auto:true}))
+        return refuse(env.TrackStudio.error(null)||'The Strudel loop could not start.');
+      approved=source;
+      code=true;
+      notify();
+      return true;
+    }
+    async function begin(reason,pressed=false){
       if(reasons.has(reason))return true;
+      if(usesCode()){
+        if(opening)await opening;
+        if(reasons.has(reason))return true;
+        message='';
+        opening=openCode(reason,pressed);
+        try{return await opening;}finally{opening=null;}
+      }
       reasons.add(reason);
       message='';
       notify();
@@ -148,7 +188,7 @@
       if(!reasons.size)halt(false);
       notify();
     }
-    const automatic=()=>!held && allowed() && !env.TrackStudio?.hasBacking;
+    const automatic=()=>!held && allowed() && (code||!env.TrackStudio?.hasBacking);
     function playback(running){
       const started=running&&!replaying;
       replaying=running;
@@ -168,15 +208,35 @@
         notify();
         return Promise.resolve(false);
       }
+      if(!usesCode()&&env.TrackStudio?.hasBacking)env.TrackStudio.stop(null);
       held=false;
-      if(env.TrackStudio?.hasBacking)env.TrackStudio.stop(null);
-      return begin('manual');
+      return begin('manual',true);
     }
     // Pressing stop also keeps the automatic options quiet until playback restarts or play is pressed.
     function stop(){held=true;message='';halt(false);notify();}
     env.MixerRouter?.subscribe(event=>{if(event.kind==='activity'&&event.source==='live')live();});
+    // The Strudel loop began, from here or from one of its editors.
+    function strudelStarted(program){
+      silenceLoop(false);
+      code=true;held=false;message='';
+      approved=program;
+      if(!reasons.size)reasons.add('manual');
+      if(!usesCode())env.MixerState.configure({strudelBacking:true});
+      notify();
+    }
+    // It was stopped in an editor, or failed.
+    function strudelChanged(){
+      if(code&&!codeRuns()){
+        code=false;held=true;
+        reasons.clear();
+        clear(quiet);
+        message=env.TrackStudio.error(null);
+      }
+      for(const fn of listeners)fn();
+    }
     return {
-      play,stop,playback,
+      play,stop,playback,strudelStarted,strudelChanged,
+      set host(element){host=element;},
       toggle(){return reasons.size?stop():play();},
       silence(){message='';halt(true);},
       changed(){
@@ -193,7 +253,7 @@
         return recipe.fitNotes?ENGINE.fit(midi,recipe.key,recipe.scale):midi;
       },
       subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn);},
-      get playing(){return !!current;},get active(){return reasons.size>0;},get status(){return status();}
+      get playing(){return !!current||(code&&!!env.TrackStudio?.hasBacking);},get active(){return reasons.size>0;},get status(){return status();}
     };
   }
 
@@ -203,16 +263,18 @@
     host.innerHTML=`
       <div class="mx-line">
         <button type="button" class="mx-primary" data-bt="play">▶ Play backing track</button>
-        <label>Style <select data-bt="style">${Object.entries(E.STYLES).map(([id,s])=>option(id,s.label)).join('')}</select></label>
+        <label>Style <select data-bt="style">${Object.entries(E.STYLES).map(([id,s])=>option(id,s.label)).join('')}<option value="strudel">Strudel code…</option></select></label>
+        <button type="button" data-bt="edit">Edit code</button>
         <button type="button" data-bt="vary" title="Same style, new notes and chords">New variation</button>
         <span class="mx-caption" data-bt="status" role="status"></span>
       </div>
+      <div data-bt="player"></div>
       <p data-bt="about"></p>
       <div class="mx-line">
         <label><input type="checkbox" data-bt="withPlayback"> Play during timeline playback</label>
         <label><input type="checkbox" data-bt="withLive"> Play while live messages arrive</label>
       </div>
-      <details><summary>Shape the track</summary>
+      <details data-bt="shape"><summary>Shape the track</summary>
         <div class="mx-line">
           <label>Key <select data-bt="key">${E.KEYS.map((k,i)=>option(i,k)).join('')}</select></label>
           <label>Scale <select data-bt="scale">${Object.entries(E.SCALES).map(([id,s])=>option(id,s.label)).join('')}</select></label>
@@ -231,9 +293,24 @@
       player.changed();
       root.MixerController?.sync();
     }
-    ui.play.onclick=()=>player.toggle();
+    player.host=ui.player;
+    const edit=()=>host.dispatchEvent(new CustomEvent('edit-code'));
+    ui.edit.onclick=edit;
+    ui.play.onclick=async()=>{
+      const starting=!player.active;
+      await player.toggle();
+      if(starting&&state.settings().strudelBacking&&!(await state.draft(null).catch(()=>'')))edit();
+    };
     // A style brings its own tempo and swing; both can then be changed.
-    ui.style.onchange=()=>{const s=E.STYLES[ui.style.value];patch({style:ui.style.value,swing:s.swing},{bpm:s.bpm});};
+    ui.style.onchange=async()=>{
+      const id=ui.style.value,s=E.STYLES[id],before=!!state.settings().strudelBacking,resume=player.active&&before!==!s;
+      // Changing between a style and code swaps players. Between styles, the loop changes on the next bar.
+      if(resume)player.stop();
+      if(s)patch({style:id,swing:s.swing},{bpm:s.bpm,strudelBacking:false});
+      else patch({},{strudelBacking:true});
+      if(!s&&!(await state.draft(null).catch(()=>'')))edit();
+      else if(resume)player.play();
+    };
     ui.vary.onclick=()=>patch({variation:now().variation%999+1});
     for(const id of ['withPlayback','withLive','fitNotes'])ui[id].onchange=()=>patch({[id]:ui[id].checked});
     for(const id of ['key','scale'])ui[id].onchange=()=>patch({[id]:id==='key'?Number(ui.key.value):ui.scale.value});
@@ -262,9 +339,12 @@
       ui.play.textContent=player.active?'■ Stop backing track':'▶ Play backing track';
       ui.play.setAttribute('aria-pressed',String(player.active));
       if(ui.status.textContent!==player.status)ui.status.textContent=player.status;
-      ui.about.textContent=E.STYLES[track.style].about+' · variation '+track.variation;
+      const code=!!state.settings().strudelBacking;
+      ui.edit.hidden=!code;ui.vary.hidden=ui.shape.hidden=code;
+      ui.about.textContent=code?'Repeats the code of the Strudel loop, at its own tempo. After reloading the page, press play once before the options below can start it.':
+        E.STYLES[track.style].about+' · variation '+track.variation;
       for(const id of ['withPlayback','withLive','fitNotes'])ui[id].checked=track[id];
-      for(const id of ['style','key','scale'])ui[id].value=String(track[id]);
+      for(const id of ['style','key','scale'])ui[id].value=id==='style'&&code?'strudel':String(track[id]);
       for(const id of ['swing','energy',...Object.keys(E.PARTS)])if(document.activeElement!==ui[id]){
         ui[id].value=E.PARTS[id]?track.parts[id]:track[id];
         ui[id].nextElementSibling.textContent=ui[id].value+'%';

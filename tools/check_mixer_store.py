@@ -149,6 +149,41 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
         first.wait_for_function(f"({state})('#hiking')==='ready'")
         assert not first.inner_text('[data-mx=error]')
         first.screenshot(path=os.environ.get('SHOT', home) + '/channel.png')
+        # Strudel code can be the backing track, from the same menu as the built-in styles.
+        assert first.input_value('[data-bt=style]') == 'strudel', 'assigning a part to the loop chose it'
+        first.select_option('[data-bt=style]', 'pulse')
+        first.click('[data-bt=play]')
+        first.wait_for_function('BackingTrack.playing && !TrackStudio.hasBacking')
+        first.select_option('[data-bt=style]', 'strudel')
+        first.wait_for_function('BackingTrack.playing && TrackStudio.hasBacking')
+        assert first.locator('[data-bt=shape]').is_hidden() and first.inner_text('[data-bt=status]').lower() == 'playing'
+        first.locator('[data-bt=play]').scroll_into_view_if_needed()
+        first.screenshot(path=os.environ.get('SHOT', home) + '/backing.png')
+        first.click('[data-bt=play]')
+        first.wait_for_function('!BackingTrack.active && !TrackStudio.hasBacking')
+        # Its automatic options follow the timeline once it has been started here.
+        first.check('[data-bt=withPlayback]')
+        first.evaluate('BackingTrack.playback(true)')
+        first.wait_for_function('TrackStudio.hasBacking')
+        first.evaluate('BackingTrack.playback(false)')
+        first.wait_for_function('!TrackStudio.hasBacking')
+        first.uncheck('[data-bt=withPlayback]')
+        first.click('[data-bt=edit]')
+        assert first.inner_text('[data-mx=name]') == 'Backing loop' and first.input_value('#mxSource')
+        # The Mixer lists what the timeline shows, in the same order.
+        names = "[...document.querySelectorAll('.mx-strip')].map(row=>row.getAttribute('aria-label'))"
+        first.set_viewport_size({'width': 1900, 'height': 900})
+        first.evaluate("hideTrack('channel',[...channelPreferenceIds].find(([id])=>trackNameOf('channel',id)==='#emergency')[0]);MixerController.sync()")
+        first.wait_for_function(f"!{names}.includes('#emergency')")
+        listed = first.evaluate('MixerController.keys()')
+        first.click('#timelineTab')
+        first.wait_for_function('lastTimelineTrackKeys.length>0')
+        assert listed == first.evaluate('lastTimelineTrackKeys'), listed
+        first.click('#mixerTab')
+        first.evaluate("showAllTracks();MixerController.sync()")
+        first.wait_for_function(f"{names}.includes('#emergency')")
+        first.evaluate("showAllTracks()")
+        first.set_viewport_size({'width': 1280, 'height': 900})
         # The channel's own palette offers it too.
         first.evaluate("()=>{const [id]=[...channelPreferenceIds].find(([id])=>trackNameOf('channel',id)==='#weather');openChannelSettings(id,'#weather')}")
         first.wait_for_selector('#channelSettingsSoundMode:enabled')
@@ -160,6 +195,22 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
         first.click('#channelSettingsSave')
         first.wait_for_selector('#channelSettingsDialog', state='hidden')
         assert first.evaluate(state, '#weather') == 'ready'
+        # Day Mix can use that code through "My Mixer backing track".
+        first.click('[data-mx=dayMix]')
+        first.wait_for_selector('#dayMixer[open]')
+        if not first.locator('#mixTracks fieldset').count():
+            first.fill('#mixDate', first.evaluate("new Date(Date.now()-86400000).toLocaleDateString('sv-SE')"))
+        first.select_option('#dayMixer [data-set=backing]', 'mixer')
+        first.click('#renderMix')
+        first.wait_for_function("document.querySelector('#mixStatus').textContent.includes('notes rendered')", timeout=60000)
+        first.click('#closeMix')
+        first.evaluate("MixerStore.set('daymix',{...MixerStore.get('daymix'),bpm:77})")
+        # The same backing choice by touch, with every fallback on.
+        second.locator('[data-bt=style]').select_option('strudel')
+        second.locator('[data-bt=play]').tap()
+        second.wait_for_function('BackingTrack.playing && TrackStudio.hasBacking')
+        second.locator('[data-bt=play]').tap()
+        second.wait_for_function('!BackingTrack.active && !TrackStudio.hasBacking')
         phone = visit(touch=True, size=(375, 740))
         assert phone.locator('.mx-part').count() == 3
         assert phone.evaluate('document.documentElement.scrollWidth<=innerWidth')

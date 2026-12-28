@@ -59,7 +59,9 @@ For historical messages, enable **Play musical notes during timeline playback** 
 
 ## Try a backing loop
 
-Open **Settings → Sounds → Strudel backing loop**. Paste trusted code and click **Load code**, then **Play loop** if that button appears. The same test above now repeats even without traffic. Click **Stop** after a few seconds. The timeline transport controls recorded messages and does not stop this loop.
+In Mixer, set the backing track's **Style** to **Strudel code…**, choose a preset or paste code, and press **Load code**. **Play backing track** and the timeline's **♫** button then start and stop it.
+
+You can also use Settings. Open **Settings → Sounds → Strudel backing loop**. Paste trusted code and click **Load code**, then **Play loop** if that button appears. The same test above now repeats even without traffic. Click **Stop** after a few seconds. The timeline transport controls recorded messages and does not stop this loop.
 
 Each editor has its own player. They do not share a beat clock. To change a running program, edit the text and load it again. Loading replaces the current player. Use **Stop all Strudel** in Sounds to remove all Strudel players in this tab. **Stop music** also pauses automatic musical alerts. **Resume music** allows alerts again, but you must load the Strudel programs again.
 
@@ -73,7 +75,7 @@ In Mixer, open **Split a Strudel song across tracks** and paste a whole song. Fa
 
 A comment just above a part without a name becomes its name. Press **Preview** to hear a part, choose a track for each and press **Assign parts**. With `sub` on Public, each message on Public plays the next cycle of the sub-bass. Name the parts you want to keep, since a part without a name loses its track when its comment or first sound changes. Parts written with `.p("name")` or `.d1` are not recognised. Several parts can share a track, and any part can go to the backing loop instead. Some browsers show a button for each track, which you press once to start it.
 
-Each track receives the whole song with the other parts muted, so tempo, samples and helper code still apply. You can edit that code like any other draft. Up to nine players can run at once, and as with any Strudel instrument it waits after a reload: press **Start Strudel channels** in Mixer. Assign the parts again to restart a backing loop.
+Each track receives the whole song with the other parts muted, so tempo, samples and helper code still apply. You can edit that code like any other draft. Up to nine players can run at once, and as with any Strudel instrument it waits after a reload: press **Start Strudel channels** in Mixer. Press **Play backing track** to restart a backing loop.
 
 ## Move code between Farscape and strudel.cc
 

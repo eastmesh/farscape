@@ -415,7 +415,7 @@ window.TrackStudio=(()=>{
       pending.delete(key);
       previews.set(key,session);
       if(problem)errors.set(key,problem);
-      if(key===null)window.BackingTrack?.stop();
+      if(key===null&&!sessions.has(null))window.BackingTrack?.stop();
       source.start();
       refresh();
     }catch(error){
@@ -505,11 +505,11 @@ window.TrackStudio=(()=>{
         dispose(sessions,key);
         if(session.loop){
           window.MessageMusic?.stopBacking();
-          window.BackingTrack?.stop();
         }
         session.ready=true;
         session.frame.hidden=true;
         sessions.set(key,session);
+        if(session.loop)window.BackingTrack?.strudelStarted(session.program);
         refresh();
       }
       if(kind==='error' && typeof text==='string')fail(session,text);
@@ -590,6 +590,7 @@ window.TrackStudio=(()=>{
     }
     kill.hidden=!sessions.size&&!pending.size&&!previews.size;
     kill.textContent='Stop all Strudel ('+(sessions.size+pending.size+previews.size)+')';
+    window.BackingTrack?.strudelChanged();
     router()?.notify();
   }
   function select(key){

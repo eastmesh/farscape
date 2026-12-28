@@ -118,3 +118,65 @@ test('a blocked audio context explains itself',async()=>{
   assert.match(f.player.status,/press play/);
   assert.equal(f.workers.length,0);
 });
+
+function codeFixture(track,source='s("bd")'){
+  const f=fixture(track);
+  let state='stopped';
+  const loads=[];
+  f.config.strudelBacking=true;
+  Object.assign(f.env.MixerState,{draft:async()=>source,library:()=>false,configure:patch=>Object.assign(f.config,patch)});
+  f.env.TrackStudio={get hasBacking(){return state==='playing';},state:()=>state,error:()=>state==='failed'?'Broken code.':'',
+    load(key,program){loads.push(program);state='loading';return true;},
+    stop(){state='stopped';f.player.strudelChanged();}};
+  f.player.host={};
+  return {...f,loads,ready(program=loads.at(-1)){state='playing';f.player.strudelStarted(program);},fail(){state='failed';f.player.strudelChanged();},
+    write(text){source=text;}};
+}
+test('Strudel code plays as the backing track and stops with it',async()=>{
+  const f=codeFixture();
+  assert.ok(await f.player.play());
+  assert.deepEqual(f.loads,['s("bd")']);
+  assert.equal(f.workers.length,0);
+  assert.equal(f.player.playing,false);
+  f.ready();
+  assert.equal(f.player.playing,true);assert.equal(f.player.status,'Playing');
+  f.player.stop();
+  assert.equal(f.env.TrackStudio.hasBacking,false);
+  assert.equal(f.player.active,false);
+  // Stopping it in its own editor, or a mistake in the code, is noticed too.
+  await f.player.play();f.ready();f.env.TrackStudio.stop();
+  assert.equal(f.player.active,false);
+  await f.player.play();f.fail();
+  assert.equal(f.player.status,'Broken code.');
+});
+test('Strudel code starts by itself only once a press has started the same code',async()=>{
+  const f=codeFixture({withPlayback:true,withLive:true});
+  f.player.playback(true);await flush();
+  f.arrive();await flush();
+  assert.equal(f.loads.length,0);
+  await f.player.play();f.ready();f.player.stop();
+  f.player.playback(false);f.player.playback(true);await flush();
+  assert.equal(f.loads.length,2);
+  f.ready();
+  f.player.playback(false);
+  assert.equal(f.player.active,false);
+  f.arrive();f.arrive();await flush();
+  assert.equal(f.loads.length,3);
+  f.ready();f.arrive();f.run(60000);
+  assert.equal(f.player.active,false);
+  f.write('s("other")');
+  f.arrive();await flush();
+  assert.equal(f.loads.length,3);
+});
+test('code started in an editor becomes the backing track and replaces a built-in loop',async()=>{
+  const f=codeFixture();
+  f.config.strudelBacking=false;
+  await f.player.play();f.finish();
+  f.ready('s("hh")');
+  assert.ok(f.sources[0].stopped>10);
+  assert.equal(f.config.strudelBacking,true);
+  assert.equal(f.player.playing,true);
+  f.write('');f.player.stop();
+  assert.equal(await f.player.play(),false);
+  assert.match(f.player.status,/Choose a preset/);
+});

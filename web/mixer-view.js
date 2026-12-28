@@ -157,7 +157,7 @@
       ui.next.disabled=first+items.length>=filtered.length;
       ui.count.textContent=items.length?`${first+1}–${first+items.length} of ${filtered.length} tracks`:'No tracks';
       ui.empty.hidden=!!items.length;
-      ui.empty.textContent=state.tracks.length?'No matches. Try another group or search.':'Connect a radio to mix conversations. You can still edit a backing loop.';
+      ui.empty.textContent=state.tracks.length?'No matches. Try another group or search.':state.connected?'No tracks are shown on the timeline.':'Connect a radio to mix conversations. You can still edit a backing loop.';
       if(ui.bank.childElementCount!==items.length || items.some((t,i)=>ui.bank.children[i].key!==t.key))ui.bank.replaceChildren(...items.map(strip));
       items.forEach((t,i)=>{
         const row=ui.bank.children[i],ctl=row.control;
@@ -307,6 +307,10 @@
       setDraft(event.detail);
       inspector();
       say('Backing track copied into the Strudel editor. Press Load code to play it.');
+    });
+    ui.track.addEventListener('edit-code',()=>{
+      choose('backing',true);
+      if(!ui.code.value.trim())say('Open a preset or paste Strudel code, then press Load code.');
     });
     const useStrudel=track=>send('track',{key:track,patch:{mode:'strudel'}});
     const song=root.SongView?.mount(ui.song,{studio,state:root.MixerState,

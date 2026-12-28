@@ -126,12 +126,13 @@ Day Mix follows timeline timestamps and skips outgoing, blocked, muted, hidden a
 
 ### Backing track
 
-Mixer has a backing track built into Farscape, with nothing to install or download. Pick one of nine styles, press **Play backing track**, and use **New variation** for different notes and chords. **Shape the track** sets the key, scale, swing, energy and the level of each part. The Mixer's BPM is its tempo, and the **Backing** fader its level.
+Mixer has a backing track built into Farscape, with nothing to install or download. Pick one of nine styles, or **Strudel code…** to use your own code or a Strudel preset, and press **Play backing track**. For the built-in styles, use **New variation** for different notes and chords. **Shape the track** sets the key, scale, swing, energy and the level of each part. The Mixer's BPM is its tempo, and the **Backing** fader its level.
 
 - **Play during timeline playback** starts and stops it with the timeline. **Play while live messages arrive** starts it with a live message sound and fades it after a quiet minute. Both are off until you choose them. The **♫** button beside the timeline's speed control plays it at any time.
 - Choose a **Grid** in Mixer to land live and replayed notes on its beat. **Keep message notes in key** moves them to its key and scale.
 - **Download loop** saves the eight bars as a WAV. **Open as Strudel code** writes them as a program you can edit. It sounds similar rather than identical, because Strudel uses its own instruments.
-- One backing plays at a time: starting it stops a Strudel loop or ambient backing, and starting a Strudel loop stops it.
+- With **Strudel code…**, the code keeps its own tempo and **Edit code** opens it. For safety it never starts by itself after a page reload: press play once, and the options above then start it too, unless your browser needs a button press each time.
+- One backing plays at a time. Starting a Strudel loop makes it the backing track.
 
 ## Notifications
 

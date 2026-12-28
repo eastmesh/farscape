@@ -55,6 +55,8 @@
     function preferences(raw){
       const {grid,bpm}=clock.normalizeGrid(raw||{});
       return {grid,bpm,backingLevel:level(raw?.backingLevel),allowLive:raw?.allowLive!==false,
+        // The backing track plays the loop's Strudel code instead of a built-in style.
+        ...(raw?.strudelBacking===true?{strudelBacking:true}:{}),
         ...(env.MixEngine?{track:env.MixEngine.recipe(raw?.track)}:{})};
     }
     let identity=null,values=preferences();

@@ -457,7 +457,9 @@
     cancel();
     const job=plan();
     if(!job.events.length)return setLevels();
-    if(settings.backing!=='none'&&settings.backing!=='strudel')job.backing=settings.backing==='mixer'?window.MixerState.settings().track:{style:settings.backing};
+    // Mixer's own backing can be Strudel code too.
+    const mixerCode=settings.backing==='mixer'&&!!window.MixerState.settings().strudelBacking;
+    if(settings.backing!=='none'&&settings.backing!=='strudel'&&!mixerCode)job.backing=settings.backing==='mixer'?window.MixerState.settings().track:{style:settings.backing};
     render.disabled=true;
     status.textContent='Rendering locally…';
     const fail=message=>{cancel();status.textContent=message;};
@@ -477,12 +479,15 @@
           if(result.problem&&!problems.includes(what+result.problem))problems.push(what+result.problem);
         }
       }
-      if(settings.backing==='strudel'){
+      if(settings.backing==='strudel'||mixerCode){
         what='Backing: ';
         status.textContent='Rendering the Strudel backing…';
-        const result=await strudelSound(loopCode.source,loopOptions(loopCode));
+        const source=mixerCode?await window.MixerState.draft(null):loopCode.source;
+        if(mixerCode&&!source)throw Error('The Mixer has no Strudel loop yet.');
+        const result=await strudelSound(source,loopOptions(mixerCode?{samples:{checked:window.MixerState.library(null)}}:loopCode));
         if(mine!==turn)return;
         job.backingLoop=result.list[0];
+        if(mixerCode)job.settings={...settings,backing:'strudel'};
         if(result.problem)problems.push(what+result.problem);
       }
       status.textContent='Rendering locally…';

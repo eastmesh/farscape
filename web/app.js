@@ -1764,6 +1764,9 @@ function selectTrack(i, redraw=true) {
 // (each refresh) or grows (demo sends), so timeline redraws stop rescanning every message per track.
 const compareMessages=(a,b)=>a[1]-b[1] || (a[4]??0)-(b[4]??0);
 let trackMessageIndex={source:null,length:-1,byTrack:new Map()};
+// The timeline lists every channel, and the other conversations that have messages or were added to it, unless hidden.
+function listedOnTimeline(kind,id){return kind==='channel' || trackMessages(id).length>0 || addedTimelineTracks.has(trackKey(kind,id));}
+function shownOnTimeline(kind,id){return listedOnTimeline(kind,id) && (showAllOverride || !hiddenTracks.has(trackKey(kind,id)));}
 function trackMessages(id) {
   if(trackMessageIndex.source!==data || trackMessageIndex.length!==data.length) {
     const byTrack=new Map();
@@ -2901,9 +2904,9 @@ function timeline(change) {
   const focusedGroup=focusedTrackKey?.startsWith('group:') ? focusedTrackKey.slice(6) : null;
   const inFocus=t=>!focusedTrackKey || (focusedGroup ? trackGroupOf(trackKey(t.kind,t.id))===focusedGroup : trackKey(t.kind,t.id)===focusedTrackKey);
   const focusedRowHeight=lines=>Math.max(trackHeightForLines(lines,mobileTracks),board.clientHeight-(board.querySelector('.row:first-child')?.offsetHeight||40)-2);
-  const tracks=matching.filter(t=>(t.kind === 'channel' || trackMessages(t.id).length || addedTimelineTracks.has(trackKey(t.kind,t.id))) && (showAllOverride || !hiddenTracks.has(trackKey(t.kind,t.id)))).filter(inFocus).sort((a,b)=>orderIndex.get(trackKey(a.kind,a.id))-orderIndex.get(trackKey(b.kind,b.id)));
+  const tracks=matching.filter(t=>shownOnTimeline(t.kind,t.id)).filter(inFocus).sort((a,b)=>orderIndex.get(trackKey(a.kind,a.id))-orderIndex.get(trackKey(b.kind,b.id)));
   if(!tracks.length) {
-    const hasContent=matching.some(t=>t.kind === 'channel' || trackMessages(t.id).length || addedTimelineTracks.has(trackKey(t.kind,t.id)));
+    const hasContent=matching.some(t=>listedOnTimeline(t.kind,t.id));
     const reason=focusedTrackKey && hasContent?`Tracks are outside the focused ${focusedGroup?'group':'track'}.`:hasContent?'Tracks are hidden. Use Show all to reveal them.':'No tracks have messages yet.';
     board.append(element('p',reason,'muted'));
   }

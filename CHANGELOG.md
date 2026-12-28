@@ -9,6 +9,8 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 ## 2026-12-26
 
+- Mixer now lists only the conversations shown on the timeline. Hiding a track there removes it from Mixer too.
+- The backing track can play Strudel code: choose **Strudel code…** as its style. The play button, timeline playback and live messages can all start it.
 - Downloads are now built for releases only, not after every change to main. **Pre-releases** offers a build of main when one is made by hand.
 - Mixer, Strudel and Day Mix settings, code and presets are now kept on the Farscape host instead of in each browser, so every device shares them. What a browser already has moves over the first time it opens this version.
 - **Strudel code…** is now one of the sounds for a channel, direct message or room, in Mixer and in its appearance and sound settings. **Load code** starts it without a second button in most browsers. After reloading the page, **Start Strudel channels** in Mixer starts them all.

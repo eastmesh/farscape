@@ -8,7 +8,7 @@
     const rows=[],order=new Map(trackOrder.map((k,i)=>[k,i]));
     for(const [id,stable] of [...channelPreferenceIds,...contactPreferenceIds]){
       const kind=trackKind(id);
-      if(!['channel','dm','room'].includes(kind))continue;
+      if(!['channel','dm','room'].includes(kind)||!shownOnTimeline(kind,id))continue;
       const position=trackKey(kind,id),key=kind==='channel'?stable:kind+':'+stable;
       const record=conversationRecords.get(key);
       rows.push({key,id,kind,name:trackNameOf(kind,id)||kind,group:trackGroupById(trackGroupOf(position))?.name||'',
@@ -27,14 +27,23 @@
     }
     return [...names];
   }
+  // A soloed track that left the timeline would silence the others with no control in sight.
+  function dropHiddenSolo(){
+    for(const [id,stable] of [...channelPreferenceIds,...contactPreferenceIds]){
+      const kind=trackKind(id),key=kind==='channel'?stable:kind+':'+stable;
+      if(stable && state.track(key).solo && !shownOnTimeline(kind,id))state.setTrack(key,{solo:false});
+    }
+  }
+  const mount=()=>mixer||(mixer=window.MixerView.mount(root,action));
   function refresh(){
     frame=0;
+    dropHiddenSolo();
     emergency.textContent=router.stopped?'Resume alerts':'Stop audio';
     emergency.title=router.stopped?'Resume alerts without restarting loops':'Stop all Farscape audio';
     emergency.setAttribute('aria-label',emergency.title);
     emergency.classList.toggle('latched',router.stopped);
     if(mode!=='mixer')return;
-    if(!mixer)mixer=window.MixerView.mount(root,action);
+    mount();
     const config=state.settings(),clock=window.MixerClock.status();
     mixer.update({scope:radio||'',tracks:tracks(),master:soundSettings.volume,backing:config.backingLevel,
       bpm:config.bpm,grid:config.grid,stopped:router.stopped,connected:radioReady,playing:playbackRunning,
@@ -155,7 +164,7 @@
     const {queued,dropped}=window.MixerClock.status(),signature=queued+'/'+dropped;
     if(signature!==lastStats){lastStats=signature;sync();}
   },500);
-  window.MixerController={sync,scope,action};
+  window.MixerController={sync,mount,keys:()=>tracks().map(t=>trackKey(t.kind,t.id)),scope,action};
   scope(lastState?.radioIdentity);
   sync();
 })();

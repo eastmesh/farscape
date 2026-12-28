@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 const app=readFileSync(new URL('./app.js',import.meta.url),'utf8');
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
 test('configured empty channels remain visible as timeline tracks',()=>{
- assert.match(app,/t\.kind\s*===\s*'channel'\s*\|\|\s*trackMessages\(t\.id\)\.length/);
+ assert.match(app,/return kind\s*===\s*'channel'\s*\|\|\s*trackMessages\(id\)\.length/);
 });
 test('ruler refreshes when the clock format changes',()=>{
  assert.match(app,/dataset\.tickTimeFormat\s*=\s*timeFormat/);
