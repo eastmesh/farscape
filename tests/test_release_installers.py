@@ -18,7 +18,9 @@ class ReleaseInstallerContractTest(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
         updater = (ROOT / 'src/updater.rs').read_text()
         self.assertIn('tags: ["v*"]', workflow)
-        self.assertIn('branches: [main]', workflow)
+        # Pushes to main build nothing; a build of main is made by hand.
+        self.assertNotIn('branches:', workflow)
+        self.assertIn('workflow_dispatch:', workflow)
         self.assertIn('/releases/latest', updater)
         # A tag publishes the Latest release; main replaces the latest-main pre-release, which never becomes Latest.
         self.assertIn('--verify-tag --latest', workflow)
@@ -27,7 +29,7 @@ class ReleaseInstallerContractTest(unittest.TestCase):
         self.assertEqual(main_step.count('--prerelease --latest=false'), 2)
         self.assertIn('"latest-main"', updater)
         self.assertIn('releases/tags/latest-main', (ROOT / 'scripts/install-binary.sh').read_text())
-        # Only builds of main give way to a newer push.
+        # Only builds of main give way to a newer one.
         self.assertIn("cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}", workflow)
         for name in ('build.json', 'CHANGELOG.md', 'SHA256SUMS.txt'):
             with self.subTest(name=name):

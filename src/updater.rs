@@ -9,9 +9,9 @@
 //! A copy installed on Linux from a git clone with `scripts/install.sh` updates the way it was installed instead
 //! (see `SourceInstall`): built from source by the update worker the install put beside it.
 //!
-//! Either way updates come from the latest release unless Settings → Updates turns on Pre-releases: then every change
-//! to main is offered as well. A download copy takes GitHub's build of it, the `latest-main` pre-release that every
-//! push to main replaces, or a release marked as a pre-release when that is newer; a copy from a git clone builds main.
+//! Either way updates come from the latest release unless Settings → Updates turns on Pre-releases: then main is
+//! offered as well. A download copy takes the last build GitHub was asked to make of it, the `latest-main` pre-release,
+//! or a release marked as a pre-release when that is newer; a copy from a git clone builds every change to main.
 
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -65,7 +65,7 @@ pub fn installed() -> Build {
 fn latest_release_url() -> String { format!("https://api.github.com/repos/{REPO}/releases/latest") }
 /// The newest releases, pre-releases included; GitHub leaves drafts out for anyone who can't edit them.
 fn releases_url() -> String { format!("https://api.github.com/repos/{REPO}/releases?per_page=20") }
-/// The pre-release GitHub replaces with a build of main after every push to it.
+/// The pre-release replaced by each build of main, which the Release workflow makes when run on main by hand.
 const MAIN_BUILD_TAG: &str = "latest-main";
 fn main_build_url() -> String { format!("https://api.github.com/repos/{REPO}/releases/tags/{MAIN_BUILD_TAG}") }
 
