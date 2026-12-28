@@ -1,7 +1,7 @@
 // Day Mix uses a snapshot of the main client's retained timeline, never the live transport.
 (()=>{
   'use strict';
-  const E=window.MixEngine,STORE='farscape.daymix.v1';
+  const E=window.MixEngine,STORE='daymix';
   const option=(value,label)=>`<option value="${value}">${label}</option>`;
   const choices=object=>Object.entries(object).map(([id,item])=>option(id,item.label||item)).join('');
   const slider=(id,label,title='')=>`<label title="${title}">${label} <input type="range" min="0" max="100" step="5" data-set="${id}"><output></output></label>`;
@@ -66,30 +66,31 @@
   const player=field('mixPlayer'),render=field('renderMix');
   const controls=[...dialog.querySelectorAll('[data-set]')];
   let worker,url,parts=[],scope,mix,settings,frame=0,custom=false,typing=false;
-  try{
-    const saved=JSON.parse(localStorage.getItem(STORE)||'null');
+  const store=window.MixerStore;
+  // Read at each opening, since another browser may have changed them.
+  function recall(){
+    const saved=store.get(STORE);
     settings=E.mixSettings(saved);
-    if(saved?.timing==='full')timing.value='full';
-    if(saved && Object.hasOwn(E.MOODS,saved.mood))mood.value=saved.mood;
-    else if(saved)mood.value='';
-  }catch{settings=E.mixSettings();}
-  function remember(){
-    try{localStorage.setItem(STORE,JSON.stringify({...settings,timing:timing.value,mood:mood.value}));}catch{}
+    timing.value=saved?.timing==='full'?'full':'trim';
+    if(saved)mood.value=Object.hasOwn(E.MOODS,saved.mood)?saved.mood:'';
   }
+  recall();
+  function remember(){store.set(STORE,{...settings,timing:timing.value,mood:mood.value});}
   // Each conversation's controls, kept per radio so another day, or the next visit, starts as it was left.
   // The empty key holds the backing editor's. Solo lasts until the page reloads, as in Mixer.
   let kept=null;
   const codes=new Map(),PLAIN={level:80,mute:false,solo:false,voice:'',octave:0,samples:false};
-  const tracksKey=()=>'farscape.daymix.tracks.v1.'+(scope?'radio:'+scope:'disconnected');
+  const tracksKey=()=>'daymix-tracks:'+(scope?'radio:'+scope:'disconnected');
   const controlsOf=key=>({...PLAIN,...kept.get(key)});
+  store.subscribe(changed=>{if(kept&&!dialog.open&&changed.includes(tracksKey()))kept=null;});
   function loadTracks(){
     const radio=lastState?.radioIdentity||null;
     if(kept && scope===radio)return;
     scope=radio;
     kept=new Map();
     codes.clear();
-    try{
-      const saved=JSON.parse(localStorage.getItem(tracksKey())||'[]');
+    {
+      const saved=store.get(tracksKey());
       if(Array.isArray(saved))for(const entry of saved){
         if(!Array.isArray(entry)||typeof entry[0]!=='string'||!entry[1])continue;
         const {level,mute,voice,octave,samples}=entry[1];
@@ -97,7 +98,7 @@
           voice:voice==='strudel'||(typeof voice==='string'&&Object.hasOwn(E.VOICES,voice))?voice:'',
           octave:[-1,0,1].includes(octave)?octave:0,samples:samples===true});
       }
-    }catch{}
+    }
     loopCode.reset();
     loopCode.samples.checked=controlsOf('').samples;
   }
@@ -114,7 +115,7 @@
     if(JSON.stringify([...kept])!==before)saveTracks();
   }
   function saveTracks(){
-    try{localStorage.setItem(tracksKey(),JSON.stringify([...kept].map(([key,value])=>[key,{...value,solo:false}])));}catch{}
+    store.set(tracksKey(),[...kept].map(([key,value])=>[key,{...value,solo:false}]));
   }
   // Strudel sounds are rendered to samples first, then mixed by the worker. Finished ones are kept for the next render.
   let jobs=new Set(),turn=0,trial;
@@ -426,13 +427,17 @@
     }
     setLevels();
   }
-  function open(){
+  async function open(){
+    // The saved settings normally arrive with the page. Do not wait long for a host that is away.
+    if(!store.loaded)await Promise.race([store.ready,new Promise(resolve=>setTimeout(resolve,1500))]);
+    if(dialog.open)return;
     const now=new Date(), local=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
     // Come back to an earlier day that was chosen. Otherwise start with today.
     const chosen=date.value!==date.max&&date.value;
     date.max=local(now);
     date.min=local(new Date(+now-14*86400000));
     date.value=chosen&&chosen>=date.min&&chosen<date.max?chosen:date.max;
+    recall();
     loadTracks();
     dialog.showModal();
     show();

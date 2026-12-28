@@ -1,4 +1,5 @@
-// Per-radio local preferences. Programs are deliberately outside profile and layout sync.
+// Per-radio Mixer settings and Strudel programs, kept on the Farscape host by MixerStore. They stay outside profiles and
+// layout sync.
 (function(root){
   'use strict';
   const schemaVersion=1,runtime='@strudel/web@1.4.0';
@@ -50,22 +51,17 @@
     return program(data);
   }
   function createState(env){
-    const clock=env.MixerClock;
+    const clock=env.MixerClock,store=env.MixerStore;
     function preferences(raw){
       const {grid,bpm}=clock.normalizeGrid(raw||{});
       return {grid,bpm,backingLevel:level(raw?.backingLevel),allowLive:raw?.allowLive!==false,
         ...(env.MixEngine?{track:env.MixEngine.recipe(raw?.track)}:{})};
     }
-    let identity=null,generation=0,values=preferences(),warning='';
+    let identity=null,values=preferences();
+    // Edits made before the host's settings arrive are repeated on top of them.
+    let early=[];
     const tracks=new Map();
-    const storageKey=()=> 'farscape.mixer.v1.'+identity;
-    function persist(){
-      try{
-        const entries=[...tracks].map(([key,value])=>[key,{...value,solo:false}]);
-        env.localStorage.setItem(storageKey(),JSON.stringify({schemaVersion,settings:values,tracks:entries}));
-        warning='';
-      }catch{warning='Mixer settings are temporary. Browser storage is unavailable or full.';}
-    }
+    const at=(kind,key)=>kind+':'+identity+(key===undefined?'':':'+(key??''));
     function mirror(){
       clock.configure(values);
       env.MixerRouter?.setBacking(values.backingLevel);
@@ -74,38 +70,50 @@
     function scope(radio){
       const next=typeof radio==='string'&&radio?'radio:'+radio:'disconnected';
       if(next===identity)return;
-      generation++;
       identity=next;
-      warning='';
+      early=[];
       tracks.clear();
-      values=preferences();
       clock.cancelAll();
-      try{
-        const data=JSON.parse(env.localStorage.getItem(storageKey())||'null');
-        if(data?.schemaVersion===schemaVersion){
-          values=preferences(data.settings);
-          if(Array.isArray(data.tracks))for(const entry of data.tracks){
-            if(!Array.isArray(entry)||typeof entry[0]!=='string'||!entry[0])continue;
-            tracks.set(entry[0],{...trackValues(entry[1]),solo:false});
-          }
-        }
-      }catch{warning='Could not read mixer settings. Using defaults.';}
+      reload();
+    }
+    function reload(){
+      values=preferences(store.get(at('mix')));
+      const prefix=at('track','');
+      for(const id of store.keys(prefix)){
+        const key=id.slice(prefix.length);
+        // Solo lasts until the page reloads and is not shared.
+        if(key)tracks.set(key,{...trackValues(store.get(id)),solo:tracks.get(key)?.solo===true});
+      }
       mirror();
       for(const [key,value] of tracks)env.MixerRouter?.setTrack(key,{...value});
     }
+    store.ready.then(()=>{
+      const edits=early;
+      early=[];
+      reload();
+      for(const edit of edits)edit();
+      if(edits.length)env.BackingTrack?.changed?.();
+    });
+    store.subscribe(changed=>{
+      const mix=changed.includes(at('mix'));
+      if(mix||changed.some(id=>id.startsWith(at('track',''))))reload();
+      if(mix)env.BackingTrack?.changed?.();
+    });
     function configure(patch){
+      if(!store.loaded)early.push(()=>configure(patch));
       values=preferences({...values,...patch});
       mirror();
-      persist();
+      if(store.loaded)store.set(at('mix'),values);
       return {...values};
     }
     const track=key=>trackValues(tracks.get(key));
     function setTrack(key,patch){
       if(typeof key!=='string'||!key)throw Error('Choose an available track.');
+      if(!store.loaded)early.push(()=>setTrack(key,patch));
       const value=trackValues({...track(key),...patch});
       tracks.set(key,value);
       env.MixerRouter?.setTrack(key,{...value});
-      persist();
+      if(store.loaded)store.set(at('track',key),{...value,solo:false});
       return {...value};
     }
     function mapMessage(key,message){
@@ -121,89 +129,68 @@
       return note===undefined?{pitch,duration}:{pitch,duration,note};
     }
 
-    // One transaction per edit. A failed write never removes the last saved revision.
-    function open(){
-      return new Promise((resolve,reject)=>{
-        const request=env.indexedDB?.open('farscape-mixer',schemaVersion);
-        if(!request){reject(Error('IndexedDB unavailable. Export your code to keep it.'));return;}
-        let blocked=false;
-        request.onupgradeneeded=()=>{
-          request.result.createObjectStore('presets',{keyPath:['scope','id']}).createIndex('radio','scope');
-          request.result.createObjectStore('drafts');
-        };
-        request.onsuccess=()=>blocked?request.result.close():resolve(request.result);
-        request.onerror=()=>reject(request.error);
-        request.onblocked=()=>{blocked=true;reject(Error('Close other Farscape tabs to update preset storage.'));};
-      });
+    // Wait for the host's settings, unless the radio changes meanwhile.
+    async function settled(fresh){
+      const target=identity;
+      await store.ready;
+      if(fresh)await store.refresh();
+      if(target!==identity)throw Error('The selected radio changed. Reopen the editor.');
     }
-    async function run(name,mode,action){
-      const target=identity,version=generation;
-      const stale=()=>Error('The selected radio changed. Reopen the editor.');
-      const db=await open();
-      try{
-        if(version!==generation)throw stale();
-        return await new Promise((resolve,reject)=>{
-          const tx=db.transaction(name,mode);
-          let result,failure;
-          tx.oncomplete=()=>version===generation?resolve(result):reject(stale());
-          tx.onabort=()=>reject(failure||tx.error||Error('Unable to save. Export your draft before closing.'));
-          function guard(task){
-            return ()=>{
-              try{
-                if(version!==generation)throw stale();
-                task();
-              }catch(error){failure=error;tx.abort();}
-            };
-          }
-          guard(()=>action(tx.objectStore(name),target,value=>{result=value;},guard))();
-        });
-      }finally{db.close();}
+    function row(id){
+      const value=store.get(at('preset',id));
+      return value&&{...program(value),id,revision:Number.isSafeInteger(value.revision)?value.revision:1};
     }
-    const clean=row=>({...program(row),id:row.id,revision:row.revision});
-    function list(){
-      return run('presets','readonly',(store,radio,done,guard)=>{
-        const request=store.index('radio').getAll(radio);
-        request.onsuccess=guard(()=>done(request.result.map(clean).sort((a,b)=>a.name.localeCompare(b.name))));
-      });
+    async function list(){
+      await settled();
+      const prefix=at('preset',''),rows=[];
+      // Leave out an entry this version cannot read.
+      for(const id of store.keys(prefix))try{rows.push(row(id.slice(prefix.length)));}catch{}
+      return rows.sort((a,b)=>a.name.localeCompare(b.name));
     }
     function freshID(){
       const random=env.crypto.getRandomValues(new Uint32Array(4));
       return Array.from(random,n=>n.toString(16).padStart(8,'0')).join('');
     }
-    function edit(id,change,{revision,copy=false}={}){
-      return run('presets','readwrite',(store,radio,done,guard)=>{
-        function update(previous){
-          if(id && !previous)throw Error('Preset no longer exists.');
-          if(revision!=null && revision!==(previous?.revision||0))throw Error('Preset changed in another tab. Reload it before saving.');
-          const value=change(previous);
-          if(!value){store.delete([radio,id]);return;}
-          const create=copy||!previous;
-          const row={...program(value),id:create?freshID():id,scope:radio,revision:create?1:previous.revision+1};
-          if(create)store.add(row);else store.put(row);
-          done(clean(row));
-        }
-        if(!id)return update(null);
-        const get=store.get([radio,id]);
-        get.onsuccess=guard(()=>update(get.result));
-      });
+    async function edit(id,change,{revision,copy=false}={}){
+      // Look at what other browsers saved before changing a preset.
+      await settled(!!id);
+      const previous=id?row(id):null;
+      if(id && !previous)throw Error('Preset no longer exists.');
+      if(revision!=null && revision!==(previous?.revision||0))throw Error('Preset changed in another tab. Reload it before saving.');
+      const value=change(previous);
+      if(!value){store.set(at('preset',id),null);return store.flush();}
+      const create=copy||!previous,key=create?freshID():id;
+      const saved={...program(value),revision:create?1:previous.revision+1};
+      store.set(at('preset',key),saved);
+      await store.flush();
+      return {...saved,id:key};
     }
     function save(value){return edit(value.id,()=>value,{revision:value.revision});}
-    function saveDraft(key,source){
-      return run('drafts','readwrite',(store,radio)=>{
-        const id=[radio,key??''];
-        if(source==='')store.delete(id);
-        else store.put(validateSource(source),id);
-      });
+    async function saveDraft(key,source){
+      if(source!=='')validateSource(source);
+      store.set(at('draft',key),source===''?null:source);
     }
-    function draft(key){
-      return run('drafts','readonly',(store,radio,done,guard)=>{
-        const request=store.get([radio,key??'']);
-        request.onsuccess=guard(()=>done(validateSource(request.result??'',true)));
-      });
+    async function draft(key){
+      await settled();
+      return validateSource(store.get(at('draft',key))??'',true);
+    }
+    // Whether a program needs the online sample library.
+    const library=key=>store.get(at('library',key))===true;
+    const setLibrary=(key,on)=>store.set(at('library',key),on?true:null);
+    // A pasted song and the track each of its parts belongs to.
+    function song(){
+      const saved=store.get(at('song'));
+      return {source:typeof saved?.source==='string'?saved.source:'',library:saved?.library===true,
+        parts:saved?.parts&&typeof saved.parts==='object'&&!Array.isArray(saved.parts)?{...saved.parts}:{}};
+    }
+    function saveSong(value){
+      if(value.source)validateSource(value.source,true);
+      store.set(at('song'),value.source?value:null);
     }
     scope(null);
     return {scope,settings:()=>({...values}),configure,track,setTrack,mapMessage,senderCode,
-      storageWarning:()=>warning,saveDraft,draft,list,save,
+      storageWarning:()=>store.warning,saveDraft,draft,library,setLibrary,song,saveSong,list,save,
+      ready:store.ready,
       remove:(id,revision)=>edit(id,()=>null,{revision}),
       rename:(id,name,revision)=>edit(id,row=>({...row,name}),{revision}),
       duplicate:(id,name)=>edit(id,row=>({...row,name:name||row.name.slice(0,95)+' copy'}),{copy:true}),

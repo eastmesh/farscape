@@ -7,6 +7,7 @@ mod app;
 mod eink;
 mod kindle;
 mod lite;
+mod mixer_store;
 mod radio;
 mod repeater;
 mod store;

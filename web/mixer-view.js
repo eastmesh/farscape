@@ -53,6 +53,7 @@
         <span data-mx="loopState"></span><button data-mx="stopBacking">Stop loop</button>
       </div>
       <div class="mx-track" data-mx="track" role="group" aria-label="Farscape backing track"></div>
+      <div class="mx-track" data-mx="song" role="group" aria-label="Strudel song"></div>
       <div class="mx-split">
         <div class="mx-console">
           <div class="mx-line mx-filters">
@@ -101,7 +102,7 @@
     const ui=Object.fromEntries([...el.querySelectorAll('[data-mx]')].map(node=>[node.dataset.mx,node]));
     for(const button of el.querySelectorAll('button'))button.type='button';
     let state={tracks:[]},start=0,selected,scope,alive=true;
-    const drafts=new Map(),lastGood=new Map(),candidate=new Map(),sampleFlags=new Set();
+    const drafts=new Map(),lastGood=new Map(),candidate=new Map();
     const studio=root.TrackStudio;
     const key=()=>selected==='backing'?null:selected;
     const target=()=>state.tracks.find(t=>t.key===selected);
@@ -189,7 +190,6 @@
         selected=next;
         ui.preset.value='';
         ui.error.textContent='';
-        ui.samples.checked=sampleFlags.has(selected);
         ui.code.value=drafts.get(selected)??state.drafts?.[selected]??studio?.draft?.(key())??'';
         const currentScope=scope;
         if(!ui.code.value && root.MixerState?.draft)Promise.resolve(root.MixerState.draft(key())).then(source=>{
@@ -257,6 +257,7 @@
       ui.previewTone.disabled=!!state.stopped;
       ui.load.disabled=ui.preview.disabled=!!state.stopped || !ui.code.value.trim();
       ui.stopProgram.disabled=status==='stopped';
+      ui.samples.checked=!!root.MixerState?.library(key());
       const error=studio?.error?.(key());
       if(error)ui.error.textContent=error;
       if(error || status==='stopped')candidate.delete(selected);
@@ -272,7 +273,7 @@
       if(scope!==next.scope){
         scope=next.scope;
         start=0;selected=undefined;
-        drafts.clear();lastGood.clear();candidate.clear();sampleFlags.clear();
+        drafts.clear();lastGood.clear();candidate.clear();
         ui.search.value=ui.group.value='';
         ui.error.textContent='';say('');
         el.classList.remove('mx-editing');
@@ -288,6 +289,7 @@
       if(document.activeElement!==ui.bpm)ui.bpm.value=state.bpm??96;
       ui.grid.value=state.grid||'immediate';
       drawTrack?.();
+      song?.update(state);
       for(const id of ['liveDuringReplay','replayEnabled'])ui[id].checked=!!state[id];
       options(ui.group,[['','All groups'],...[...new Set(state.tracks.map(t=>t.group).filter(Boolean))].map(g=>[g,g])]);
       ui.warning.textContent=root.MixerState?.storageWarning?.()||'';
@@ -304,6 +306,12 @@
       inspector();
       say('Backing track copied into the Strudel editor. Press Load code to play it.');
     });
+    const song=root.SongView?.mount(ui.song,{studio,state:root.MixerState,
+      playable:track=>!track.mode||track.mode==='default'||!!instruments[track.mode],
+      assigned(target,code){
+        drafts.set(target,code);
+        if(target===selected){ui.code.value=code;inspector();}
+      }});
     const refresh=()=>{start=0;drawBank();};
     ui.search.oninput=ui.group.onchange=refresh;
     ui.back.onclick=()=>{el.classList.remove('mx-editing');drawBank();ui.search.focus();};
@@ -329,7 +337,7 @@
       send('draft',{key:selected,source:ui.code.value});
       inspector();
     };
-    ui.samples.onchange=()=>ui.samples.checked?sampleFlags.add(selected):sampleFlags.delete(selected);
+    ui.samples.onchange=()=>root.MixerState.setLibrary(key(),ui.samples.checked);
     ui.load.onclick=ui.preview.onclick=event=>{
       ui.error.textContent='';
       try{
@@ -348,8 +356,7 @@
     ui.preset.onchange=()=>{
       const local=studio?.presets?.find(p=>p.id===ui.preset.value);
       if(local){
-        sampleFlags.delete(selected);
-        ui.samples.checked=false;
+        root.MixerState.setLibrary(key(),false);
         setDraft(local.source);
       }else if(preset())setDraft(preset().source);
       inspector();

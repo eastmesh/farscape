@@ -143,6 +143,11 @@
   }
   emergency.onclick=()=>action(router.stopped?'resume':'stopAll');
   router.subscribe(event=>{if(event.kind==='change')sync();});
+  // Another browser changed something, or saving failed.
+  window.MixerStore.subscribe(changed=>{
+    if(changed.some(key=>key.startsWith('preset:')))loadPresets().catch(()=>{});
+    sync();
+  });
   // Update counters independently from the editor so typing and slider drags keep focus.
   let lastStats='';
   setInterval(()=>{

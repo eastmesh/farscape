@@ -6,7 +6,7 @@ Use this guide with Farscape 0.13.0 or later in the main web client. Start with 
 
 1. Open Mixer from the header and select a track or the backing loop. Enable message sounds and raise the master and strip levels. Use **Try sound** to check the selected voice.
 2. Paste trusted code. **Preview 3s** plays the first three seconds of the code at once and leaves the current sound in place. **Load code** opens a player with a replacement. Press the button inside the player to start it. Stop that player from its inspector or use **Stop audio** to silence everything.
-3. Mixer stores drafts and named presets in this browser for the selected radio. Save a named preset before experimenting. Export JSON for a backup or copy the source for strudel.cc. Import and reload leave code inactive. Review the source before loading it.
+3. Farscape stores drafts, named presets and Mixer settings on its host for the selected radio, so every browser that opens it has them. Save a named preset before experimenting. Export JSON for a backup or copy the source for strudel.cc. Import and reload leave code inactive. Review the source before loading it.
 4. Leave timing on Immediate for notifications. For rhythmic triggers choose a sixteenth, eighth, quarter or bar at 40–240 BPM. The grid controls trigger timing. Free-running Strudel loops keep their own tempo. **Sender changes the Strudel note**, **Message length sets note length** and **Sender notes** leave the source unchanged. Length stretches each note with its decay and release. A sender's chosen note moves the program by its distance from C4.
 5. Enable replay notes and choose whether live arrivals should sound during replay. Stopping replay can cut short an overlapping live note on the same Strudel track. For a downloadable recording, use Day Mix, where any conversation or the backing can also be Strudel code.
 
@@ -63,9 +63,21 @@ Open **Settings → Sounds → Strudel backing loop**. Paste trusted code and cl
 
 Each editor has its own player. They do not share a beat clock. To change a running program, edit the text and load it again. Loading replaces the current player. Use **Stop all Strudel** in Sounds to remove all Strudel players in this tab. **Stop music** also pauses automatic musical alerts. **Resume music** allows alerts again, but you must load the Strudel programs again.
 
+## Give each part of a song its own channel
+
+In Mixer, open **Split a Strudel song across tracks** and paste a whole song. Farscape lists its parts:
+
+- Named patterns: `sub: note("<36 34>").s("sine")`, and `$:` patterns
+- Variables: `const sub = note("<36 34>").s("sine")`
+- The layers of a single `stack(…)`
+
+A comment just above a part without a name becomes its name. Press **Preview** to hear a part, choose a track for each and press **Assign parts**. With `sub` on Public, each message on Public plays the next cycle of the sub-bass. Name the parts you want to keep, since a part without a name loses its track when its comment or first sound changes. Parts written with `.p("name")` or `.d1` are not recognised. Several parts can share a track, and any part can go to the backing loop instead. Some browsers show a button for each track, which you press once to start it.
+
+Each track receives the whole song with the other parts muted, so tempo, samples and helper code still apply. You can edit that code like any other draft. Up to nine players can run at once, and as with any Strudel instrument you assign the parts again after reloading the page.
+
 ## Move code between Farscape and strudel.cc
 
-Copy plain JavaScript between the editor and [strudel.cc](https://strudel.cc/). Save a copy in a text file before reloading. Editing a draft does not change playback until you load it. The Settings and palette editors keep drafts in this tab. Code and active players are excluded from profiles and layout sync.
+Copy plain JavaScript between the editor and [strudel.cc](https://strudel.cc/). Save a copy in a text file before reloading. Editing a draft does not change playback until you load it. The Settings and palette editors save drafts on the Farscape host too. Code and active players are excluded from profiles and layout sync.
 
 The player uses [@strudel/web 1.4.0](https://www.npmjs.com/package/@strudel/web/v/1.4.0). A backing loop uses the Strudel scheduler. A track queries up to 32 event starts from one cycle per trigger, with at most eight triggers per delivery batch. Cycles slower than two seconds are compressed. Releases and effects can last longer, and separate arrivals can overlap. A trigger carries no sender, message text or radio identifier.
 

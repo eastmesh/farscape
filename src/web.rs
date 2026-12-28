@@ -1,4 +1,5 @@
 use crate::{app::{App, ChatKey, Conn, Outcome}, radio::{kind, protocol::{channel_text_limit, MAX_ROOM_POST_BYTES, MAX_TEXT_BYTES}, transport::{self, Target, Scanner}}};
+use crate::mixer_store::MixerStore;
 use serde_json::{Value, json};
 use std::{collections::HashMap, io::Read, net::{IpAddr, SocketAddr}, sync::Arc, time::Duration};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -468,7 +469,7 @@ fn decode_target(v: &Value) -> Option<Target> {
 fn save_target(path:&std::path::Path, target:Option<&Target>) -> std::io::Result<()> {
     save_json(path, &target.map(encode_target).unwrap_or(Value::Null))
 }
-fn save_json(path:&std::path::Path, value:&Value) -> std::io::Result<()> {
+pub(crate) fn save_json(path:&std::path::Path, value:&Value) -> std::io::Result<()> {
     use std::io::Write;
     let tmp=path.with_extension("new");
     let mut opts=std::fs::OpenOptions::new(); opts.write(true).create_new(true);
@@ -765,6 +766,9 @@ const ASSETS: &[(&str, &str, &[u8])] = &[
     ("/mixer.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer.js")),
     ("/mixer-router.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-router.js")),
     ("/mixer-clock.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-clock.js")),
+    ("/mixer-store.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-store.js")),
+    ("/strudel-song.js", "text/javascript; charset=utf-8", include_bytes!("../web/strudel-song.js")),
+    ("/song-view.js", "text/javascript; charset=utf-8", include_bytes!("../web/song-view.js")),
     ("/mixer-state.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-state.js")),
     ("/mixer-view.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-view.js")),
     ("/mixer-controller.js", "text/javascript; charset=utf-8", include_bytes!("../web/mixer-controller.js")),
@@ -843,6 +847,7 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
         let _=std::fs::rename(&legacy_profile,profile_path(&profile_dir,"Default"));
     }
     let layout_file=crate::util::data_dir().join("web-layout-sync.json");
+    let mut mixer_store=MixerStore::open(crate::util::data_dir().join("web-mixer.json"));
     let mut saved=load_target(&profile);
     let mut pending:Option<Target>=None;
     let mut paused=false;
@@ -975,6 +980,10 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
                 let since=req.url().split_once("?since=").and_then(|(_,n)|n.parse().ok());
                 reply(req, 200, layout_sync_reply(&layout_file, since)); continue;
             }
+            if path == "/api/mixer-store" {
+                let since=req.url().split_once("?since=").and_then(|(_,n)|n.parse().ok());
+                reply(req, 200, mixer_store.reply(since)); continue;
+            }
             if path == "/custom-themes.css" { respond(req, 200, "text/css; charset=utf-8", crate::themes::css().into_bytes()); continue; }
             if path == "/custom-themes.json" { reply(req, 200, crate::themes::list_json()); continue; }
             let value = match path {
@@ -1062,6 +1071,24 @@ pub fn run(addr: SocketAddr, tls: Option<Tls>, proxy: Option<IpAddr>) -> Result<
             }
             let now_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0,|d|d.as_millis() as u64);
             match save_synced_layout(&layout_file,&body,now_ms) {
+                Ok(revision) => reply(req,200,json!({"revision":revision})),
+                Err(e) => reply(req,400,json!({"error":e})),
+            }
+            continue;
+        }
+        if req.method() == &Method::Post && path == "/api/mixer-store" {
+            if header("Origin") != Some(own.as_str()) || header("Content-Type") != Some("application/json") {
+                reply(req,403,json!({"error":"Same-origin JSON required"})); continue;
+            }
+            if !matches!(req.body_length(), Some(1..=crate::mixer_store::MAX_BODY_BYTES)) {
+                reply(req,413,json!({"error":"Too many Mixer settings to save at once"})); continue;
+            }
+            let mut body = Vec::new();
+            if req.as_reader().take(crate::mixer_store::MAX_BODY_BYTES as u64).read_to_end(&mut body).is_err() {
+                reply(req,400,json!({"error":"The Mixer settings did not arrive in full"})); continue;
+            }
+            let now_ms=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0,|d|d.as_millis() as u64);
+            match mixer_store.save(&body,now_ms) {
                 Ok(revision) => reply(req,200,json!({"revision":revision})),
                 Err(e) => reply(req,400,json!({"error":e})),
             }

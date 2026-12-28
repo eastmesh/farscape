@@ -301,11 +301,15 @@ window.TrackStudio=(()=>{
       if(data.samples)await loadSamples();
       button.textContent=loop?'Play loop':'Enable track and preview';
       button.disabled=false;
+      if(!data.auto)return;
+      // Start at once where the browser lets the page's click count here. Elsewhere the button waits.
+      await Promise.race([ctx.resume(),new Promise(resolve=>setTimeout(resolve,300))]).catch(()=>{});
+      if(ctx.state==='running'&&!button.disabled)start(true);
     };
-    button.onclick=async()=>{
+    const start=async auto=>{
       try{
         button.disabled=true;
-        await strudel.initAudioOnFirstClick();
+        await (auto?strudel.initAudio():strudel.initAudioOnFirstClick());
         await strudel.getAudioContext().resume();
         updateLevel(true);
         const evaluated=await repl.evaluate(program,false);
@@ -320,6 +324,7 @@ window.TrackStudio=(()=>{
         if(warned)report('warning',warned);
       }catch(err){fail(err);}
     };
+    button.onclick=()=>start();
     report('loaded','');
   }
   const integrity='sha384-r7G7LY2jBxNYD8w66e+mddohGtN2TUPDfHE6YyuuEjQuf6tXzQ1W2h+RNRJBobFr';
@@ -361,7 +366,7 @@ window.TrackStudio=(()=>{
   function post(session,kind,fields={}){
     const level=levelOf(session.key);
     session.frame.contentWindow?.postMessage({kind,level,...fields,
-      ...(kind==='setup'?{samples:session.samples,program:session.program,loop:session.loop}:{})},'*');
+      ...(kind==='setup'?{samples:session.samples,program:session.program,loop:session.loop,auto:session.auto}:{})},'*');
   }
   function fail(session,message){
     errors.set(session.key,String(message).slice(0,300));
@@ -417,7 +422,7 @@ window.TrackStudio=(()=>{
       if(pending.get(key)===session)fail(session,error.message);
     }
   }
-  function load(key,program,container,{samples=false,preview=false}={}){
+  function load(key,program,container,{samples=false,preview=false,auto=false}={}){
     const reject=message=>{errors.set(key,message);refresh();return false;};
     if(router()?.stopped||!settings.enabled||!settings.messages||!settings.volume||window.MessageMusic?.paused)
       return reject('Enable message audio and resume music first.');
@@ -440,7 +445,7 @@ window.TrackStudio=(()=>{
     }).catch(()=>{
       if(pending.get(key)===session)fail(session,'Cannot load the local Strudel runtime. Refresh Farscape and try again.');
     });
-    const session={key,frame,program,samples,loop:key===null};
+    const session={key,frame,program,samples,auto,loop:key===null};
     pending.set(key,session);
     expire(session);
     container.append(frame);
@@ -516,7 +521,7 @@ window.TrackStudio=(()=>{
   function editor(anchor,loop){
     const panel=document.createElement('details');
     panel.innerHTML='<summary>Strudel '+(loop?'backing loop':'track instrument')+'</summary>'+
-      '<p>Run only code you trust. Strudel runs locally. Code stays in this tab. '+(loop?'Loops until stopped.':'Each message advances one cycle, up to two seconds.')+'</p>'+
+      '<p>Run only code you trust. Strudel runs in this browser. Farscape keeps the code. '+(loop?'Loops until stopped.':'Each message advances one cycle, up to two seconds.')+'</p>'+
       '<select aria-label="Built-in Strudel presets"><option value="">Try a local preset…</option></select>'+
       '<textarea rows="5" style="width:100%;box-sizing:border-box;font-family:monospace" spellcheck="false" aria-label="Strudel code"></textarea>'+
       '<label><input type="checkbox"> Load the full Strudel sample library (online)</label><br>'+
@@ -537,11 +542,24 @@ window.TrackStudio=(()=>{
       picker.value='';
       if(!p)return;
       input.value=p.source;
-      panel.querySelector('input').checked=false;
+      library.checked=false;
+      library.onchange();
       input.oninput();
     };
-    input.oninput=()=>drafts.set(key(),input.value);
-    loadButton.onclick=()=>load(key(),input.value,panel,{samples:panel.querySelector('input').checked});
+    const library=panel.querySelector('input');
+    input.oninput=()=>{
+      drafts.set(key(),input.value);
+      window.MixerState?.saveDraft(key(),input.value).catch(()=>{});
+    };
+    library.onchange=()=>window.MixerState?.setLibrary(key(),library.checked);
+    // Show the code saved on the host for this track, as Mixer does.
+    panel.addEventListener('toggle',()=>{
+      const at=key(),state=window.MixerState;
+      if(!panel.open||!state||at===undefined)return;
+      library.checked=state.library(at);
+      if(!input.value)state.draft(at).then(source=>{if(at===key()&&!input.value&&source)input.value=source;}).catch(()=>{});
+    });
+    loadButton.onclick=()=>load(key(),input.value,panel,{samples:library.checked});
     end.onclick=()=>stop(key());
     return ui;
   }
