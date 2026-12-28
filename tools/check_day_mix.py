@@ -182,6 +182,29 @@ with tempfile.TemporaryDirectory() as home, sync_playwright() as playwright:
                 route.abort()
         page.route('**/*', local_only)
         page.evaluate('TrackStudio.configure({volume:25,enabled:true,messages:true})')
+        # Preview plays at the first click, for a track and for the loop, without a player to press.
+        page.evaluate('''() => {
+          const ctx=ChannelAudio.getAudioContext(window),meter=ctx.createAnalyser(),wave=new Float32Array(2048);
+          ChannelAudio.getOutput(ctx).connect(meter);
+          window.peak=0;setInterval(()=>{meter.getFloatTimeDomainData(wave);peak=Math.max(peak,...wave);},15);
+        }''')
+        for backing in [False, True]:
+            if backing:
+                page.click('[data-mx=back]')
+                page.click('[data-mx=backingEdit]')
+            page.locator('[data-mx=preset]').select_option(index=1)
+            for stop in [False, True]:
+                page.evaluate('peak=0')
+                page.click('[data-mx=preview]')
+                page.wait_for_function('peak>.004')
+                page.wait_for_function("document.querySelector('[data-mx=state]').textContent==='preview'")
+                assert not page.locator('iframe').count()
+                if stop:
+                    page.click('[data-mx=stopProgram]')
+                page.wait_for_function("document.querySelector('[data-mx=state]').textContent==='Draft'", timeout=4500)
+            assert not page.locator('[data-mx=error]').inner_text()
+        page.click('[data-mx=back]')
+        page.locator('[data-control=edit]').first.click()
         page.select_option('[data-mx=preset]', value='builtin:0')
         page.click('[data-mx=load]')
         player = page.frame_locator('#mixerView iframe')

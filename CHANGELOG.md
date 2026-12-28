@@ -11,6 +11,7 @@ Each section is headed `## YYYY-MM-DD`, with ` · <version>` added on the day a 
 
 - Strudel can now load the full strudel.cc sound library: the standard drum kit, all Dirt-Samples, drum machines and their short names, piano, orchestral sounds, mridangam, wavetables and 125 General MIDI instruments. Tick **Load the full Strudel sample library (online)** beside the code.
 - Strudel sounds download before the pattern starts, so the first notes are no longer skipped. If a sound cannot be downloaded, Farscape names it and plays the rest.
+- **Preview 3s** in Mixer plays at the first click. Before, it opened a player with a second button, often out of sight.
 
 ## 2026-12-25
 

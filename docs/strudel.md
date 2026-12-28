@@ -5,7 +5,7 @@ Use this guide with Farscape 0.13.0 or later in the main web client. Start with 
 ## Mixer in v0.14.0 and later
 
 1. Open Mixer from the header and select a track or the backing loop. Enable message sounds and raise the master and strip levels. Use **Try sound** to check the selected voice.
-2. Paste trusted code. **Preview 3s** auditions a separate player. **Load code** prepares a replacement. Press the playback button inside the player to start it. Stop that player from its inspector or use **Stop audio** to silence everything.
+2. Paste trusted code. **Preview 3s** plays the first three seconds of the code at once and leaves the current sound in place. **Load code** opens a player with a replacement. Press the button inside the player to start it. Stop that player from its inspector or use **Stop audio** to silence everything.
 3. Mixer stores drafts and named presets in this browser for the selected radio. Save a named preset before experimenting. Export JSON for a backup or copy the source for strudel.cc. Import and reload leave code inactive. Review the source before loading it.
 4. Leave timing on Immediate for notifications. For rhythmic triggers choose a sixteenth, eighth, quarter or bar at 40–240 BPM. The grid controls trigger timing. Free-running Strudel loops keep their own tempo. **Sender changes the Strudel note**, **Message length sets note length** and **Sender notes** leave the source unchanged. Length stretches each note with its decay and release. A sender's chosen note moves the program by its distance from C4.
 5. Enable replay notes and choose whether live arrivals should sound during replay. Stopping replay can cut short an overlapping live note on the same Strudel track. For a downloadable recording, use Day Mix, where any conversation or the backing can also be Strudel code.
@@ -13,7 +13,7 @@ Use this guide with Farscape 0.13.0 or later in the main web client. Start with 
 
 ## Built-in presets on the local Strudel build
 
-In Mixer, save any draft you want to keep before choosing **Open preset…**. Each built-in option replaces the draft and turns off online sample maps. **Preview 3s** lets you audition it. Click inside the player when prompted. Edit the code and save a named copy to keep a variation. The track palette and Settings backing editor also offer **Try a local preset…**.
+In Mixer, save any draft you want to keep before choosing **Open preset…**. Each built-in option replaces the draft and turns off online sample maps. **Preview 3s** lets you audition it. The first preview takes a moment to prepare. Edit the code and save a named copy to keep a variation. The track palette and Settings backing editor also offer **Try a local preset…**.
 
 All presets are in C minor, like Farscape's message notes, so they can play together. They use only synthesized sounds.
 

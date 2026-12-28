@@ -34,6 +34,7 @@ with sync_playwright() as playwright:
     BODY = ('<label><select id="channelSettingsSoundMode"></select></label><div id="messageSoundStatus"></div>')
     page.route('http://localhost/studio', lambda route: route.fulfill(content_type='text/html', body=BODY))
     page.goto('http://localhost/studio')
+    page.add_script_tag(path=script.parent / 'channel-audio.js')
     page.add_script_tag(content=source)
     page.evaluate('TrackStudio.configure({volume:50,enabled:true,messages:true});TrackStudio.select("a")')
     presets = page.evaluate('TrackStudio.presets')
@@ -65,12 +66,9 @@ with sync_playwright() as playwright:
             frame.wait_for_function('window.peak > 0', polling=40)
             # A short audition must leave the live instrument armed.
             assert page.evaluate('TrackStudio.load("a", TrackStudio.draft("a"), document.body, {preview:true})')
-            audition = page.frames[-1]
-            with page.expect_event('framedetached', predicate=lambda removed: removed == audition):
-                audition.locator('button:enabled').click()
-                page.wait_for_function('TrackStudio.state("a")==="preview"')
+            page.wait_for_function('TrackStudio.state("a")==="preview"')
             page.wait_for_function('TrackStudio.state("a")==="ready"')
-            assert audition.is_detached() and not frame.is_detached()
+            assert page.locator('iframe').count() == 1 and not frame.is_detached()
             frame.evaluate('window.peak=0')
             assert page.evaluate('TrackStudio.trigger("a")')
             frame.wait_for_function('window.peak > 0', polling=40)

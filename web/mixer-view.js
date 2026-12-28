@@ -90,7 +90,7 @@
           <div data-mx="frames"></div>
           <p data-mx="error" role="alert"></p>
           <label><input data-mx="samples" type="checkbox"> Load the full Strudel sample library (online)</label>
-          <p>Run only trusted code. Built-in presets run offline. Click inside it to start. Editing a draft leaves the current sound unchanged.</p>
+          <p>Run only trusted code. Built-in presets run offline. Preview 3s plays once. Load code opens a player here: press its button to start. Editing a draft leaves the current sound unchanged.</p>
           <div class="mx-line"><button data-mx="save">Save as…</button><button data-mx="copy">Copy</button><button data-mx="import">Import</button><button data-mx="export">Export</button></div>
           <input hidden type="file" accept=".json,.js,.txt" data-mx="file">
           <div class="mx-line" data-mx="presetTools"><button data-mx="rename">Rename</button><button data-mx="duplicate">Duplicate</button><button data-mx="delete">Delete</button></div>
@@ -334,7 +334,10 @@
       ui.error.textContent='';
       try{
         const preview=event.currentTarget===ui.preview;
-        if(studio.load(key(),ui.code.value,ui.frames,{samples:ui.samples.checked,preview}) && !preview)candidate.set(selected,ui.code.value);
+        if(studio.load(key(),ui.code.value,ui.frames,{samples:ui.samples.checked,preview}) && !preview){
+          candidate.set(selected,ui.code.value);
+          say('Press the button in the player to start it.');
+        }
         inspector();
       }
       catch(error){fail(error);}

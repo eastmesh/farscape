@@ -196,15 +196,19 @@ window.TrackStudio=(()=>{
       updateLevel(true);
     }
     // Render without a player button or a sound: separate cycles for an instrument, or one seamless loop.
-    async function offline({program,samples,cycles,cps:tempo,pitch=0,duration=1,rate}){
+    // With seconds, render just the start: a loop at its own tempo, or an instrument as if messages kept arriving.
+    async function offline({program,samples,cycles,cps:tempo,pitch=0,duration=1,rate,seconds=0,loop=false}){
       const wrap=tempo>0;
       const repl=await initStrudel({audioContext:new OfflineAudioContext(2,128,rate)});
       strudel.registerZZFXSounds();
       if(samples)await loadSamples();
       const pattern=await repl.evaluate(program,false);
       if(!pattern)throw repl.state.evalError||Error('No pattern returned.');
-      const cps=wrap?tempo:Math.max(.5,Number(repl.scheduler.cps)||.5),tail=wrap?3:2*Math.max(1,duration);
-      const slot=wrap?1/cps:1/cps+tail,total=Math.round((cycles*slot+(wrap?tail:0))*rate);
+      const own=Number(repl.scheduler.cps)||.5;
+      const cps=wrap?tempo:loop?own:Math.max(.5,own),tail=wrap?3:2*Math.max(1,duration);
+      const slot=wrap||seconds?1/cps:1/cps+tail;
+      const total=Math.round((seconds?seconds+.02:cycles*slot+(wrap?tail:0))*rate);
+      if(seconds)cycles=Math.ceil(seconds*cps);
       const out=new OfflineAudioContext(2,total,rate);
       strudel.setAudioContext(out);
       strudel.setSuperdoughAudioController(null);
@@ -212,13 +216,14 @@ window.TrackStudio=(()=>{
       await preload(pattern,cycles,pitch);
       let problem='',count=0;
       for(let cycle=0;cycle<cycles;cycle++){
-        for(const hap of pattern.queryArc(cycle,cycle+1).filter(h=>h.hasOnset()).slice(0,wrap?128:32)){
+        for(const hap of pattern.queryArc(cycle,cycle+1).filter(h=>h.hasOnset()).slice(0,wrap||seconds?128:32)){
           hap.ensureObjectValue();
           const value={...hap.value};
           if(pitch)bend(value,pitch);
           if(duration!==1)stretch(value,duration);
           // Offline time starts at zero, and a few effects reach slightly back.
           const at=.02+cycle*slot+(Number(hap.whole.begin)-cycle)/cps;
+          if(at*rate>=total)continue;
           try{await strudel.superdough(value,at,Number(hap.duration)*duration/cps,cps,Number(hap.whole.begin));count++;}
           catch(error){problem=explain(error);}
         }
@@ -232,7 +237,8 @@ window.TrackStudio=(()=>{
         const size=Math.round(cycles*slot*rate),loop=mono.slice(0,size);
         for(let i=size;i<mono.length;i++)loop[i-size]+=mono[i]*Math.min(1,(mono.length-i)/rate);
         list.push(loop);
-      }else for(let cycle=0;cycle<cycles;cycle++){
+      }else if(seconds)list.push(mono);
+      else for(let cycle=0;cycle<cycles;cycle++){
         let from=Math.round(cycle*slot*rate),to=Math.min(mono.length,Math.round((cycle+1)*slot*rate)-lead);
         const cut=to;
         while(to>from && Math.abs(mono[to-1])<.0002)to--;
@@ -332,8 +338,8 @@ window.TrackStudio=(()=>{
     if(!session)return;
     map.delete(key);
     clearTimeout(session.timeout);
-    clearTimeout(session.previewTimeout);
-    session.frame.remove();
+    session.frame?.remove();
+    session.end?.();
   }
   function stop(key){
     window.MixerClock?.cancelKey(key);
@@ -351,25 +357,65 @@ window.TrackStudio=(()=>{
     errors.clear();
     refresh();
   }
+  const levelOf=key=>settings.volume/100*(router()?.gain(key)??1);
   function post(session,kind,fields={}){
-    const level=settings.volume/100*(router()?.gain(session.key)??1);
+    const level=levelOf(session.key);
     session.frame.contentWindow?.postMessage({kind,level,...fields,
       ...(kind==='setup'?{samples:session.samples,program:session.program,loop:session.loop}:{})},'*');
   }
   function fail(session,message){
     errors.set(session.key,String(message).slice(0,300));
-    dispose(session.ready?(session.preview?previews:sessions):pending,session.key);
+    dispose(session.ready?sessions:pending,session.key);
     refresh();
   }
   function state(key){
     if(pending.has(key))return 'loading';
-    const active=previews.get(key)||sessions.get(key);
-    if(active)return active.preview?'preview':active.loop?'playing':'ready';
+    if(previews.has(key))return 'preview';
+    const active=sessions.get(key);
+    if(active)return active.loop?'playing':'ready';
     return errors.has(key)?'failed':'stopped';
   }
   function expire(session){
     clearTimeout(session.timeout);
     session.timeout=setTimeout(()=>fail(session,'Strudel timed out. Check your connection and reload the pattern.'),60000);
+  }
+  // Play the first three seconds from one click. A player frame would need a second click of its own, so render the
+  // program there and play the result through the page's audio, which this click unlocks.
+  async function audition(key,program,samples){
+    const job=render(program,{seconds:3,loop:key===null,samples,rate:44100});
+    const session={key,end:job.cancel};
+    pending.set(key,session);
+    refresh();
+    try{
+      const [{list,problem}]=await Promise.all([job.promise,window.ChannelAudio.unlock()]);
+      if(pending.get(key)!==session)return;
+      const ctx=window.ChannelAudio.getAudioContext(window);
+      if(!ctx||!list[0].length)throw Error('This pattern makes no sound in its preview.');
+      const part=list[0],fade=Math.min(part.length,4410);
+      for(let i=0;i<fade;i++)part[part.length-1-i]*=i/fade;
+      const buffer=ctx.createBuffer(1,part.length,44100),source=ctx.createBufferSource(),gain=ctx.createGain();
+      buffer.copyToChannel(part,0);
+      source.buffer=buffer;
+      gain.gain.value=levelOf(key);
+      source.connect(gain);gain.connect(window.ChannelAudio.getOutput(ctx));
+      session.setLevel=()=>gain.gain.setTargetAtTime(levelOf(key),ctx.currentTime,.005);
+      session.end=()=>{
+        source.onended=null;
+        // Fade first. Cutting a note off mid-wave clicks.
+        gain.gain.setTargetAtTime(0,ctx.currentTime,.008);
+        source.stop(ctx.currentTime+.05);
+        setTimeout(()=>gain.disconnect(),200);
+      };
+      source.onended=()=>{if(previews.get(key)===session){dispose(previews,key);refresh();}};
+      pending.delete(key);
+      previews.set(key,session);
+      if(problem)errors.set(key,problem);
+      if(key===null)window.BackingTrack?.stop();
+      source.start();
+      refresh();
+    }catch(error){
+      if(pending.get(key)===session)fail(session,error.message);
+    }
   }
   function load(key,program,container,{samples=false,preview=false}={}){
     const reject=message=>{errors.set(key,message);refresh();return false;};
@@ -377,10 +423,13 @@ window.TrackStudio=(()=>{
       return reject('Enable message audio and resume music first.');
     if(!program.trim()||program.length>65536)return reject('Enter a pattern of at most 65,536 characters.');
     if(key===undefined||key==='')return reject('Select a track first.');
+    if(preview&&!levelOf(key))return reject('Check the track level, mute and solo controls.');
     dispose(pending,key);
+    dispose(previews,key);
     if(sessions.size+pending.size+previews.size>=9)return reject('Stop a player before loading another.');
     errors.delete(key);
     drafts.set(key,program);
+    if(preview){audition(key,program,samples);return true;}
     const frame=document.createElement('iframe');
     frame.setAttribute('sandbox','allow-scripts');
     frame.allow='autoplay';
@@ -391,15 +440,17 @@ window.TrackStudio=(()=>{
     }).catch(()=>{
       if(pending.get(key)===session)fail(session,'Cannot load the local Strudel runtime. Refresh Farscape and try again.');
     });
-    const session={key,frame,program,samples,preview,loop:key===null};
+    const session={key,frame,program,samples,loop:key===null};
     pending.set(key,session);
     expire(session);
     container.append(frame);
+    // The player has its own button, which must be in sight.
+    frame.scrollIntoView({block:'nearest'});
     refresh();
     return true;
   }
-  // Turn a program into plain samples for Day Mix. Only code, tempo and pitch go in; only audio comes back.
-  function render(program,{cycles=16,bpm=0,pitch=0,duration=1,samples=false,rate=22050}={}){
+  // Turn a program into plain samples for Day Mix and previews. Only code, tempo and pitch go in; only audio comes back.
+  function render(program,{cycles=16,bpm=0,pitch=0,duration=1,samples=false,rate=22050,seconds=0,loop=false}={}){
     let cancel;
     const promise=new Promise((resolve,reject)=>{
       if(!program.trim()||program.length>65536)return reject(Error('Enter a pattern of at most 65,536 characters.'));
@@ -418,7 +469,7 @@ window.TrackStudio=(()=>{
       function receive(event){
         if(!event.source||event.source!==frame.contentWindow)return;
         const {kind,text,list,problem}=event.data||{};
-        if(kind==='loaded')frame.contentWindow.postMessage({kind:'render',program,cycles,pitch,duration,samples,rate,cps:bpm/240},'*');
+        if(kind==='loaded')frame.contentWindow.postMessage({kind:'render',program,cycles,pitch,duration,samples,rate,seconds,loop,cps:bpm/240},'*');
         else if(kind==='error')finish(reject,Error(String(text).slice(0,300)));
         else if(kind==='rendered'){
           if(!Array.isArray(list)||!list.length||list.some(part=>!(part instanceof Float32Array)))finish(reject,Error('The pattern could not be rendered.'));
@@ -434,8 +485,8 @@ window.TrackStudio=(()=>{
     return {promise,cancel:()=>cancel?.()};
   }
   window.addEventListener('message',event=>{
-    for(const map of [pending,sessions,previews])for(const [key,session] of map){
-      if(!event.source || event.source!==session.frame.contentWindow)continue;
+    for(const map of [pending,sessions])for(const [key,session] of map){
+      if(!event.source || !session.frame || event.source!==session.frame.contentWindow)continue;
       const {kind,text}=event.data||{};
       if(kind==='loaded'&&!session.sent){
         session.sent=true;
@@ -446,18 +497,14 @@ window.TrackStudio=(()=>{
       if(kind==='ready' && map===pending && session.sent){
         clearTimeout(session.timeout);
         pending.delete(key);
-        dispose(previews,key);
-        if(!session.preview)dispose(sessions,key);
+        dispose(sessions,key);
         if(session.loop){
-          if(!session.preview)window.MessageMusic?.stopBacking();
+          window.MessageMusic?.stopBacking();
           window.BackingTrack?.stop();
         }
         session.ready=true;
         session.frame.hidden=true;
-        (session.preview?previews:sessions).set(key,session);
-        if(session.preview)session.previewTimeout=setTimeout(()=>{
-          if(previews.get(key)===session){dispose(previews,key);refresh();}
-        },3000);
+        sessions.set(key,session);
         refresh();
       }
       if(kind==='error' && typeof text==='string')fail(session,text);
@@ -523,7 +570,8 @@ window.TrackStudio=(()=>{
     refresh();
   }
   function updateLevels(){
-    for(const map of [sessions,pending,previews])for(const session of map.values())if(session.sent)post(session,'volume');
+    for(const map of [sessions,pending])for(const session of map.values())if(session.sent)post(session,'volume');
+    for(const session of previews.values())session.setLevel();
   }
   return {presets,render,select,stopAll,stop,load,state,updateLevels,
     get hasBacking(){return sessions.has(null);},
@@ -545,7 +593,7 @@ window.TrackStudio=(()=>{
     },
     trigger(key,{preview=false,replay=false,replayCycle=0,pitch=0,duration=1,delay=0}={}){
       const session=sessions.get(key);
-      if(!session || session.preview)return pending.has(key)||errors.has(key);
+      if(!session)return pending.has(key)||errors.has(key);
       if(!router()?.stopped)post(session,'hit',{preview,replay,replayCycle,pitch,duration,delay});
       return true;
     }
